@@ -1,0 +1,598 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Reinforcement Learning for Transition-Based Mention Detection</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2017-03-13">13 Mar 2017</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Georgiana</forename><surname>Dinu</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">IBM T.J. Watson Research Center</orgName>
+								<address>
+									<addrLine>1101 Kitchawan Rd</addrLine>
+									<postCode>10598</postCode>
+									<settlement>Yorktown Heights</settlement>
+									<region>NY</region>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Wael</forename><surname>Hamza</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">IBM T.J. Watson Research Center</orgName>
+								<address>
+									<addrLine>1101 Kitchawan Rd</addrLine>
+									<postCode>10598</postCode>
+									<settlement>Yorktown Heights</settlement>
+									<region>NY</region>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Radu</forename><surname>Florian</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">IBM T.J. Watson Research Center</orgName>
+								<address>
+									<addrLine>1101 Kitchawan Rd</addrLine>
+									<postCode>10598</postCode>
+									<settlement>Yorktown Heights</settlement>
+									<region>NY</region>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Reinforcement Learning for Transition-Based Mention Detection</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2017-03-13">13 Mar 2017</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">EAAB23637540DD3244A2BA7263643893</idno>
+					<idno type="arXiv">arXiv:1703.04489v1[cs.CL]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-08T21:16+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>This paper describes an application of reinforcement learning to the mention detection task. We define a novel action-based formulation for the mention detection task, in which a model can flexibly revise past labeling decisions by grouping together tokens and assigning partial mention labels. We devise a method to create mention-level episodes and we train a model by rewarding correctly labeled complete mentions, irrespective of the inner structure created. The model yields results which are on par with a competitive supervised counterpart while being more flexible in terms of achieving targeted behavior through reward modeling and generating internal mention structure, especially on longer mentions.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Mention detection is the natural language processing task of identifying and assigning labels to occurrences of entities in text, according to a predefined type-system. For example the following sentence (from Pradhan et al. <ref type="bibr">[2013]</ref>): Monday night, Colin Powel, Robert Downey Junior and Sharon Stone. contains three mentions of type PERSON: Colin Powel, Robert Downey Junior, Sharon Stone and a mention labeled TIME: Monday night. As this is a joint chunking and labeling task, the standard approach is to formulate it as a sequence labeling problem, in which the label of a mention word encodes both the type and the position within the mention. In the previous example, a correct PER classification within the BIO encoding scheme is Robert B-PER Downey I-PER Junior I-PER .</p><p>While performance for this task is relatively high for short mentions, longer mentions are considerably more difficult to label correctly. Consider for example the sentence: The George Washington Bridge is owned and operated by the New York and New Jersey Port Authority. A standard annotation for this sentence labels <ref type="bibr">[George Washington Bridge]</ref> FACILITY and [New York and New Jersey Port Authority] ORG as mentions. Such examples pose difficulties to models due to the inherent bias created by, for example, New York mostly occurring as GPE. This is still a problem within neural network architectures <ref type="bibr" target="#b0">(Andor et al. [2016]</ref>). In order to mitigate the label bias problems <ref type="bibr" target="#b2">(Bottou [1991]</ref>, <ref type="bibr">Lafferty et al. [2001b]</ref>), models may require significant look-ahead and increased capacity (to encode that e.g. New is an ORG when followed by Port Authority or that George in the context of Bridge is a FACILITY) or global normalization with e.g. CRF objectives.</p><p>Alternatively, having the capacity to generate internal structure and update labels as this structure is built may allow a model to more naturally revise labeling decisions. For example, a correct label can be obtained by initially labeling George Washington as a PERSON and then composing [PERSON Bridge] into FACILITY, both decisions corresponding to frequent enough patterns which a model should be able to learn more easily from training data. For this purpose, we propose a transitionbased formulation which can incrementally construct mentions as labeled binary trees and which is trained in a reinforcement learning setting. Specifically, the labeling is obtained as the output of a sequence of actions, allowing it to either label an incoming token or compose the 2 nodes on the top of the current stack and assign it a (potentially different) label. As inner structure is not usually annotated, and hence cannot be learned directly, a reinforcement learning setting is the natural choice for learning and predicting it. In this paper, we propose a Q-function approximating network which positively rewards a sequence of actions which predicts a correct mention tree root. Crucially, we do not assign any reward to partial decisions in order to encourage the model to freely learn to label incomplete mention spans.</p><p>The remainder of the paper is organized as follows: Section 2 discusses relevant literature. Section 3 introduces our proposal for mention detection through reinforcement learning while Sections 4 and 5 present the experimental evaluation and conclude the paper.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Related work</head><p>Mention detection and named entity recognition<ref type="foot" target="#foot_0">foot_0</ref> , have been extensively studied in the literature, due to their usefulness to end-user tasks (such as question answering, converting unstructured information into structured data, etc). Datasets for named entity recognition have been created since the mid 90s, with the MUC-6 dataset, then continued with the CoNLL datasets <ref type="bibr" target="#b18">(Tjong Kim Sang [2002], Tjong Kim Sang and</ref><ref type="bibr">De Meulder [2003]</ref>), the ACE dataset (NIST <ref type="bibr">[2003]</ref>), and the OntoNotes dataset <ref type="bibr">(Pradhan et al. [2013]</ref>). The problem has also been studied across languages (English, Arabic, Chinese, Spanish, German, Dutch, and Hindi are among the most studied languages). Most of the approaches treat the task as a sequence labeling task, where each word gets assigned a tag corresponding to whether it is a non-mention word (usually, "O"), starts a mention or continues a mention. This corresponds to a reversible mapping from the original chunks to word-based labels (this BIO scheme was first described by <ref type="bibr" target="#b15">Ramshaw and Marcus [1994]</ref> for noun phrase chunking), and leads to standard sequence-based classification models such as maximum entropy <ref type="bibr" target="#b1">Borthwick et al. [1998]</ref>, <ref type="bibr" target="#b6">Florian et al. [2004]</ref>, CRFs ( <ref type="bibr">[Lafferty et al., 2001a]</ref>) and neural-network based approaches ( <ref type="bibr" target="#b4">[Collobert et al., 2011]</ref>). Approaches that attempt to produce the chunks directly have also been investigated, such as the one by <ref type="bibr" target="#b5">Daumé and Marcu [2005]</ref>.</p><p>A transition-based model for NER as an alternative to the standard encoding has been introduced in <ref type="bibr" target="#b10">Lample et al. [2016]</ref>, where it is shown to obtained state-of-the-art results among comparable models and it is only outperformed by a globally normalized LSTM model. The formulation is inspired by dependency parsing in which the labeling is the result of a sequence of transitions which at each step decide whether to mark an incoming word as non-mention, start/continue a mention or end a mention and assign a label. Under this formulation, for each labeled sequence there is an unique sequence of transitions which generates the correct annotation and therefore it is natural to remain within a supervised learning setting.</p><p>Reinforcement learning for sequence labeling problems in NLP (including Named Entity Recognition) has been proposed in <ref type="bibr" target="#b11">Maes et al. [2009]</ref>. Unlike our proposal, the action space closely follows the supervised NER formulation consisting of token-level labels using the BIO encoding, assigned either in a left-to-right order or in a free-order fashion. Rewards are given for each episode or for each action (positive if the label assigned is the same as the gold standard). They obtain competitive results when using left-to-right order and action-level rewards which outperform the more flexible free-order and episode reward alternatives.</p><p>Our work comes closer to that of <ref type="bibr" target="#b7">Jiang et al. [2012]</ref> in which the authors propose a hybrid reinforcement/apprenticeship learning algorithm for transition-based dependency parsing in order to obtain a better speed-accuracy trade-off. As a policy gradient algorithm as well as an apprenticeship learning approach fail to reach competitive performance, the authors propose an oracle-infused hybrid which during exploration uses the oracle to generate the correct action with fixed probability.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Mention Detection and Reinforcement Learning</head><p>We formulate the problem as a Markov Decision Process (MDP) (S, A, R), where S is the state space with discrete actions A and a reward function R : A × S → R. We learn the state-action value function Q and our policy π is a greedy policy in Q. The following section describes the formulation of the transition-based mention detection problem as an MDP.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">MDPs for mention detection</head><p>Transition Based Mention Detection The mention detection agent scans the given sentence from beginning to end making labeling decisions, given by the action space, sequentially and one word at a time. During learning, the agent is given rewards based on the gold annotation in the training data. The decision process terminates when the process consumes the entire sentence.</p><p>States We represent the current state using a stack and a buffer (using the terminology in <ref type="bibr" target="#b10">Lample et al. [2016]</ref>). The stack contains the sequence of tokens which have already been labeled, together with their labels, while the buffer consists of the words left to be processed. Table <ref type="table" target="#tab_0">1</ref> contains an example of a buffer and stack values for a transition sequence example. The neural network approximating the Q function uses features extracted from the current state, typically some features of the current word (top of the buffer) and several past tokens (the top elements of the stack). The specific input representation used is detailed in Section 4.1.</p><p>Action space Given a label set L we define an action space of size 2x|L|:</p><formula xml:id="formula_0">A = {Shift LABEL , Reduce LABEL |LABEL ∈ L}</formula><p>Shift actions move a token from the top of the buffer to the stack and assign it the class LABEL. Reduce actions group together and label the top 2 elements of the stack, which can be multi-word sequences themselves. There is no restriction on the Reduce LABEL to be consistent with the classes already assigned to the stack elements, i.e. the model can decide to re-label elements -for instance, joining a PERSON group with an O group to form a FACILITY group. A sequence of actions is uniquely mapped to a label sequence and it is read off the stack at the end of an episode. Table <ref type="table" target="#tab_0">1</ref> contains an example. Non-mention (O labels) are treated like any other labels with the exception of Reduce-O actions which are not allowed. </p><formula xml:id="formula_1">∅ George Washington Bridge Shift-PER George PER Washington Bridge Shift-PER George PER Washington PER Bridge Reduce-PER [George Washington] PER Bridge Shift-O [George Washington] PER Bridge O ∅ Reduce-FAC [George Washington Bridge] FAC ∅ -</formula><p>Episodes and rewards At test time, the episode is defined on the sentence level, that is, the agent starts at the beginning of the sentence and continues to make decisions until the entire sentence is consumed. However, during learning, we explore two types of episodes: sentence episodes (used at test time) and mention episodes. For sentence episodes the reward can simply be the F-score of the sentence (or a function thereof). For mention-level episodes, the agent starts the episode from the beginning of a mention (not necessarily at the beginning of the sentence), and we assign positive rewards if the entire mention is correctly labeled, negative otherwise. We do not assign any reward for intermediate decisions within the mention boundaries. In one of our experiments, however, we experimented with assigning partial reward in cases where the agent forms correct partial mentions, where partial mentions are considered correct if they occur in the training data a minimum number of times. The reader can find details about this in Section 4. The mention-based episodes terminate either when the agent labels the mention correctly or when it makes an error that cannot be corrected. We call these states terminal. Note that words that are not part of mentions are treated as single-word mentions with "O" labels.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Learning</head><p>As mention earlier, we approximate a state-action value function Q(S, A) using a neural network Q(S, A; θ) that takes the representation of a state S as input and outputs a value for each action A ∈ A. We use Temporal Difference (TD) learning to learn θ, the set of parameters used in the neural network. We specifically experimented with both SARSA and Q-learning TD algorithms <ref type="bibr" target="#b17">(Sutton and Barto [1998]</ref>). The parameters θ are randomly initialized and the agent uses an ǫ-greedy policy to explore. During exploration, we update the parameters θ by stochastic gradient descent (SGD) using gradients of the following loss function (Q-learning version):</p><formula xml:id="formula_2">L(θ) = (r + γ max a ′ Q(s ′ , a ′ ; θ -) -Q(s, a, θ)) 2</formula><p>where r is the reward the agent observes after taking action a from state s, arriving at state s ′ , and γ is the reward discounting factor. The target Q(.; θ -) is a copy of Q which is updated less frequently to stabilize the learning process as in <ref type="bibr" target="#b16">Schaul et al. [2016]</ref>. In order to keep the SGD update samples relatively independent, we compute the gradient of the loss function above for a batch of K agents exploring different sentences (or mentions in the mention-based episodes). For each time step in the learning process, we randomly choose K episodes from a pool of concurrent episodes N . When any of the concurrent episodes terminates, it is restarted by randomly selecting a new starting point from the training data. The algorithm for one-step Q-learning is given in Algorithm 1.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Algorithm 1 Multi-agent one-step Q-learning algorithm for transition-based mention detection</head><p>Input: D: training data, K: mini-batch size, N : number of concurrent learning episodes, T : total learning steps, α: learning rate, T u : θ -update period,γ: reward discounting factor Initialize θ for Q(s, a; θ) arbitrarily Set θ -← θ For i = 1 to N:</p><p>Initialize s i by randomly choosing a starting point from D For t = 1 to T: B = Choose K episodes from N randomly For j = 1 to K: Set i ← B[j] s j ← s i Choose action a j from state s j according to ǫ-greedy policy derived from Q Take action a j and observe state s ′ j and reward r j If s ′ j is terminal: Set R j ← 0 Set s i to a starting point randomly chosen from D Else:</p><formula xml:id="formula_3">Compute R j ← γ max a ′ Q(s ′ j , a ′ , θ -) Advance episode i by setting s i ← s ′ j Compute ∇θ = 1 K K j=1 ∂[r j + R j -Q(s j , a j , θ)] 2 ∂θ Update parameters θ ← θ + α∇θ If t mod T u == 0: Update θ -← θ<label>4</label></formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Experiments</head><p>We use two English and one Spanish mention detection data sets that vary in terms of size as well as the type system used (Table <ref type="table" target="#tab_1">2</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Models</head><p>Episodes and rewards We initially set episodes to consist of individual sentences and we assign positive rewards only at the end of a sentence. Given a state-action pair (s i , a i ) at time step i, the Delaying the reward until the end of the sentence might strain the model unnecessarily as mentionlevel assignments can be evaluated independently. However, since the model can flexibly change the labels assigned as well as the extent/label of a past mention, it is not immediately clear how to reward actions before a terminal state is reached. To overcome this shortcoming, we train on mention-level episodes, where the boundaries are obtained from the gold annotation. Specifically, each mention and each non-mention word become individual episodes (of length 1 in the case of non-mentions). An episode is finished either when an unrecoverable error has been made or all the tokens of the mention have been processed. We assign a non-0 reward only when the episode is over, equal to ±1 scaled by the length of the mention.</p><p>Learning We use one-step learning in the case of mention-based episodes and a larger TD step for sentence-based episodes. We update the parameters of the target network (θ -) every 5000 time steps. We use a budget of 3 million (T =3,000,000) for OntoNotes and 1 million for the much smaller CoNLL data sets. In both cases we use a batch size of 10 (K=10).</p><p>Baselines We use as baseline a feed forward NN trained in a supervised fashion optimizing the word-level log-likelihood. We use the same network for all data sets, trained using SGD with a linearly decaying learning rate (0.5:0.001) over 15 epochs.</p><p>NN-RL architecture Both the Q-function and the supervised baseline use the same following network architecture. The input is the concatenation of the target and context words (symmetric window of size 4) to which we add vectors for three standard features: dictionaries, capitalization flags and character-level representations (concatenation of the last hidden states of forward and backward LSTMs) as well as the previous 2 assigned labels. The word vectors are initialized with 300dimensional pre-trained embeddings build on a concatenation of Gigaword, BOLT and Wikipedia (totaling 6 billion tokens). Both the additional feature vectors as well as the word vectors are finetuned during training (i.e. error is back-propagated to the input representation). We use one hidden layer of size 2000 and sigmoid as its activation function (relu for Q function model) and use 0.5 dropout on the two final layers.</p><p>We build a Q-function network by mapping the features used in this standard NN architecture to the new model. More precisely, features that are functions of the target word operate on the top word of the buffer, while the left context is represented as features of the stack. We use a max-pooling 2-gram convolution layer to obtain a fixed-length representation for the words grouped in one stack element.</p><p>Hyper-parameter tuning Additional datasets (not used in this paper) have been used to determine robust settings for the NER/mention detection tasks, determining for example that SGD with decaying rate is better than Adagrad/Adadelta, 1 large hidden layer performs better than deeper architectures and modeling context as word concatenation outperformed the use of LSTMs. When available, hyperparameters reported in previous work as optimal (e.g. dimensionality of characterlevel LSTMs, dropout value) were employed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Results</head><p>Table <ref type="table" target="#tab_2">3</ref> reports F1 scores on the three data sets including 2016 state-of-the-art results, the supervised baseline system (SL) and reinforcement learning system (RL) with mention episodes.</p><p>SARSA and Q-learning perform similarly. The best results are obtained with mention episodes and the RL models perform similarly to the supervised counterpart on CoNLL English, and drop up to 1 to 2 F points on OntoNotes and CoNLL Spanish respectively. As expected, sentence episodes (omitted in Table <ref type="table" target="#tab_2">3</ref>) take much longer to converge and lead to overall poorer performance: Using a curriculum based on sentence length the models reach 87 F score on CoNLL English and only 56 on the more difficult Spanish data set, while using no curriculum halves the F scores. We examine the previous RL model as well as an additional variant denoted (RL+partial rewards) which gives partial rewards before mention episodes are complete. More precisely, this model encourages "reasonable" sub-mention structures by rewarding partial decisions which lead to submentions that have been seen in training.  <ref type="table" target="#tab_3">4</ref> shows the results broken down by (sub-)mention size. The mention words are grouped together only marginally above chance level. When words are grouped correctly, the labels assigned are correct more than half of the time. This accuracy is much lower for mentions of size 1 (11%) where we observe the assigned label to be meaningless most of the times, e.g. <ref type="bibr">[[China]</ref> TIME Daily] ORG . We hypothesis this is happening because the model is using its look-ahead capabilities to assign correct labels and sees no benefit in making reasonable partial label assignments. The additional partial rewards used with the RL+partial model lead, as expected, to much more coherent sub-mention structures, both in terms of correct chunking and of labels assigned. Surprisingly though, this does not improve overall results, with RL+partial scoring ≈ 1F point bellow RL on the OntoNotes development dataset.</p><p>Label bias errors We devise a similar method to identify errors which might be caused by label bias. More precisely, we extract cases such as New York Stock Market incorrectly tagged (correct label is ORG), possibly due to the [New York]'s strong GPE bias. The larger mention might be incorrectly identified in a number of ways. We hypothesize that label bias may play a role if either the entire mention or any prefix of it is tagged as GPE (Geographical and Political Entity), resulting in the extent being misclassified, such as in: [New York] GPE [Stock Market] ORG . We are again using the development and test portions of OntoNotes and investigate the system output of the supervised and of the Q-learning transition-based models. The results are in Table <ref type="table" target="#tab_4">5</ref>. As it can be observed, both models make very few mistakes of this type (the data contains approximately 30K mentions). We are however only extracting cases involving sub-mentions seen in the data and might be underestimating the frequency of these errors. It may also be the case that given large annotated data of high quality, models make much fewer label bias errors. Investigating the several cases for which the RL corrects the supervised model, for the most cases, although not all, the sub-mention is correctly labeled, label which is further revised as the mention is processed. The word-level labels continue to be, as suggested by</p><p>Table 4, mostly random, often rare labels such as LANGUAGE (LANG). Some examples include: [[Hong LANG Kong ORD ] GPE [International LANG Airport LANG ] FAC ] FAC , [[[one hundred] CARD [and twenty] ORG ] CARD dollars] MONEY , [Asia [-[Pacific [Special [Olympic Games] EVENT ] EVENT ] EVENT ] EVENT ] EVENT (omitting word labels)</p><p>5 Conclusions and future work</p><p>We have proposed a transition-based formulation for the mention detection task which generates mention parses as labeled binary trees and allows the model to create sub-mentions and flexibly revise labeling decisions. We have used reinforcement learning to train this model, by rewarding complete mention labels consistent with gold-standard annotations. In this work we have used a convolutional layer to build compositional representations for phrases. In the future we plan to investigate some of the methods proposed in the vast existing literature on this topic, including ways to pretrain such composition functions using unsupervised, language-learning-type of objectives.</p><p>We plan to also investigate ways to improve learning by bootstrapping with a policy learned in a supervised fashion, used to pretrain a critic in an actor-critic model.</p><p>Finally, we want to investigate different ways of assigning rewards. In particular, we plan to use rewards as a means to integrate training signal that might not be available (or may be too expensive to compute) at decode time, such as rewarding partial mentions which are consistent with syntactic constituents, grouping together words which exhibit high co-occurrence statistics, or mentions that agree with other mention detection systems.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Transition sequence example for George Washington Bridge</figDesc><table><row><cell>Stack</cell><cell>Buffer</cell><cell>Decision</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Data set statistics: number of mention types (excluding O) and number of tokens.</figDesc><table><row><cell>Data set</cell><cell cols="4">#Labels #Train #Dev #Test</cell></row><row><cell>CoNLL En Tjong Kim Sang and De Meulder [2003]</cell><cell>4</cell><cell>232K</cell><cell>58K</cell><cell>53K</cell></row><row><cell cols="2">CoNLL Spa Tjong Kim Sang and De Meulder [2003] 4</cell><cell>270K</cell><cell>54k</cell><cell>52k</cell></row><row><cell>OntoNotes En Pradhan et al. [2013]</cell><cell>18</cell><cell cols="3">1778K 271K 186K</cell></row><row><cell cols="5">reward is 0 if s i+1 is not terminal, i.e. the buffer is not empty, otherwise the reward is the F-score or</cell></row><row><cell cols="5">the accuracy (scaled to the [0:10] range) of the labels generated by the a 1:i action sequence.</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Mention detection F1 scores: State of the art, supervised baseline (SL) and Sarsa/Q-learning using mention-level episodes (RL). *-with tuned hyper-parameters.We further analyze the structure and the partial labels that the RL model assigns to investigate whether sub-mentions receive labels which are consistent with other occurrences as individual mentions. Specifically, for each mention, we extract all its occurrences, if any, as a subsequence of a larger mention in the development and test data (for example Hong Kong and Hong Kong Disneyland). We further count how many times the original mention is identified as a chunk ([[Hong Kong] Disneyland] vs Hong [Kong Disneyland]]) as well as how many times the assigned label is consistent with the original label (e.g.[[Hong Kong]  GPE Disneyland] vs.[[Hong Kong]  ORG Disneyland]).</figDesc><table><row><cell></cell><cell cols="2">CoNLL English</cell><cell cols="2">OntoNotes</cell><cell cols="2">CoNLL Spanish</cell></row><row><cell>Model</cell><cell>Dev</cell><cell>Test</cell><cell>Dev</cell><cell>Test</cell><cell>Dev</cell><cell>Test</cell></row><row><cell>Lample et al. [2016]</cell><cell>-</cell><cell cols="2">90.94 -</cell><cell></cell><cell>-</cell><cell>85.75</cell></row><row><cell cols="6">Chiu and Nichols [2015] 94.03* 91.62 84.57* 86.28 -</cell><cell>-</cell></row><row><cell>SL</cell><cell>93.06</cell><cell cols="2">89.85 86.39</cell><cell cols="3">85.59 83.82 84.64</cell></row><row><cell>RL-Sarsa</cell><cell>93.22</cell><cell cols="2">89.28 85.15</cell><cell cols="3">85.35 81.29 83.61</cell></row><row><cell>RL-Qlearn</cell><cell>93.25</cell><cell cols="2">89.17 85.23</cell><cell cols="3">84.67 81.72 84.35</cell></row><row><cell>Sub-mentions</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 :</head><label>4</label><figDesc>Labels assigned to sub-mentions broken-down by mention size. Chk: percentage of times the sub-mention is a chunk of the larger mention (Chk rnd: probability of random). Corr. lbl:</figDesc><table><row><cell cols="7">Percentage of times the correct label is assigned to it. Chance: 0.08</cell></row><row><cell></cell><cell></cell><cell></cell><cell>RL</cell><cell cols="2">RL+partial reward</cell><cell></cell></row><row><cell cols="5">Sz Chk rnd. Chk Corr. lbl Chk</cell><cell>Corr. lbl</cell><cell>Correct example</cell></row><row><cell>1</cell><cell>1.0</cell><cell>1.0</cell><cell>0.11</cell><cell>1.0</cell><cell>0.65</cell><cell>[two [hours] TIME ] TIME</cell></row><row><cell>2</cell><cell>0.44</cell><cell>0.46</cell><cell>0.51</cell><cell>0.65</cell><cell>0.88</cell><cell>[[New York] GPE Stock Market] ORG</cell></row><row><cell>3</cell><cell>0.33</cell><cell>0.41</cell><cell>0.71</cell><cell>0.60</cell><cell>0.93</cell><cell>[the [Sino -Japanese] NORP war] EVENT</cell></row><row><cell>4</cell><cell>0.31</cell><cell>0.35</cell><cell>0.68</cell><cell>0.62</cell><cell>0.92</cell><cell>[end of [August of last year] DATE ]</cell></row></table><note><p>DATE</p><p>Table</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 5 :</head><label>5</label><figDesc>Number of potential label bias errors made by each model, broken down by size of inner mention (0 for mentions larger than 5). Examples contain assigned label as subscript and correct label as superscript.</figDesc><table><row><cell cols="4">Men. size #SL errors #RL errors Example</cell></row><row><cell>2 3 4</cell><cell>36 15 2</cell><cell>28 5 0</cell><cell>[[Hong Kong] Disneyland] FACILITY GPE [[Bank of China] Tower] FACILITY ORG [[one hundred and twenty] dollar] MONEY CARDINAL</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>The main difference between the two is that mention detection has a larger scope: besides named mentions, it also identifies nominal and pronominal mentions.</p></note>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">Globally normalized transition-based neural networks</title>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Andor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Alberti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Weiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aliaksei</forename><surname>Severyn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alessandro</forename><surname>Presta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuzman</forename><surname>Ganchev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Slav</forename><surname>Petrov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Collins</surname></persName>
+		</author>
+		<idno>arxiv:1603.06042</idno>
+		<ptr target="http://arxiv.org/abs/1603.06042.cite" />
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Exploiting diverse knowledge sources via maximum entropy in named entity recognition</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Borthwick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sterling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Agichtein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Grishman</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1998">1998</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Une Approche théorique de l&apos;Apprentissage Connexionniste: Applications à la Reconnaissance de la Parole</title>
+		<author>
+			<persName><forename type="first">Léon</forename><surname>Bottou</surname></persName>
+		</author>
+		<ptr target="http://leon.bottou.org/papers/bottou-91a" />
+		<imprint>
+			<date type="published" when="1991">1991</date>
+			<pubPlace>Orsay, France</pubPlace>
+		</imprint>
+		<respStmt>
+			<orgName>Université de Paris XI</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">PhD thesis</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">Named entity recognition with bidirectional lstm-cnns</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">C</forename><surname>Jason</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Chiu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Nichols</surname></persName>
+		</author>
+		<idno>CoRR, abs/1511.08308</idno>
+		<ptr target="http://arxiv.org/abs/1511.08308" />
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Natural language processing (almost) from scratch</title>
+		<author>
+			<persName><forename type="first">Ronan</forename><surname>Collobert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Weston</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Léon</forename><surname>Bottou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Karlen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koray</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pavel</forename><surname>Kuksa</surname></persName>
+		</author>
+		<ptr target="http://dl.acm.org/citation.cfm?id=1953048.2078186" />
+	</analytic>
+	<monogr>
+		<title level="j">J. Mach. Learn. Res</title>
+		<idno type="ISSN">1532-4435</idno>
+		<imprint>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page" from="2493" to="2537" />
+			<date type="published" when="2011-11">November 2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">A large-scale exploration of effective global features for a joint entity detection and tracking model</title>
+		<author>
+			<persName><forename type="first">Hal</forename><surname>Daumé</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">,</forename><surname>Iii</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Marcu</surname></persName>
+		</author>
+		<idno type="DOI">10.3115/1220575.1220588</idno>
+		<ptr target="http://dx.doi.org/10.3115/1220575.1220588" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Conference on Human Language Technology and Empirical Methods in Natural Language Processing, HLT &apos;05</title>
+		<meeting>the Conference on Human Language Technology and Empirical Methods in Natural Language Processing, HLT &apos;05<address><addrLine>Stroudsburg, PA, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2005">2005</date>
+			<biblScope unit="page" from="97" to="104" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">A statistical model for multilingual entity detection and tracking</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Florian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Hassan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ittycheriah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kambhatla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Nicolov</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Roukos</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Human Language Technology Conference of the North American Chapter of the Association for Computational Linguistics: HLT-NAACL 2004</title>
+		<meeting>the Human Language Technology Conference of the North American Chapter of the Association for Computational Linguistics: HLT-NAACL 2004</meeting>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+			<biblScope unit="page" from="1" to="8" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Learned prioritization for trading off accuracy and speed</title>
+		<author>
+			<persName><forename type="first">Jiarong</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Teichert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hal</forename><surname>Daumé</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iii</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Eisner</surname></persName>
+		</author>
+		<ptr target="http://cs.jhu.edu/~jason/papers/#jiang-et-al-2012-nips" />
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems 25</title>
+		<meeting><address><addrLine>Lake Tahoe, NV</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2012-12">December 2012</date>
+			<biblScope unit="page" from="1331" to="1339" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Conditional random fields: Probabilistic models for segmenting and labeling sequence data</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lafferty</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mccallum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Pereira</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ICML2001</title>
+		<meeting>ICML2001</meeting>
+		<imprint>
+			<date type="published" when="2001">2001</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Conditional random fields: Probabilistic models for segmenting and labeling sequence data</title>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">D</forename><surname>Lafferty</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Mccallum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fernando</forename><forename type="middle">C N</forename><surname>Pereira</surname></persName>
+		</author>
+		<ptr target="http://dl.acm.org/citation.cfm?id=645530.655813" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Eighteenth International Conference on Machine Learning, ICML &apos;01</title>
+		<meeting>the Eighteenth International Conference on Machine Learning, ICML &apos;01<address><addrLine>San Francisco, CA, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Morgan Kaufmann Publishers Inc</publisher>
+			<date type="published" when="2001">2001</date>
+			<biblScope unit="page" from="282" to="289" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Neural architectures for named entity recognition</title>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Lample</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Miguel</forename><surname>Ballesteros</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sandeep</forename><surname>Subramanian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kazuya</forename><surname>Kawakami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Dyer</surname></persName>
+		</author>
+		<idno>CoRR, abs/1603.01360</idno>
+		<ptr target="http://arxiv.org/abs/1603.01360" />
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Structured prediction with reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Francis</forename><surname>Maes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ludovic</forename><surname>Denoyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Gallinari</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/s10994-009-5140-8</idno>
+		<ptr target="http://dx.doi.org/10.1007/s10994-009-5140-8" />
+	</analytic>
+	<monogr>
+		<title level="j">Mach. Learn</title>
+		<idno type="ISSN">0885-6125</idno>
+		<imprint>
+			<biblScope unit="volume">77</biblScope>
+			<biblScope unit="issue">2-3</biblScope>
+			<biblScope unit="page" from="271" to="301" />
+			<date type="published" when="2009-12">December 2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">The ACE evaluation plan</title>
+		<author>
+			<persName><surname>Nist</surname></persName>
+		</author>
+		<ptr target="www.nist.gov/speech/tests/ace/index.htm" />
+		<imprint>
+			<date type="published" when="2003">2003</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<author>
+			<persName><forename type="first">Alessandro</forename><surname>Sameer Pradhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nianwen</forename><surname>Moschitti</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tou</forename><surname>Hwee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anders</forename><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olga</forename><surname>Björkelund</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuchen</forename><surname>Uryupina</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhong</surname></persName>
+		</author>
+		<title level="m">Towards robust linguistic analysis using ontonotes</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<ptr target="http://www.aclweb.org/anthology/W13-3516" />
+		<title level="m">Proceedings of the Seventeenth Conference on Computational Natural Language Learning</title>
+		<meeting>the Seventeenth Conference on Computational Natural Language Learning<address><addrLine>Sofia, Bulgaria</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2013-08">August 2013</date>
+			<biblScope unit="page" from="143" to="152" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Exploring the statistical derivation of transformational rule sequences for part-ofspeech tagging</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Ramshaw</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Marcus</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACL Workshop on Combining Symbolic and Statistical Approaches to Language</title>
+		<meeting>the ACL Workshop on Combining Symbolic and Statistical Approaches to Language</meeting>
+		<imprint>
+			<date type="published" when="1994">1994</date>
+			<biblScope unit="page" from="128" to="135" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Prioritized experience replay</title>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Schaul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Quan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ioannis</forename><surname>Antonoglou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Silver</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Introduction to Reinforcement Learning</title>
+		<author>
+			<persName><forename type="first">Richard</forename><forename type="middle">S</forename><surname>Sutton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">G</forename><surname>Barto</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1998">1998</date>
+			<publisher>MIT Press</publisher>
+			<pubPlace>Cambridge, MA, USA</pubPlace>
+		</imprint>
+	</monogr>
+	<note>1st edition</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Introduction to the conll-2002 shared task: Language-independent named entity recognition</title>
+		<author>
+			<persName><forename type="first">Erik</forename><forename type="middle">F</forename><surname>Tjong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kim</forename><surname>Sang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of CoNLL-2002</title>
+		<meeting>CoNLL-2002<address><addrLine>Taipei, Taiwan</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2002">2002</date>
+			<biblScope unit="page" from="155" to="158" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Tjong Kim Sang and Fien De Meulder. Introduction to the conll-2003 shared task: Languageindependent named entity recognition</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Erik</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of CoNLL-2003</title>
+		<editor>
+			<persName><forename type="first">Walter</forename><surname>Daelemans</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Miles</forename><surname>Osborne</surname></persName>
+		</editor>
+		<meeting>CoNLL-2003<address><addrLine>Edmonton, Canada</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2003">2003</date>
+			<biblScope unit="page" from="142" to="147" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

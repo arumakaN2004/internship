@@ -1,0 +1,2735 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">A Simple Latent Diffusion Approach for Panoptic Segmentation and Mask Inpainting</title>
+				<funder>
+					<orgName type="full">Google DeepMind</orgName>
+				</funder>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2024-07-16">16 Jul 2024</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Wouter</forename><surname>Van</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Segments.ai</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Bert</forename><surname>De Brabandere</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Segments.ai</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">A Simple Latent Diffusion Approach for Panoptic Segmentation and Mask Inpainting</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2024-07-16">16 Jul 2024</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">41B64E6940F4E609D7FC4790D596C6F8</idno>
+					<idno type="arXiv">arXiv:2401.10227v2[cs.CV]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-05T03:10+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Latent Diffusion</term>
+					<term>Panoptic Segmentation</term>
+					<term>Dense Prediction</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Panoptic and instance segmentation networks are often trained with specialized object detection modules, complex loss functions, and ad-hoc post-processing steps to manage the permutation-invariance of the instance masks. This work builds upon Stable Diffusion and proposes a latent diffusion approach for panoptic segmentation, resulting in a simple architecture that omits these complexities. Our training consists of two steps: (1) training a shallow autoencoder to project the segmentation masks to latent space; (2) training a diffusion model to allow imageconditioned sampling in latent space. This generative approach unlocks the exploration of mask completion or inpainting. The experimental validation on COCO and ADE20k yields strong segmentation results. Finally, we demonstrate our model's adaptability to multi-tasking by introducing learnable task embeddings. The code and models will be made available.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>The image segmentation task <ref type="bibr" target="#b48">[49,</ref><ref type="bibr" target="#b53">54]</ref> has gained popularity in the literature, encompassing three popular subfields: semantic, instance, and panoptic segmentation. Over the years, segmentation tools have proven their usefulness for a wide range of applications, such as autonomous driving <ref type="bibr" target="#b18">[19]</ref>, medical imaging <ref type="bibr" target="#b51">[52]</ref>, agriculture <ref type="bibr" target="#b16">[17]</ref>, and augmented reality <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b25">26]</ref>. Current methods are built upon convolutional networks <ref type="bibr" target="#b29">[30]</ref> and transformers <ref type="bibr" target="#b20">[21,</ref><ref type="bibr" target="#b75">77]</ref> to learn hierarchical image representations, and to simultaneously leverage large-scale datasets <ref type="bibr" target="#b46">[47,</ref><ref type="bibr" target="#b89">91]</ref>. Earlier segmentation approaches relied on specialized architectures <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b28">29,</ref><ref type="bibr" target="#b70">72,</ref><ref type="bibr" target="#b79">81]</ref>, such as region proposal networks <ref type="bibr" target="#b61">[63]</ref> and dynamic convolutions <ref type="bibr" target="#b34">[35]</ref>. More recent approaches <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b14">15]</ref> advocate for an end-to-end strategy but introduce complex loss functions, e.g., bipartite matching. Some works have shown promising results without the necessity for labels <ref type="bibr">[18, 74-76, 80, 82]</ref>, but likewise require highlyspecialized modules, such as region proposal networks or clustering. Differently, we seek to leverage generative models to bypass the aforementioned components. This observation aligns with recent works <ref type="bibr">[10-12, 43, 51]</ref> advocating for general computer vision models in an attempt to unify the field. These pioneering works Multi-Task Extension Task Embeddings Instance Semantic Depth Fig. <ref type="figure">1:</ref> (Left:) We present a simple generative approach for panoptic segmentation that builds upon Stable Diffusion <ref type="bibr" target="#b62">[64]</ref>. The key idea is to leverage the diffusion process to bypass complex detection modules and to unlock mask inpainting. The generative process is conditioned on RGB images to iteratively predict the masks. (Right:) Our framework can be extended to a multi-task setting by introducing task embeddings.</p><p>limit the adoption of task-specific components but instead use a generative process. In a similar vein, we take inspiration from recent text-to-image diffusion models <ref type="bibr" target="#b19">[20,</ref><ref type="bibr" target="#b30">31,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b54">55,</ref><ref type="bibr" target="#b55">56,</ref><ref type="bibr" target="#b59">61,</ref><ref type="bibr" target="#b60">62,</ref><ref type="bibr" target="#b62">64]</ref> to tackle the segmentation task in a generative fashion. In addition to the diffusion model's general architecture, we further motivate this decision as follows: (i ) diffusion models generate images with high photorealism and diversity; (ii ) perform on par with autoregressive priors while being more computationally efficient <ref type="bibr" target="#b59">[61,</ref><ref type="bibr" target="#b66">68]</ref>; (iii ) learn high-quality spatial representations, advantageous for dense prediction tasks; (iv ) naturally exhibit image-editing capabilities. We now aim to build upon these properties. To realize this objective, we introduce LDMSeg, a simple Latent Diffusion Model for Segmentation, visualized in Figure <ref type="figure">1</ref>. Our contributions are fourfold:</p><p>-Generative Framework: We propose a fully generative approach based on Latent Diffusion Models (LDMs) for panoptic segmentation. We build upon Stable Diffusion <ref type="bibr" target="#b62">[64]</ref> to strive for simplicity and computational efficiency. -General-Purpose Design: As a result, we circumvent specialized architectures, complex loss functions, and object detection modules, present in the majority of prevailing methods. Here, the denoising objective omits the necessity for object queries, region proposals, and Hungarian matching <ref type="bibr" target="#b43">[44]</ref> to handle the permutation-invariance of the instances. -Mask Inpainting: We apply our method to scene-centric datasets. In contrast to prior art, we demonstrate mask inpainting for different sparsities. -Multi-Task Framework: Our simple and general approach can easily be extended to train a single generative model for multiple tasks, like instance segmentation, semantic segmentation and depth prediction. Querying the model for a different task merely requires changing the task embedding. To the best of our knowledge, this paper presents the first latent diffusion approach that achieves strong results for panoptic segmentation, while also extending to mask inpainting and multi-task learning.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Related Work</head><p>Panoptic Segmentation. Panoptic segmentation <ref type="bibr" target="#b39">[40]</ref> has lately gained popularity as it combines semantic and instance segmentation. In particular, its goal is to detect and segment both stuff-like (e.g., vegetation, sky, mountains, etc.) and thing-like (e.g., person, cat, car, etc.) categories. Earlier works modified instance segmentation architectures to additionally handle (amorphous) stuff categories as they are hard to capture with bounding boxes. For instance, Kirillov et al. showed promising results by making independent predictions using semantic and instance segmentation architectures <ref type="bibr" target="#b39">[40]</ref>, and later by integrating a semantic segmentation branch with a feature pyramid network (FPN) into Mask R-CNN <ref type="bibr" target="#b38">[39]</ref>. Other works <ref type="bibr" target="#b13">[14,</ref><ref type="bibr" target="#b83">85]</ref> extend this idea by relying on specialized architectures and loss functions from both segmentation fields. More recent works <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b14">15,</ref><ref type="bibr" target="#b15">16,</ref><ref type="bibr" target="#b76">78,</ref><ref type="bibr" target="#b85">87,</ref><ref type="bibr" target="#b88">90]</ref> handle things and stuff categories in a unified way via object queries and Hungarian matching <ref type="bibr" target="#b43">[44]</ref>. These works generally depend on specialized modules -such as anchor boxes <ref type="bibr" target="#b61">[63]</ref>, non-maximum suppression <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b32">33]</ref>, merging heuristics <ref type="bibr" target="#b39">[40,</ref><ref type="bibr" target="#b83">85]</ref>, or bipartite matching algorithms <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b14">15,</ref><ref type="bibr" target="#b76">78]</ref>, etc. -to generate panoptic masks. Instead, we propose a task-agnostic generative framework to bypass these components. Consequently, we refrain from using task-specific augmentations, such as large-scale jittering or copy-paste augmentations <ref type="bibr" target="#b24">[25]</ref>.</p><p>General-purpose Frameworks. Similar to our work, a few task-agnostic solutions have been suggested that cast vision problems as a generative process. Kolesnikov et al. <ref type="bibr" target="#b42">[43]</ref> minimized task-specific knowledge by learning task-specific guiding codes with an LLM, to train a separate vision model. Chen et al. <ref type="bibr" target="#b11">[12]</ref> simplified this procedure by framing vision tasks as language modeling tasks, within a single model. Lu et al. <ref type="bibr" target="#b50">[51]</ref> also follow this route and show promising results for a large variety of vision and language tasks using a unified framework. Each work presents the input as a sequence of discrete tokens which are subsequently reconstructed via autoregressive modeling. Other works <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b54">55,</ref><ref type="bibr" target="#b77">79]</ref> leverage masked image modeling to train a single model for multiple vision tasks. Differently, we leverage the denoising process in continuous latent space, which is well-suited to handle dense prediction tasks with high-dimensional inputs <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b30">31,</ref><ref type="bibr" target="#b62">64]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Denoising Diffusion Models.</head><p>Denoising diffusion models <ref type="bibr" target="#b30">[31,</ref><ref type="bibr" target="#b65">67,</ref><ref type="bibr" target="#b66">68]</ref> were introduced as a new class of generative models. Recent strategies <ref type="bibr" target="#b19">[20,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b55">56,</ref><ref type="bibr" target="#b59">61]</ref> additionally leverage text as guidance, e.g., via CLIP embeddings, to achieve results with impressive realism and control. Building upon its success, a few diffusion-based solutions appeared in the segmentation literature. However, they have undesirable properties: (i ) the inability to differentiate between instances <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b2">3,</ref><ref type="bibr" target="#b4">5,</ref><ref type="bibr" target="#b33">34,</ref><ref type="bibr" target="#b81">83]</ref>, (ii ) the necessity for specialized architectures and loss functions <ref type="bibr" target="#b26">[27,</ref><ref type="bibr" target="#b84">86]</ref>, or (iii ) the dependence on object detection weights and bit diffusion <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b12">13]</ref>. The closest related work from Chen et al. <ref type="bibr" target="#b9">[10]</ref>, presents a framework for panoptic segmentation by leveraging the diffusion process in pixel-space. In contrast, we rigorously follow latent diffusion models by relying on continuous latent codes without the necessity for object detection data. Importantly, we can effortlessly leverage public image-diffusion weights <ref type="bibr" target="#b62">[64]</ref> as we keep the architecture task-agnostic.</p><p>Image Descriptors &amp; Task Embeddings Sec. 3.1 Sec. 3.2 2). In the second stage, the error between the predicted noise ε and the applied Gaussian noise ϵ is minimized. During inference, we traverse the denoising process by starting from Gaussian noise. The models ft and fi respectively encode the labels and images.</p><p>While we rely on the image encoder fi from Stable Diffusion <ref type="bibr" target="#b62">[64]</ref>, we focus on ft and g for segmentation. We aim to prioritize generality by limiting task-specific components.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Method</head><p>Preliminaries. This paper aims to train a fully generative model for panoptic segmentation via the denoising diffusion paradigm <ref type="bibr" target="#b30">[31]</ref>. While this generative approach results in longer sampling times than discriminative methods, we justify this decision through four different lenses: (i ) ease of use -diffusion models omit specialized modules, such as non-maximum suppression or region proposal networks, are stable to train, and exhibit faster sampling than autoregressive models <ref type="bibr" target="#b71">[73]</ref>; (ii ) compositionality -this generative approach captures complex scene compositions with high realism and diversity, while also enabling image editing <ref type="bibr" target="#b59">[61]</ref>; (iii ) dataset-agnostic -we rely on spatially structured representations that are not tied to predefined classes or taxonomies; (iv ) computational costlatent diffusion models <ref type="bibr" target="#b62">[64]</ref> reduce the computational requirements by modeling latents instead of pixels with an autoencoder <ref type="bibr" target="#b37">[38,</ref><ref type="bibr">57]</ref>. Motivated by these points, we create a framework that builds upon latent diffusion models' generative power <ref type="bibr" target="#b59">[61,</ref><ref type="bibr" target="#b62">64]</ref> for the segmentation task.</p><p>Problem Setup. The considered segmentation task requires a dataset of images X = {x 1 , . . . , x n } and corresponding ground truth panoptic segmentation masks Y = {y 1 , . . . , y n }. We don't make any distinction between things or stuff classes but handle all classes identically. We start by focusing on predicting panoptic IDs without the classes, rendering the method class-agnostic. Later, we extend our approach to also include class labels via task embeddings. Assume that all images are of size H × W . We train a segmentation model to realize the mapping R 3×H×W → R N ×H×W . For each pixel the model performs a soft assignment over the instances {1, . . . , N }. Let the latent representations z i and z t respectively refer to the image and target features after the projection to D-dimensional latents R D×H/f ×W/f , where f ∈ N denotes the resizing factor.</p><p>From a high-level perspective, our method has two key components: learning the prior over segmentation latents z t and learning a conditional diffusion process in latent space. First, we train a shallow autoencoder to capture the prior distribution p(z t ) that learns to compress the labels into compact latent codes z t . Second, we train a diffusion process -conditioned on the image and target features p(y|z t , z i ). This component is responsible for decoding noisy target features, guided by image features z i . We make a similar derivation as <ref type="bibr" target="#b59">[61]</ref> but condition the generative process on images. Formally, this two-step procedure allows us to construct the conditional distribution p(y|x) via the chain rule as p(y|x) = p(y|z t , z i ) • p(z t ). Both terms, p(z t ) and p(y|z t , z i ), are reflected in our framework as two separate training stages (see Figure <ref type="figure" target="#fig_0">2</ref>). In particular, Section 3.1 discusses the learning of the prior via autoencoding and Section 3.2 leverages this prior to train a latent diffusion model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Stage 1: Compress Targets</head><p>In the first step, we train a network to compress the task-specific targets into latent codes. While we will focus on panoptic segmentation masks, we note that a similar strategy is applicable to other dense prediction targets (see Section 4.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Motivation.</head><p>The motivation to design a shallow autoencoder stems from the observation that segmentation maps differ fundamentally from images as they are lower in entropy. First, these masks typically contain only a small number of unique values as they only capture the object's general shape and location in the scene. Second, neighboring pixels are strongly correlated and often identical, resulting in largely spatially redundant information. We conclude that the segmentation task only necessitates a shallow network to efficiently compress the task's targets and to reliably capture the prior distribution p(z t ). We hypothesize that this observation holds for a myriad of dense prediction tasks, such as panoptic segmentation, depth prediction, saliency estimation etc. This also justifies why we refrain from using more advanced autoencoders that rely on computationally demanding architectures with adversarial or perceptual losses <ref type="bibr" target="#b35">[36,</ref><ref type="bibr" target="#b87">89]</ref>, e.g., VQGAN <ref type="bibr" target="#b22">[23]</ref>, typically used to encode images <ref type="bibr" target="#b62">[64]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Encoding.</head><p>We analyze several encoding strategies to represent the input segmentation map y, latents z t and output ŷ. 1. Input y: Let N denote the maximum number of instances per image. RGBencoding (3 channels), bit-encoding (log 2 N channels), one-hot-encoding (N channels), or positional-encoding <ref type="bibr" target="#b75">[77]</ref> seem all justifiable options. However, onehot encoding unnecessarily expands the input dimensions and bit encoding avoids the need for a fixed color palette for semantic segmentation. Hence, we follow <ref type="bibr" target="#b9">[10]</ref> in representing the instances as bits. 2. Latent code z t : No vector quantization or dimensionality reduction is applied to the latent codes. We empirically found that directly using the continuous latents resulted in a simple architectural design with a small memory footprint (shallow) while simultaneously demonstrating encouraging segmentation results for both reconstruction and generation. 3. Output ŷ: The output is one-hot encoded to train the autoencoder with a standard cross-entropy loss. In practice, we define N output channels to reconstruct N different instances in a scene, e.g., 128.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Architectural Design.</head><p>The architecture of the autoencoder follows a simple and shallow design. It comprises an encoder f t and decoder g, yielding the overall function g • f t . The encoder f t includes only a few strided convolutions to compress the targets and is inspired by ControlNet <ref type="bibr" target="#b86">[88]</ref>. For instance, targets with size 512×512 can be resized efficiently to 64×64, in order to leverage the latent space of Stable Diffusion <ref type="bibr" target="#b62">[64]</ref> by stacking 3 convolutions of stride 2. Similarly, the decoder g consists of one or more transpose convolutions to upscale the masks and minimize a loss at pixel-level. As a consequence, the number of trainable parameters is at least 2 orders of magnitudes smaller than the amount of parameters in the diffusion model h (≈ 2M vs. 800M). The model's shallow design brings several advantages to the table: fast training, good generalization across datasets, and applicability to inpainting without architectural changes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Loss Function.</head><p>The autoencoder aims to minimize the reconstruction error L rec between the outputs ŷ and the one-hot encoded segmentation masks y. While regression losses are a valid choice, we opt for a categorical loss due to the segmentation task's discrete nature. The reconstruction loss comprises two loss terms: (i ) the cross-entropy loss L ce enforces unique and confident predictions for each pixel; (ii ) the mask loss L m further refines the segmentation masks by treating each instance individually, alleviating the need for exhaustively labeled images, in contrast to prior generalists <ref type="bibr" target="#b42">[43,</ref><ref type="bibr" target="#b77">79]</ref>. This term is implemented via the BCE and Dice losses <ref type="bibr" target="#b28">[29,</ref><ref type="bibr" target="#b69">71]</ref>. Note that this autoencoding strategy prevents the need for Hungarian matching <ref type="bibr" target="#b43">[44]</ref>.</p><p>Typically, latent diffusion models incorporate a penalty term Ω into the loss formulation to align the bottleneck latents with a standard Gaussian distribution N (0, I). This term generally takes the form of a KL divergence, resulting in a variational autoencoder <ref type="bibr" target="#b37">[38]</ref>. However, we empirically observed that weight decay regularization suffices to keep the weights w, and by extension the latents z t , bounded (see Section 4.3). Consequently, the magnitude of the model's weights ||w|| 2 is penalized, resulting in the final loss formulation: We can increase the RGB-image's importance by strengthening the noise: (i) Following <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b62">64]</ref>, we downscale the latents zc using scaling factor s ∈ R and demonstrate its impact -Row 1 (s = 1.0) is clearly easier to decode than row 2 (s ≈ 0.18 <ref type="bibr" target="#b62">[64]</ref>). (ii) Losses for timesteps near 0 are further downscaled to avoid overfitting. Both strategies force the model to focus on the RGB image in generating plausible segmentation maps. Note, we don't apply explicit constraints to the prior distribution p(zt), e.g., match a standard Gaussian N (0, 1). where ŷ denotes the reconstructed segmentation map. Furthermore, we follow PointRend <ref type="bibr" target="#b41">[42]</ref> to select logits that correspond with uncertain regions. This strategy limits the memory consumption as well as the total training time.</p><formula xml:id="formula_0">L AE (w; y) = L rec (w; ŷ, y) + Ω(z t , w) = L ce (w; ŷ, y) + L m (w; ŷ, y) + λ||w|| 2 2 , (<label>1</label></formula><formula xml:id="formula_1">)</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Stage 2: Train a Denoising Diffusion Model</head><p>Image-Conditioned Diffusion Process. The second stage of the framework models the function h via a conditional diffusion process. We aim to learn a diffusion process over discrete timesteps by conditioning the model on images and noisy segmentation masks for each individual timestep. We further follow the formulation of Stable Diffusion <ref type="bibr" target="#b62">[64]</ref>. This process is carried out in a joint latent space -using our trained segmentation encoder f t and given image encoder f i [64]in order to project the targets and images to their respective latent representations z t and z i . Next, we will discuss the training and inference procedures. During training we linearly combine the noise ϵ with the latents z t for a randomly sampled timestep j ∈ [1, T ]:</p><formula xml:id="formula_2">zj t = ᾱj z t + 1 -ᾱj ϵ,<label>(2)</label></formula><p>where ᾱj is defined by the noise schedule, following Rombach et al. <ref type="bibr" target="#b62">[64]</ref>. The latents are subsequently fused { zt j , z i } via channel-wise concatenation as z c ∈ R 2D×H/f ×W/f , before feeding them to the UNet <ref type="bibr" target="#b62">[64,</ref><ref type="bibr" target="#b63">65]</ref> h θ , parameterized with weights θ. Despite the examination of various fusing techniques (i.e., fusing intermediate features via cross-attention or via modality-specific branches) we found that straightforward concatenation at the input works surprisingly well. At the output, the reconstruction error between the added Gaussian noise ϵ ∼ N (0, I) and the predicted noise ε is minimized <ref type="bibr" target="#b30">[31]</ref> as</p><formula xml:id="formula_3">L LDMSeg (θ; ϵ) = E zc,ϵ∼N (0,I),j ||ϵ -h θ (z c , j)|| 2 2 ,<label>(3)</label></formula><p>Algorithm 1 Forward pass. # f_i, f_t, h: encoders f_i &amp; f_t, UNet h # x: images of size [bs, 3, H, W] # y: bit maps of size [bs, log(N), H, W] # s, T: scaling factor, number of train steps y = 2 * y -1, x = x / 127.5 -1 z_t = f_t(y) * s z_i = f_i(x) * s j = torch.randint((bs,) 0, T) noise = torch.randn_like(z_t) # apply Eq. 2 z_t = scheduler.add_noise(z_t, noise, j) z_c = torch.cat([z_t, z_i], dim=1) noise_pred = h(z_c, j) loss = torch.sum((noise_pred -noise)**2, dim =[1,2,3]) loss = torch.mean(loss * scheduler.weights[j]) scheduler.weights: array of length T with loss weights Algorithm 2 Sampling process. # f_i, g: image and segmentation decoders # h: denoising UNet # x: image of size [3, H, W] # T, Ts: #training steps, #inference steps x = x / 127.5 -1 z_i = f_i(x) * s z_t = torch.randn_like(z_i) # Gaussian noise for j in scheduler.inference_steps: z_c = torch.cat([z_t, z_i], dim=0) noise_pred = h(z_c, j) j_prev = j -T // Ts # apply Eq. 4 z_t = scheduler.step(z_t, noise_pred, j, j_prev) y_pred = g(z_t) # decode latents scheduler.inference_steps: chosen sampling timesteps scheduler.step: function -predict previous sample</p><p>where each timestep j is uniformly sampled from [1, T ]. To reduce training time, we downscale the loss for small timesteps, i.e. j &lt; 25% • T . These latents have a high signal-to-noise ratio (SNR) and are thus relatively easy to denoise without modeling semantics. We refer to Algorithm 1 for an overview of the forward pass.</p><p>During sampling, the denoising process is traversed from right to left (see Figure <ref type="figure" target="#fig_1">3</ref>). It starts from Gaussian noise and progressively adds more details to the segmentation map as controlled by the input image. We can rely on the DDIM scheduler <ref type="bibr" target="#b66">[68]</ref> to apply this denoising process over a small number of sampling timesteps T s &lt;&lt; T . Here, the previous sample is computed as</p><formula xml:id="formula_4">zj-1 t = √ ᾱj-1 √ ᾱj (z j t -1 -ᾱj ) • ε + 1 -ᾱj-1 • ε,<label>(4)</label></formula><p>which follows directly from Equation 2. Recall that this strategy allows us to model p(y|z t , z i ). Finally, Algorithm 2 provides the details of the sampling process and Figure <ref type="figure" target="#fig_1">3</ref> serves as an illustration.</p><p>Image Descriptors. Complementary, we briefly experimented with adding guidance via Stable Diffusion's cross-attention layers to improve sample quality. This mechanism was initially intended for text embeddings, but can be used to feed any image descriptor. We didn't immediately observe improvements with self/weakly-supervised priors, like image embeddings from CLIP <ref type="bibr" target="#b58">[60]</ref>, or when using captions from BLIP <ref type="bibr" target="#b44">[45]</ref>. Hence, we can bypass the cross-attention layers with a skip connection in the class-agnostic setup.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Task Embeddings.</head><p>To extend our framework to multiple tasks, we add learnable embeddings. We query the model for a certain task via its cross-attention layers.</p><p>In particular, (class-aware) panoptic masks can be obtained by merging the semantic and instance predictions, which necessitates two task embeddings.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Segmentation Mask Inpainting</head><p>Setup. Our image-conditioned diffusion model is well-suited to complete partial segmentation masks. This is potentially useful for completing sparse segmentation masks obtained from projected point clouds or for interactive image labeling with rough brush strokes. In contrast to image editing <ref type="bibr" target="#b62">[64]</ref>, the considered segmentation maps contain empty regions, which we initialize with 0's. We simulate different sparsities in Section 4.1. Existing state-of-the-art approaches are not designed for these applications as they decouple the output from the input via bipartite matching <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b14">15]</ref>. They require additional steps to match predictions with the given partial segmentation IDs (e.g., via majority voting). In contrast, diffusion models act on the corrupted masks by default.</p><p>Algorithm 3 Inpainting process.</p><p># f_i, f_t: image encoder, segm. encoder # g, h: segmentation decoder, denoising UNet # x: image of size [3, H, W] # y: sparse bit map of size [log(N), H, W] # m: boolean mask w/ valid pixels, size [H, W] # T, Ts: #train steps, #inference steps y = 2 * y -1 y[:, ∼ m] = 0 # set invalid regions to 0 x = x / 127.5 -1 z_i = f_i(x) * s z_t_masked = f_t(y) * s m = interpolate(m, size=z_i.shape[-2:]) z_t = torch.randn_like(z_i) for j in scheduler.inference_steps: z_c = torch.cat([z_t, z_i], dim=0) noise_pred = h(z_c, j) # apply Eq. 2 (solve for z_t) z_t = scheduler.remove_noise(z_t, noise_pred, j) z_t[:, m] = z_t_masked[:, m] # keep latents j_prev = j -T // Ts # apply Eq. 2 z_t = scheduler.add_noise(z_t, noise_pred, j_prev) y_pred = g(z_t) # decode latents Inpainting Process. Ideally, we can tackle inpainting problems outof-the-box, i.e., without finetuning.</p><p>To achieve this goal, the inference loop, previously discussed in Algorithm 2, is modified. Assume that we have a dataset of pairs (y, m). Each pair contains a sparse segmentation mask y ∈ {0, 1} log 2 N ×H×W , represented as a bit map, and a valid mask m ∈ {0, 1} H×W , represented as a boolean mask. Now, the diffusion process should fill in the missing regions in y, determined by the zeros in m. At each step of the denoising process, the latents corresponding to the given pixels in m are fixed. The key differences with the sampling process are highlighted in Algorithm 3.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Experiments</head><p>Dataset. We conduct the bulk of our experiments on COCO <ref type="bibr" target="#b46">[47]</ref> by relying on the panoptic masks with stuff and things classes. It contains 118k and 5k images for training and evaluation respectively.</p><p>Architecture and Training Setup. The maximum number of detectable segments N is set to 256. We resize the input to 512 × 512, apply random horizontal flipping, and randomly assign integers from [0, N -1] to the segments. The segmentation encoder f t processes the panoptic mask y by leveraging 3 convolutional layers with stride 2 and SiLU <ref type="bibr" target="#b21">[22]</ref> activations. This results in a resizing factor f of 8 and latents with size 4 × 64 × 64. We rely on the image encoder f i from Rombach et al. <ref type="bibr" target="#b62">[64]</ref> (VAE) to convert the image x into latents. We adopt Stable Diffusion's pretrained weights to initialize the UNet h, and its rescaling factor s to lower the SNR as s • z c <ref type="bibr" target="#b62">[64]</ref>. Notably, 4 zero-initialized channels are appended to the first convolutional layer of h, allowing us to operate on the concatenated input z c . Further, self-conditioning <ref type="bibr" target="#b12">[13]</ref> is used to improve sample quality. Our segmentation decoder g consists of 2 transpose convolutions, resulting in an upscaling factor of 4. We randomly sample j from 1000 discrete timesteps and linearly decay the loss for the bottom 25% to lower the impact of samples with high SNR. The AdamW <ref type="bibr" target="#b49">[50]</ref> optimizer is adopted with a learning rate of 1e -4 and weight decay of 1e -1 . Finally, the first stage is trained for 60k iterations with a batch size of 8 while the second stage is trained for 50k iterations with a batch size of 256 unless stated otherwise.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Inference Setup and Evaluation Protocol.</head><p>During inference, the DDIM scheduler <ref type="bibr" target="#b68">[70]</ref> generates samples with 50 equidistant timesteps in latent space. At the end of the denoising process, we decode and upscale the segmentation logits (output of g) with a factor of 2 using bilinear interpolation. The arg max operator produces the final (discrete) per-pixel segmentation masks. We benchmark our approach with the Panoptic Quality (PQ) evaluation protocol, defined by Kirillov et al. <ref type="bibr" target="#b39">[40]</ref>. PQ is the product of two quality metrics: the segmentation quality which measures the intersection-over-union of matched segments (IoU) and the recognition quality which measures the precision and recall (F-score).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Segmentation Results</head><p>Image-conditioned Mask Generation. The model directly divides an image into non-overlapping semantic masks, capturing different objects in the scene, such as persons, horses and cars. Figure <ref type="figure" target="#fig_3">4</ref> showcases the predictions. Seed 0 Seed 1 Image for conditioning As our model is inherently stochastic, we show the predictions when sampling different seeds in Figure <ref type="figure" target="#fig_5">6</ref> (first column). Rows 2 and 3 show the predictions when starting from the same noise map. The key observation is that different maps generate different segmentation IDs. Compared to other frameworks, the sampled noise resembles the object queries in Mask2Former or DETR <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b14">15]</ref>, and the regions proposals in Mask R-CNN <ref type="bibr" target="#b28">[29]</ref>. Table <ref type="table" target="#tab_0">1</ref> quantitatively compares LDMSeg with prior art for the class-agnostic setup. We obtain 50.8% PQ on COCO val. However, there is still a gap with specialized methods, e.g., Mask2Former [15] reaches 59.0% PQ.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Mask Inpainting.</head><p>Next, we mask random regions in the ground truth to simulate global and local completion tasks. Figure <ref type="figure" target="#fig_4">5</ref> shows the inpainting performance for two different granularity levels in mask m. The results demonstrate that LDMSeg is able to complete panoptic masks via the diffusion process, and without requiring additional components. Figure <ref type="figure">9</ref> displays the PQ metric for a wide range of drop rates d and block sizes B. While our model is able to complete global regions, there is still room for improvement when considering sparse inpainting tasks (e.g., dropping 16 × 16 pixels with a drop rate of 90%). For drop rates above 70% and small block sizes, the reduction rate (negative slope) in PQ increases. Further improvements can be obtained by finetuning or modifying the autoencoder. For instance, shallower encoders f t could adapt better to sparse inputs, in exchange for lower reconstruction quality. Others <ref type="bibr" target="#b14">[15,</ref><ref type="bibr" target="#b42">43,</ref><ref type="bibr" target="#b77">79]</ref> are not designed to complete partial masks without complex post-processing.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>State-of-the-art Comparison.</head><p>As the panoptic task combines instance and semantic segmentation, we introduce two learnable task embeddings. Additionally, we adopt a ViT-B <ref type="bibr" target="#b20">[21]</ref> as the image encoder to improve the performance (see Supplement B for a component analysis). Table <ref type="table" target="#tab_1">2</ref> compares LDMSeg with stateof-the-art methods after training for 100k iterations:</p><p>-LDMSeg vs. Specialists: Our generative approach is competitive with several specialized approaches <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b38">39,</ref><ref type="bibr" target="#b83">85]</ref>. For instance, we can match the performance of PanopticFPN <ref type="bibr" target="#b39">[40]</ref> while not requiring region proposals. Instead, we rely on the diffusion process to solve the permutation-invariance of the instances. -LDMSeg vs. Generalists: (i ) Painter necessitates two separate encoding schemes for things and stuff categories, as well as non-maximum-suppression (NMS). LDMSeg outperforms Painter (44.3% vs. 41.3%) while not relying on these components, nor on complex merging strategies. This renders our approach more general. In fact, our post-processing time is an order of magnitude smaller (see Supplement B). (ii ) Additionally, LDMSeg is competitive with UViM's <ref type="bibr" target="#b42">[43]</ref> public model (44.3% vs. 43.1%). We hypothesize that the disparities in UViM's results could be attributed to its reliance on specific code lengths and code dropout <ref type="bibr" target="#b42">[43]</ref>, in order to train its autoregressive language model (LM). In contrast, we leverage latent codes centered around zero using a shallow autoencoder, enabling better control. To increase the denoising difficulty, we simply lower the scaling factor (see Section 3.2). Pix2Seq-D <ref type="bibr" target="#b9">[10]</ref> relies on a ResNet backbone that is pretrained with additional bounding-box annotations (Objects365 <ref type="bibr" target="#b64">[66]</ref>) and achieves 50.3% PQ. However, its unreleased weights poses a challenge in adopting this paradigm. To our knowledge, LDMSeg is first in demonstrating that a latent diffusion process can bypass object detection data and its related modules. Larger datasets and a higher resolution will help in closing the gap. Finally, we tackle semantic segmentation and show results for ADE20k <ref type="bibr" target="#b89">[91]</ref>. This dataset contains 20k training images and 2k validation images, covering 150 semantic classes. LDMSeg surpasses well-performing methods <ref type="bibr" target="#b15">[16,</ref><ref type="bibr" target="#b77">79,</ref><ref type="bibr" target="#b82">84]</ref>, reaching 52.2% mIoU on the validation set. Interestingly, our model is able to capture the mapping from latents to the respective classes without making changes to its design. While DDP <ref type="bibr" target="#b33">[34]</ref> performs slightly better (52.2% vs. 53.2%), it can not handle the permutation-invariance of the instance masks. This limitation stems from relying on the diffusion process as a refinement step and its necessity for a direct mapping between inputs and outputs (e.g., in semantic segmentation).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Multi-Task Learning Results</head><p>We now broaden the scope and extend our approach to a multi-task setting. Table <ref type="table" target="#tab_2">3</ref> reports the results when training on 3 vision tasks for 100k iterations on COCO in total. We handle all tasks identically, including the same scaling factor and augmentations. Given that the single-task setup has been trained for 3 × longer, it serves as an upperbound (e.g., 44.2% vs. 44.3% for PQ). Most importantly, we conclude that LDMSeg can be trained on multiple dense prediction tasks simultaneously by leveraging task embeddings. We refer to Supplement A for more details and visualizations. 1e -7 1e -6 1e -5 1e -4 20 30 40 50 60 70 80 KL loss weight Quality [%] PQ SQ RQ Fig. 8: KL Loss. The impact of a KL loss on PQ, SQ, and RQ. PQ for varying drop rates and block sizes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Ablation Studies</head><p>We ablate LDMSeg in the class-agnostic setting after training for 50k iterations.</p><p>-The impact of the number of inference steps is shown in Figure <ref type="figure">7</ref>. We observe that the PQ starts plateauing at 20 iterations. Longer inference schedules can further improve the recognition quality (a reduction in false positives and negatives), while keeping the segmentation quality constant (∼ 80%). -Figure <ref type="figure">8</ref> demonstrates the impact of adding a KL loss to the autoencoding objective in Equation 1. While it aligns the latents with a standard Gaussian distribution, increasing its loss weight beyond 1e -5 hurts the reconstruction quality. We conclude that weight decay suffices to keep the latents bounded. -Table <ref type="table" target="#tab_0">1</ref> verifies the hypothesis that panoptic masks don't require a powerful VAE. In particular, we finetuned Stable Diffusion's VAE <ref type="bibr" target="#b62">[64]</ref> instead of our shallow autoencoder (see Section 3.1). However, this results in a similar PQ (50.9% vs. 50.8%). Our shallow autoencoder contains 40× less parameters, which reduces the training time of stage 2 up to 20% (see Section 3.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Conclusion</head><p>We presented LDMSeg, a simple yet powerful latent diffusion approach for panoptic segmentation and mask inpainting. In contrast to prior art, we leverage plain latent diffusion models by building upon Stable Diffusion <ref type="bibr" target="#b62">[64]</ref>. In summary, the proposed image-conditioned diffusion process has the following advantages: (i ) it bypasses specialized modules, such as region proposals and bipartite matching;</p><p>(ii ) our model unlocks sparse panoptic mask completion without finetuning;</p><p>(iii ) the approach can easily be extended to a multi-task setting by introducing task embeddings. The experiments show that LDMSeg is versatile while also outperforming the majority of prior generalists. Due to its simple and general design, we believe there is still room for improvement in terms of accuracy and sampling speed. Evident future directions include: training LDMSeg on larger datasets and incorporating more dense prediction tasks (e.g., edge detection). Hence, we hope that this work will spark further interest in designing generalpurpose approaches for dense prediction tasks.</p><p>We discuss the implementation details in Supplement A, additional results in Supplement B, limitations in Supplement C and the broader impact in Supplement D.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Implementation Details</head><p>Model Card. Our best model is trained for 100k iterations on COCO with mixed precision training on 8 × 40GB NVIDIA A100 GPUs using Google Cloud. We rely on the pretrained Stable Diffusion <ref type="bibr" target="#b62">[64]</ref> weights provided by Hugging Face <ref type="bibr" target="#b23">[24]</ref>. We also adopt its settings for the noise scheduler. The code is developed in Pytorch <ref type="bibr" target="#b57">[59]</ref> and will be made available as well as our models.</p><p>Multi-Task Setup. This section provides additional information on the multitask extension for dense prediction, with minor adaptations. Consider the three fundamental vision tasks: instance segmentation, semantic segmentation and depth prediction. The instance and semantic tasks both utilize the same shallow autoencoder to generate continuous latent codes. Similarly, to compress the depth maps, we rely on the same shallow autoencoder architecture as its segmentation counterpart. We only change the input and output channels to one channel. As COCO does not contain depth annotations, we rely on the predictions from MiDaS <ref type="bibr" target="#b5">[6]</ref> to obtain pseudo ground truth. Note that this model predicts relative depth. All tasks use the same set of augmentations and scaling factors, as discussed in the main paper. To enable multi-tasking, we introduce learnable task embedding (786-dimensional) via the cross-attention layers of the UNet. This allows us to query the model for a specific task. Figure <ref type="figure">S1</ref> visualizes the results for each task by only changing the task embedding. We observe that the model can predict accurate instance, semantic and depth maps for a given image. Finally, given our shallower encoder and task embeddings, a comparison with Marigold <ref type="bibr" target="#b36">[37]</ref>, a concurrent work on depth estimation, could be insightful.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Mask2Former Baselines.</head><p>Mask2Former <ref type="bibr" target="#b14">[15]</ref> is a specialized segmentation framework that produces excellent results for panoptic segmentation. We follow the training recipe from ViTDet <ref type="bibr" target="#b45">[46]</ref> and SAM <ref type="bibr" target="#b40">[41]</ref> to leverage plain ViT backbones <ref type="bibr" target="#b20">[21]</ref> with MAE pretrained weights <ref type="bibr" target="#b27">[28]</ref>. Specifically, the model consists of the vision transformer backbone, a shallow neck, and a mask decoder. The latter contains 6 masked attention decoder layers and 128 object queries, following <ref type="bibr" target="#b14">[15]</ref>. The loss requires Hungarian matching <ref type="bibr" target="#b43">[44]</ref> to handle the permutation invariance of the predictions during training. To report the results, we follow its post-processing strategy to combine the classification and mask branches. We adopt the same augmentations as in the main paper, i.e., square resizing and random horizontal flipping. This baseline strikes a good balance between performance, complexity, and training speed. Additionally, we provide results by relying on the backbone and pretrained weights of DINOv2 <ref type="bibr" target="#b56">[58]</ref>, as we found this to outperform MAE pretrained weights for a ViT-B backbone. We train the models with a batch size of 32 and a learning rate of 1.5e -4 for 50k iterations on 8 × 16GB V100 GPUs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Instance Image</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Semantic Depth</head><p>Fig. <ref type="figure">S1</ref>: Multi-Task Setup -Qualitative Results. The figure displays the results for several images in the COCO val set. We can query the model for multiple tasks as it has learned their respective task embeddings.</p><p>Evaluation Procedure. Our model produces excellent predictions when only relying on the arg max operator. No additional processing is used for the visualizations (see row 3 in figures <ref type="figure" target="#fig_14">S3</ref> and <ref type="figure" target="#fig_15">S4</ref>). To report the final PQ metric, however, we eliminate noise by thresholding the predictions at 0.5 (after applying softmax) and filtering out segments with an area smaller than 512. These results are shown in the last row of figures S3 and S4. Notice that Mask2Former's training objective does not impose exclusive pixel assignments, hence it needs additional post-processing steps.</p><p>Simple Post-Processing. Panoptic segmentation combines instance and semantic segmentation. After efficiently decoding the latents, we will obtain the panoptic mask by starting from the instances. We subsequently take a majority vote using the predicted semantic mask for each instance. We carry out the following steps and refer to Supplement B for more information on the inference time:</p><p>""" 3 Convert predictions to panoptic masks .     25 26 return panoptic_seg , segments_ids</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Additional Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>More Segmentation Results.</head><p>We show the panoptic segmentation results with 50 timesteps on COCO val2017 <ref type="bibr" target="#b46">[47]</ref> in Figure <ref type="figure" target="#fig_13">S2</ref>. Additionally, we show (classagnostic) masks in Figures <ref type="figure" target="#fig_14">S3</ref> and <ref type="figure" target="#fig_15">S4</ref>. The input images are resized to 3×512×512 during training and the diffusion process acts on latents of size 4 × 64 × 64. To visualize the masks, we assign each segment to a random color. Overall, the model is capable of generating high-quality panoptic masks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Number of Denoising Steps.</head><p>Figure <ref type="figure" target="#fig_4">S5</ref> displays the results for different timesteps during the denoising process. Longer sampling benefits the generation of details, such as capturing small objects in the background or an object's edges. This approach necessitates 10 -50 iterations to produce high-quality segmentation masks, which is in line with latent diffusion models for images <ref type="bibr" target="#b62">[64]</ref>. Furthermore, as the model was forced to distinguish between different instances during training, it's unlikely that different instances will be grouped during inference. Interestingly, the model iteratively improves the predictions while not reinforcing mistakes during the generative process.</p><p>Inference Time. Table <ref type="table" target="#tab_1">S2</ref> provides the inference times for different sampling durations. In comparison, Painter requires approximately 0.5 and 0.7 seconds to post-process an image at a resolution of 448 and 560 respectively on our machine. Our post-processing method is significantly faster, taking up only about 0.024 seconds. Importantly, the performance will vary based on hardware and system specifications. Our relatively simple post-processing is explained in Supplement A (final paragraph). Finally, recent research <ref type="bibr" target="#b67">[69]</ref> on Consistency Models looks promising to generate high-quality masks in a single step.</p><p>Encoding Panoptic Maps. Table <ref type="table" target="#tab_0">S1</ref> verifies our hypothesis w.r.t. the encoding scheme, as discussed in Sec. 3.1 (main paper). In particular, we test 3 encoding schemes: color (RGB) encoding vs. bit encoding vs. positional encoding: Ground Truth Overlay Image for conditioning Generated Samples Ground Truth Overlay Image for conditioning Generated Samples -Colors: we generate 256 equidistant colors within the RGB space.</p><p>-Bits: we employ 8 channels to represent integers from [0, 255] using bits.</p><p>-Positional: we map integers from [0, 255] to an 8-dimensional embedding following <ref type="bibr" target="#b52">[53]</ref>.</p><p>The mIoU and class-agnostic PQ are adopted to measure the reconstruction quality of the autoencoder. We hypothesize that the mapping from color to instance is sub-optimal as this scheme is sensitive to the chosen color palette (89.9 vs. 89.1% PQ). In contrast, bit encoding is a general way to represent discrete panoptic maps, which also outperforms positional encoding (89.9 vs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>88.2% PQ).</head><p>Tokenizers and Component Analysis. Table <ref type="table" target="#tab_2">S3</ref> shows that image tokenizers with more semantically meaningful image features can boost the results. In addition, we show the impact of employing different schedulers and an exponential moving average of the model weights. Note that the results are provided with 50 timesteps during inference. All components further enhance the performance of LDMSeg.</p><p>To summarize, our best results are obtained with a ViT-B <ref type="bibr" target="#b20">[21]</ref> architecture and DINOv2 <ref type="bibr" target="#b56">[58]</ref> weights as the image encoder, the DDPM scheduler <ref type="bibr" target="#b30">[31]</ref> and an exponential moving average of the model weights during training (weight of 0.999).</p><p>Loss Weights. Finally, we note that lowering the loss for small timesteps (e.g., j &lt; 25%) is not crucial, but speeds-up training by 0.3 to 0.5% PQ. We aim to remove this in future work. Table S1: Encoding. Reconstruction quality for different encoding schemes. Encoding mIoU PQ [%] bit encoding 97.3 89.9 color encoding 97.0 89.1 positional encoding 96.7 88.2 Table S2: Inference time. We report the average time to generate a single panoptic mask on COCO with a 4090 GPU. The table provides the results for various denoising steps. Class-agn. Panoptic Seg. Sem. Seg. Panoptic Seg. # Iters PQ [%] SQ [%] RQ [%] mIoU [%] PQ [%] SQ [%] RQ [%] Time [s] 1 8.4 76.0 11.1 18.2 8.1 68.9 10.8 0.115 2 35.5 83.9 42.3 21.3 19.8 78.4 24.8 0.160 3 42.4 84.3 50.4 42.1 35.5 79.6 43.8 0.207 4 45.5 84.2 54.0 51.8 39.3 80.3 48.2 0.259 5 47.3 84.1 56.2 55.1 41.3 80.6 50.3 0.320 10 50.2 83.5 60.1 58.6 43.4 80.4 52.6 0.575 15 51.0 83.3 61.2 58.8 43.7 81.3 53.0 0.815 20 51.4 83.2 61.8 59.1 44.1 81.2 53.4 1.071 25 51.7 83.1 62.2 59.6 44.3 81.3 53.7 1.336 30 51.8 83.0 62.4 59.5 44.1 81.0 53.7 1.585 40 52.0 82.9 62.7 59.3 44.3 81.1 53.8 2.062 50 51.9 82.9 62.6 59.9 44.3 81.1 53.8 2.548 60 52.2 82.8 62.8 59.3 44.4 81.2 53.7 3.074 70 52.2 82.7 63.1 59.4 44.3 81.1 53.7 3.564 80 52.2 82.6 63.1 59.3 44.3 80.5 53.8 4.024 90 52.2 82.6 63.1 59.5 44.3 80.5 53.7 4.550 100 52.1 82.7 63.1 59.1 44.3 81.2 53.7 5.030 200 52.1 82.5 63.2 59.1 44.3 80.5 53.7 10.050 Table S3: Component Analysis. Setup Image Encoder Scheduler EMA PQ [%] 1 SD VAE [64] DDIM [68] ✗ 40.3 2 SD VAE [64] DDIM [68] ✓ 40.6 3 ViT-B/14 [21] DDIM [68] ✓ 43.7 4 ViT-B/14 [21] DDPM [31] ✓ 44.3</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Limitations and Future Work</head><p>Undoubtedly, our model has several limitations despite its general design. We discuss two limitations: (i ) the model can miss small background objects due to the projection to latent space; (ii ) the model is slower during inference than specialized segmentation models due to the adoption of a diffusion prior. In exchange, our method is simple, general and unlocks out-of-the-box mask inpainting. Moreover, the approach can be extended to a multi-task setting. As we rely on plain diffusion models, new innovations (e.g., architectural, noise scheduler, tokenization, number of inference steps etc.) in image generation are directly applicable to the presented framework. Finally, increasing the dataset's size, increasing the latents' resolution, enabling open-vocabulary <ref type="bibr" target="#b58">[60]</ref> detection, and including more dense prediction tasks are exciting directions to explore further.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Broader Impact</head><p>The presented approach relies on pretrained weights from Stable Diffusion <ref type="bibr" target="#b62">[64]</ref>. Consequently, our model is subject to the same dataset and architectural biases. The user should be aware of these biases and their impact on the generated masks. For instance, these types of (foundation) models can hallucinate content.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Fig. 2 :</head><label>2</label><figDesc>Fig.2: Overview of LDMSeg. Inspired by latent diffusion models, we present a simple diffusion framework for segmentation and mask inpainting. The approach consists of two stages: (i) learn continuous codes zt with a shallow autoencoder on the labels (Sec. 3.1); (ii) learn a denoising function conditioned on image latents zi (Sec. 3.2). In the second stage, the error between the predicted noise ε and the applied Gaussian noise ϵ is minimized. During inference, we traverse the denoising process by starting from Gaussian noise. The models ft and fi respectively encode the labels and images. While we rely on the image encoder fi from Stable Diffusion<ref type="bibr" target="#b62">[64]</ref>, we focus on ft and g for segmentation. We aim to prioritize generality by limiting task-specific components.</figDesc><graphic coords="4,139.08,223.48,83.05,83.05" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Fig. 3 :</head><label>3</label><figDesc>Fig.3: Diffusion Process and SNR. (1) During training we randomly sample a timestep from [1, T ] in the denoising process. We can increase the RGB-image's importance by strengthening the noise: (i) Following<ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b62">64]</ref>, we downscale the latents zc using scaling factor s ∈ R and demonstrate its impact -Row 1 (s = 1.0) is clearly easier to decode than row 2 (s ≈ 0.18<ref type="bibr" target="#b62">[64]</ref>). (ii) Losses for timesteps near 0 are further downscaled to avoid overfitting. Both strategies force the model to focus on the RGB image in generating plausible segmentation maps. Note, we don't apply explicit constraints to the prior distribution p(zt), e.g., match a standard Gaussian N (0, 1). (2) During sampling the denoising process is traversed from right to left in Ts iterations.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>( 2 )</head><label>2</label><figDesc>Fig.3: Diffusion Process and SNR. (1) During training we randomly sample a timestep from [1, T ] in the denoising process. We can increase the RGB-image's importance by strengthening the noise: (i) Following<ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b62">64]</ref>, we downscale the latents zc using scaling factor s ∈ R and demonstrate its impact -Row 1 (s = 1.0) is clearly easier to decode than row 2 (s ≈ 0.18<ref type="bibr" target="#b62">[64]</ref>). (ii) Losses for timesteps near 0 are further downscaled to avoid overfitting. Both strategies force the model to focus on the RGB image in generating plausible segmentation maps. Note, we don't apply explicit constraints to the prior distribution p(zt), e.g., match a standard Gaussian N (0, 1). (2) During sampling the denoising process is traversed from right to left in Ts iterations.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Fig. 4 :</head><label>4</label><figDesc>Fig. 4: Qualitative Results. The figure displays results on COCO val2017. We follow the inference setup (Section 3.2) to sample from our model. Only the arg max operator is applied for post-processing. Our model disentangles overlapping instances in challenging scenes without complex modules or post-processing. To visualize, segments are assigned to random colors, and missing (VOID) pixels in the ground truth are black.</figDesc><graphic coords="10,140.39,115.84,56.70,224.07" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Fig. 5 :</head><label>5</label><figDesc>Fig. 5: Mask Inpainting. The figure visualizes generated samples for different granularity levels by following Section 3.3. The model can fill in missing regions by propagating the partially given (random) segmentation IDs using an image-conditioned diffusion process. Global mask inpainting (left) results are reasonable out-of-the-box while sparse mask inpainting (right) shows inaccuracies. We hypothesize that this can be addressed by further finetuning LDMseg on sparse inpainting masks.</figDesc><graphic coords="11,310.11,373.35,170.47,84.69" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Fig. 6 :</head><label>6</label><figDesc>Fig. 6: Impact of Gaussian Noise.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Fig. 7 :Fig. 8 :</head><label>78</label><figDesc>Fig. 7: Sampling Steps. The impact of sampling steps on PQ, SQ, and RQ.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>16 Fig. 9 :</head><label>169</label><figDesc>Fig.9: Mask Inpainting. PQ for varying drop rates and block sizes.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><figDesc>. array of size [N , H , W ]</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>7</head><figDesc>semantic_logits : np . array of size [N , H , W ]</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><figDesc>. array of size[H , W ]    </figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>10 se</head><label>10</label><figDesc>gm ent s_t o_ cat eg ori es : dict """ 13 panoptic_seg = np . argmax ( mask_logits , axis =0) 14 semantic_seg = np . argmax ( class_logits , axis =0)</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><figDesc>np . unique ( panoptic_seg ) : 18 instance_mask = panoptic_seg == segment_id 19 if n ot_ co nfi den t_ or_ sm all ( instance_mask ) : 20 panoptic_seg [ instance_mask ] = VOID_id 21 continue 22 counts = np . bincount ( semantic_seg [ instance_mask ]]) 23 class_id = np . argmax ( counts ) 24 se gm ent s_t o_ cat eg ori es [ segments_id ] = class_id</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_13"><head>Fig. S2 :</head><label>S2</label><figDesc>Fig. S2: Panoptic Segmentation -Qualitative Results. The figure displays the panoptic segmentation for several images in the COCO val set.</figDesc><graphic coords="18,134.77,121.79,345.79,259.69" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_14"><head>Fig. S3 :</head><label>S3</label><figDesc>Fig.S3: Examples on COCO (1). The figure displays the generated masks on the COCO val set.</figDesc><graphic coords="18,413.62,425.07,51.58,203.87" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_15"><head>Fig. S4 :</head><label>S4</label><figDesc>Fig.S4: Examples on COCO (2). The figure displays more generated masks on the COCO val set.</figDesc><graphic coords="19,310.76,118.11,51.58,203.87" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_16"><figDesc>Fig.S5: Results for different timesteps. The figure visualizes the image-conditioned samples for the timesteps 1, 5, 10, 20, and 50 in the diffusion process. Longer sampling is required to capture more details, which is beneficial for complex scenes (e.g., cars in the background in column 4).</figDesc><graphic coords="20,145.18,429.09,66.00,132.65" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Class-agnostic Comparison. We compare with Mask2Former on COCO val2017. Training details for Mask2Former are specified in Supplement A, following SAM<ref type="bibr" target="#b40">[41]</ref> with MAE<ref type="bibr" target="#b27">[28]</ref> or DINOv2<ref type="bibr" target="#b56">[58]</ref> (⋆) initialization. ( †) denotes the adoption of Stable Diffusion's VAE with 84M parameters, resulting in 40× more parameters (84M vs. 2M) for the same performance (Section 3.1). P Qinpaint is the averaged PQ metric when dropping 16 × 16 pixels with probabilities from 10 to 90%.</figDesc><table><row><cell>Method</cell><cell>Backbone</cell><cell>PQ ↑</cell><cell>PQinpaint ↑</cell></row><row><cell>Specialist approaches:</cell><cell></cell><cell></cell><cell></cell></row><row><cell>MaskFormer [16]</cell><cell>ViT [21]</cell><cell>54.1</cell><cell>✗</cell></row><row><cell>Mask2Former [15]</cell><cell>ViT [21]</cell><cell>56.5</cell><cell>✗</cell></row><row><cell>Mask2Former ⋆ [15]</cell><cell>ViT [21]</cell><cell>59.0</cell><cell>✗</cell></row><row><cell>Generalist approaches:</cell><cell></cell><cell></cell><cell></cell></row><row><cell>LDMSeg  †</cell><cell>UNet [65]</cell><cell>50.9</cell><cell>-</cell></row><row><cell>LDMSeg</cell><cell>UNet [65]</cell><cell>50.8</cell><cell>61.3</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>State-of-the-art Comparison.The table presents the panoptic and semantic segmentation results on COCO val2017 and ADE20k val respectively.</figDesc><table><row><cell>COCO [47]</cell><cell>ADE20k [91]</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Multi-Task Performance. The table reports results for semantic segmentation, panoptic segmentation and relative depth (between 0 -1) on COCO val2017.</figDesc><table><row><cell></cell><cell></cell><cell>Semantic Seg.</cell><cell>Panoptic Seg.</cell><cell>Relative Depth</cell></row><row><cell>Setting</cell><cell># Iters</cell><cell>mIoU ↑</cell><cell>PQ ↑</cell><cell>RMSE ↓</cell></row><row><cell>Multi-Task</cell><cell>50</cell><cell>60.1</cell><cell>44.1</cell><cell>0.075</cell></row><row><cell>Single-Task</cell><cell>50</cell><cell>61.5</cell><cell>44.3</cell><cell>0.067</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>def postprocess_panoptic ( mask_logits , semantic_logits ) :</p></note>
+		</body>
+		<back>
+
+			<div type="funding">
+<div><p>⋆ This work was done while the author was at Segments.ai, and the final training run was conducted at <rs type="institution">INSAIT</rs>. The author is now affiliated with <rs type="funder">Google DeepMind</rs>.</p></div>
+			</div>
+			<listOrg type="funding">
+			</listOrg>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Augmented reality meets computer vision: Efficient data generation for urban driving scenes</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Abu Alhaija</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">K</forename><surname>Mustikovela</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Mescheder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Geiger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Rother</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Computer Vision (IJCV)</title>
+		<imprint>
+			<biblScope unit="page">1</biblScope>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Segdiff: Image segmentation with diffusion probabilistic models</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Amit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Shaharbany</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Nachmani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wolf</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2112.00390</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Decoder denoising pretraining for semantic segmentation</title>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">B</forename><surname>Asiedu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kornblith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Minderer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Norouzi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2205.11423</idno>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Visual prompting via image inpainting</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Gandelsman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Darrell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Globerson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Efros</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">3</biblScope>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Labelefficient semantic segmentation with diffusion models</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Baranchuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Rubachev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Voynov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Khrulkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Babenko</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Midas v3. 1-a model zoo for robust monocular relative depth estimation</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Birkl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Wofk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Müller</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2307.14460</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page">15</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Soft-nms-improving object detection with one line of code</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Bodla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Chellappa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">S</forename><surname>Davis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Cascade r-cnn: Delving into high quality object detection</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Vasconcelos</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Endto-end object detection with transformers</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Carion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Massa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Synnaeve</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Usunier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zagoruyko</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV) (2020) 1, 3, 9</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">A generalist framework for panoptic segmentation of images and videos</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Saxena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">J</forename><surname>Fleet</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Computer Vision (ICCV) (2023) 1, 3</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Pix2seq: A language modeling framework for object detection</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Saxena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">J</forename><surname>Fleet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">A unified sequence interface for vision tasks</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Saxena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">Y</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">J</forename><surname>Fleet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">E</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Analog bits: Generating discrete data using diffusion models with self-conditioning</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">9</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Panoptic-deeplab: A simple, strong, and fast baseline for bottom-up panoptic segmentation</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">D</forename><surname>Collins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">S</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Adam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">C</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Masked-attention mask transformer for universal image segmentation</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Misra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">G</forename><surname>Schwing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girdhar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR) (2022) 1, 3, 9</title>
+		<imprint>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page">15</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Per-pixel classification is not all you need for semantic segmentation</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">G</forename><surname>Schwing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">13</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Agriculture-vision: A large aerial image database for agricultural pattern analysis</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">T</forename><surname>Chiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">G</forename><surname>Schwing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Brunner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Khachatrian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Karapetyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Dozier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Rose</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Picie: Unsupervised semantic segmentation using invariance and equivariance in clustering</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">H</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Mall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Bala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Hariharan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">CVPR</title>
+		<imprint>
+			<biblScope unit="page">1</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">The cityscapes dataset for semantic urban scene understanding</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Cordts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Omran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ramos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Rehfeld</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Enzweiler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Benenson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Franke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Roth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Schiele</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Diffusion models beat gans on image synthesis</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nichol</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">An image is worth 16x16 words: Transformers for image recognition at scale</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dosovitskiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Beyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kolesnikov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Weissenborn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Unterthiner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Dehghani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Minderer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Heigold</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gelly</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR) (2021) 1, 12</title>
+		<imprint>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="page">21</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Sigmoid-weighted linear units for neural network function approximation in reinforcement learning</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Elfwing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Uchibe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Doya</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Neural networks</title>
+		<imprint>
+			<biblScope unit="volume">107</biblScope>
+			<biblScope unit="page" from="3" to="11" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Taming transformers for high-resolution image synthesis</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Esser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rombach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ommer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">5</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Face</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/CompVis/stable-diffusion" />
+		<title level="m">Compvis/stable-diffusion</title>
+		<imprint>
+			<date type="published" when="2023-04-01">v1-4 (2023. 1-4, retrieved September 15, 2023</date>
+			<biblScope unit="page">15</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Simple copy-paste is a strong data augmentation method for instance segmentation</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Ghiasi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Srinivas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">Y</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">D</forename><surname>Cubuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zoph</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<author>
+			<persName><forename type="first">K</forename><surname>Grauman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Westbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Byrne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chavis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Furnari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girdhar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hamburger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2110.07058</idno>
+		<title level="m">Ego4d: Around the world in 3,000 hours of egocentric video</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2212.02773</idno>
+		<title level="m">Diffusioninst: Diffusion model for instance segmentation</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Masked autoencoders are scalable vision learners</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollár</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page">15</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Mask r-cnn</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Gkioxari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollár</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Computer Vision (ICCV</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">11</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Deep residual learning for image recognition</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Denoising diffusion probabilistic models</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Abbeel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2020">2020) 2, 3, 4, 7, 19</date>
+			<biblScope unit="page">21</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Salimans</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2207.12598</idno>
+		<title level="m">Classifier-free diffusion guidance</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Learning non-maximum suppression</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hosang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Benenson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Schiele</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Ji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Luo</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2303.17559</idno>
+		<title level="m">Ddp: Diffusion model for dense visual prediction</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Dynamic filter networks</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>De Brabandere</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Tuytelaars</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Gool</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<meeting><address><addrLine>NeurIPS</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Perceptual losses for real-time style transfer and super-resolution</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Alahi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Fei-Fei</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page">5</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Repurposing diffusion-based image generators for monocular depth estimation</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Obukhov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Metzger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">C</forename><surname>Daudt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Schindler</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page">15</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Auto-encoding variational bayes</title>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">P</forename><surname>Kingma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Welling</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page">6</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Panoptic feature pyramid networks</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollár</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE/CVF conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Panoptic segmentation</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Rother</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollár</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Mintun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Ravi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Rolland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Gustafson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Whitehead</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">C</forename><surname>Berg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">Y</forename><surname>Lo</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2304.02643</idno>
+		<title level="m">Segment anything</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page">15</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">Pointrend: Image segmentation as rendering</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page">7</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Uvim: A unified modeling approach for vision with learned guiding codes</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kolesnikov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Susano Pinto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Beyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Harmsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Houlsby</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS) (2022) 1, 3</title>
+		<imprint>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">The hungarian method for the assignment problem</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">W</forename><surname>Kuhn</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Naval research logistics quarterly</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="issue">1-2</biblScope>
+			<biblScope unit="page">15</biblScope>
+			<date type="published" when="1955">1955</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Blip: Bootstrapping language-image pre-training for unified vision-language understanding and generation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Hoi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">8</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Exploring plain vision transformer backbones for object detection</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Microsoft coco: Common objects in context</title>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">Y</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Maire</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Belongie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hays</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Perona</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Ramanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollár</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">L</forename><surname>Zitnick</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">17</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Swin transformer: Hierarchical vision transformer using shifted windows</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Guo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Computer Vision (ICCV)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Fully convolutional networks for semantic segmentation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Long</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Shelhamer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Darrell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<monogr>
+		<author>
+			<persName><forename type="first">I</forename><surname>Loshchilov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hutter</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1711.05101</idno>
+		<title level="m">Decoupled weight decay regularization</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page">10</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">Unified-io: A unified model for vision, language, and multi-modal tasks</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Zellers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mottaghi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kembhavi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<analytic>
+		<title level="a" type="main">The multimodal brain tumor image segmentation benchmark (brats)</title>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">H</forename><surname>Menze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jakab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bauer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kalpathy-Cramer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Farahani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kirby</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Burren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Porz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Slotboom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wiest</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Transactions on Pattern Analysis and Machine Intelligence (T-PAMI</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<analytic>
+		<title level="a" type="main">Nerf: Representing scenes as neural radiance fields for view synthesis</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mildenhall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">P</forename><surname>Srinivasan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Tancik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">T</forename><surname>Barron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ramamoorthi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page">19</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<analytic>
+		<title level="a" type="main">Image segmentation using deep learning: A survey</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Minaee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">Y</forename><surname>Boykov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Porikli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">J</forename><surname>Plaza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kehtarnavaz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Terzopoulos</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Pattern Analysis and Machine Intelligence</title>
+		<imprint>
+			<biblScope unit="page">1</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<analytic>
+		<title level="a" type="main">4m: Massively multimodal masked modeling</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Mizrahi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Bachmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yeo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dehghan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Zamir</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<analytic>
+		<title level="a" type="main">Glide: Towards photorealistic image generation and editing with textguided diffusion models</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nichol</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Shyam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Mishkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mcgrew</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML)</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page">4</biblScope>
+		</imprint>
+	</monogr>
+	<note>2022) 2, 3 57. van den Oord, A., Vinyals, O., kavukcuoglu, k. Neural discrete representation learning</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<analytic>
+		<author>
+			<persName><forename type="first">M</forename><surname>Oquab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Darcet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Moutakanni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Vo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Szafraniec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Khalidov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Fernandez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Haziza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Massa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>El-Nouby</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2304.07193</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Learning robust visual features without supervision</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">19</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Paszke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gross</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chintala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Chanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Devito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Desmaison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Antiga</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Lerer</surname></persName>
+		</author>
+		<title level="m">Automatic differentiation in pytorch</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page">15</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b58">
+	<analytic>
+		<title level="a" type="main">Learning transferable visual models from natural language supervision</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">W</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hallacy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Goh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Sastry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Askell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Mishkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Clark</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page">22</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b59">
+	<monogr>
+		<title level="m" type="main">Hierarchical textconditional image generation with clip latents</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nichol</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Chu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2204.06125</idno>
+		<imprint>
+			<date type="published" when="2005">2022) 2, 3, 4, 5</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b60">
+	<analytic>
+		<title level="a" type="main">Zero-shot text-to-image generation</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Pavlov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Goh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Voss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b61">
+	<analytic>
+		<title level="a" type="main">Faster r-cnn: Towards real-time object detection with region proposal networks</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">3</biblScope>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b62">
+	<analytic>
+		<title level="a" type="main">High-resolution image synthesis with latent diffusion models</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rombach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Blattmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Lorenz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Esser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ommer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2022">2022) 2, 3, 4, 5, 6, 7, 9, 14, 15, 17</date>
+			<biblScope unit="volume">21</biblScope>
+			<biblScope unit="page">22</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b63">
+	<analytic>
+		<title level="a" type="main">U-net: Convolutional networks for biomedical image segmentation</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Ronneberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Fischer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Brox</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Medical Image Computing and Computer-Assisted Intervention</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page">12</biblScope>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b64">
+	<analytic>
+		<title level="a" type="main">Objects365: A large-scale, high-quality dataset for object detection</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Computer Vision (ICCV</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b65">
+	<analytic>
+		<title level="a" type="main">Deep unsupervised learning using nonequilibrium thermodynamics</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sohl-Dickstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Weiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Maheswaranathan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ganguli</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b66">
+	<analytic>
+		<title level="a" type="main">Denoising diffusion implicit models</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ermon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR</title>
+		<imprint>
+			<date type="published" when="2021">2021) 2, 3, 8, 21</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b67">
+	<analytic>
+		<title level="a" type="main">Consistency models</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page">17</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b68">
+	<analytic>
+		<title level="a" type="main">Improved techniques for training score-based generative models</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ermon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">10</biblScope>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b69">
+	<analytic>
+		<title level="a" type="main">Generalised dice overlap as a deep learning loss function for highly unbalanced segmentations</title>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">H</forename><surname>Sudre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Vercauteren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ourselin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Jorge Cardoso</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Deep Learning in Medical Image Analysis and Multimodal Learning for Clinical Decision Support</title>
+		<imprint>
+			<biblScope unit="page">6</biblScope>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b70">
+	<analytic>
+		<title level="a" type="main">Conditional convolutions for instance segmentation</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b71">
+	<analytic>
+		<title level="a" type="main">Pixel recurrent neural networks</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Van Den Oord</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kalchbrenner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML)</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page">4</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b72">
+	<analytic>
+		<title level="a" type="main">Revisiting contrastive methods for unsupervised learning of visual representations</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Van Gansbeke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Vandenhende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Georgoulis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Gool</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">1</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b73">
+	<analytic>
+		<title level="a" type="main">Unsupervised semantic segmentation by contrasting object mask proposals</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Van Gansbeke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Vandenhende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Georgoulis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Gool</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Computer Vision (ICCV)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b74">
+	<monogr>
+		<title level="m" type="main">Discovering object masks with transformers for unsupervised semantic segmentation</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Van Gansbeke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Vandenhende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Gool</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2206.06363</idno>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b75">
+	<analytic>
+		<title level="a" type="main">Attention is all you need</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ł</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Polosukhin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<meeting><address><addrLine>NeurIPS</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">6</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b76">
+	<analytic>
+		<title level="a" type="main">Max-deeplab: End-to-end panoptic segmentation with mask transformers</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Adam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yuille</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">C</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b77">
+	<analytic>
+		<title level="a" type="main">Images speak in images: A generalist painter for in-context visual learning</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Huang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b78">
+	<analytic>
+		<title level="a" type="main">Freesolo: Learning to segment objects without annotations</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>De Mello</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kautz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Anandkumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">M</forename><surname>Alvarez</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b79">
+	<analytic>
+		<title level="a" type="main">Solov2: Dynamic and fast instance segmentation</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Shen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">1</biblScope>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b80">
+	<analytic>
+		<title level="a" type="main">Cut and learn for unsupervised object detection and instance segmentation</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girdhar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">X</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Misra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b81">
+	<analytic>
+		<title level="a" type="main">Incontext learning unlocked for diffusion models</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">3</biblScope>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b82">
+	<analytic>
+		<title level="a" type="main">Unified perceptual parsing for scene understanding</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b83">
+	<analytic>
+		<title level="a" type="main">Upsnet: A unified panoptic segmentation network</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Liao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Yumer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Urtasun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b84">
+	<analytic>
+		<title level="a" type="main">Open-vocabulary panoptic segmentation with text-to-image diffusion models</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vahdat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Byeon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>De Mello</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b85">
+	<analytic>
+		<title level="a" type="main">k-means mask transformer</title>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Qiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Collins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Adam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yuille</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">C</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b86">
+	<analytic>
+		<title level="a" type="main">Adding conditional control to text-to-image diffusion models</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Agrawala</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Computer Vision (ICCV)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page">6</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b87">
+	<analytic>
+		<title level="a" type="main">The unreasonable effectiveness of deep features as a perceptual metric</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Isola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">A</forename><surname>Efros</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Shechtman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Computer Vision and Pattern Recognition (CVPR</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page">5</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b88">
+	<analytic>
+		<title level="a" type="main">K-net: Towards unified image segmentation</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Pang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">C</forename><surname>Loy</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">3</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b89">
+	<analytic>
+		<title level="a" type="main">Semantic understanding of scenes through the ade20k dataset</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Puig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Fidler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Barriuso</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Torralba</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Computer Vision (IJCV</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">13</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

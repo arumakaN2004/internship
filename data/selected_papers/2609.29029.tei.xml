@@ -1,0 +1,627 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Exploiting answer-invariant redundancies in satellite imagery for efficient VLM inference on edge</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Ishani</forename><surname>Janveja</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Illinois Urbana-Champaign</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Davis</forename><surname>Zhang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Illinois Urbana-Champaign</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Seoyul</forename><surname>Oh</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Illinois Urbana-Champaign</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Deepak</forename><surname>Vasisht</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Illinois Urbana-Champaign</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Exploiting answer-invariant redundancies in satellite imagery for efficient VLM inference on edge</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">99933D72437863829E33DFBB7EC5B6B0</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-05T00:11+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Onboard vision-language models could enable satellites to answer queries directly, but exhaustive tiled inference over high-resolution imagery is slow and energyintensive. We identify answer-invariant token redundancy (AITR): image tiles and vision tokens that can be removed without changing the final answer. We present Rift, a two-stage system that performs query-conditioned tile pruning followed by elastic prefill to reduce token budget. We evaluate it on LLaVA-1.5 7B running on Jetson AGX Orin. Compared with exhaustive tiled inference, Rift reduces energy by 78% and latency by 69%, while increasing accuracy from 45% to 73%.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>The Earth has never been more richly probed. Today, large constellations of Low Earth Orbit (LEO) satellites can image the entire Earth multiple times every day. These satellites are transforming from just passive cameras in orbit around the Earth to active compute nodes equipped with edge-AI devices such as NVIDIA Jetson Orin or Thor <ref type="bibr" target="#b10">[11,</ref><ref type="bibr" target="#b11">12,</ref><ref type="bibr" target="#b13">15,</ref><ref type="bibr" target="#b14">16]</ref>. These devices are capable of running multimodal models with billions of parameters. Onboard AI enables a new vision where satellites can answer queries directly, without first downlinking imagery to ground servers. An analyst could ask, "How many boats are docked at this port right now?" Likewise, a wildfire-monitoring AI agent could query a constellation through an API and receive a report of active fires in California within minutes.</p><p>However, such on-board query answering with vision-language models (VLMs) is infeasible today due to the scale of satellite imagery. Even a single query is far more expensive and expansive than a VLM's normal operating point. Satellite images covering just 2×2 km 2 at 30 cm resolution spans roughly 6700×6700 pixels. Models can only ingest images of smaller sizes. For instance, LLaVA1.5-7B <ref type="bibr" target="#b8">[9]</ref> which we run on Jetson Orin supports 336×336 input image size. While downsizing is one option to process high-resolution satellite imagery, at that resolution, marine vessels become a handful of pixels, vehicles disappear and narrow flooded streets become visually ambiguous. Standard practice is therefore to tile the scene and process each independently.</p><p>A 6700×6700 pixel image is approximately 400 tiles. During inference, every tile is converted into a set of vision tokens (576 tokens, in case of LLaVA-1.5) which are processed by the language-model decoder as part of its input prompt. Thus, answering a query over all 400 tiles requires processing approximately 230K vision tokens in aggregate (400×576). On a 64 GB Jetson AGX Orin, exhaustive inference takes 5-7 minutes per query. Latency over larger areas grows linearly to tens of minutes per image, while modern satellites like Planet Dove <ref type="bibr" target="#b12">[14]</ref> take ≈10 4 images per day <ref type="bibr" target="#b3">[4]</ref>.</p><p>In this paper, our primary goal is to decrease the energy and time spent per query by eliminating the fixed per-tile computation imposed by conventional VLM inference. We build Rift (Redundancy sifter) to make VLM inference efficient for satellite imagery by attacking redundancy at two levels of granularity. Our key insight is that in satellite images, only a fraction of the tiles and vision tokens carry signal that support the answer to a query. Building on this insight, Rift first uses tile pruning to discard tiles that are unlikely to contain evidence relevant to the answer. At the token level, Rift introduces elastic prefill, a mechanism that dynamically allocates a vision-token budget to each retained tile. Both decisions are conditioned on the query and taken before the language model generates its first output token, preventing irrelevant visual content from consuming computation. Rift makes both decisions to maximize the probability of a correct answer while reducing energy.</p><p>We evaluate Rift on queries grounded in images from 2 large size satellite imagery datasets: xView and GLH-Bridge dataset. The energy and latency is benchmarked on a Jetson AGX Orin operating at the 60 W power mode to reflect the budget available on state-of-the-art satellites that carry edge-AI accelerators. Our evaluations on LLaVA-1.5-7B show that Rift allows VLM inference to run on satellite edge at 78% less energy and improves accuracy by 28 percent points by suppressing false positives compared to a system that does not reduce redundancy at all.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Rift</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Short Primer on VLM Inference</head><p>VLM inference has four stages: vision encoding, modality projection, prefill, and decoding. Encoding converts an image into vision tokens and modality projection maps them into the language model's embedding space alongside the text tokens. During prefill, the model processes this entire input sequence and builds the KV cache before producing its first output token. Decoding then generates the remaining answer tokens one at a time. Intuitively, prefill is the cost of reading the input, while decoding is the cost of writing the answer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Answer-invariant Redundancy</head><p>How many ships on the port?</p><p>Object of interest: "ship" Per-tile question: "How many ships in the satellite image tile?" Conventional tiled inference partitions a high-resolution satellite image into tiles and processes every query-tile pair with the VLM. The image encoder in the VLM emits a fixed number of vision tokens for each tile. In Fig. <ref type="figure" target="#fig_0">1</ref> (left), for example, approximately 270 tiles produce 270 × 576 ≈156K vision tokens in aggregate on LLaVA-1.5. Across these invocations, the language model must prefill all of these tokens. However, much of this visual input is redundant. In Fig. <ref type="figure" target="#fig_0">1</ref> (left), many tiles contain only ocean or urban background. Even within a tile, attention is concentrated on only a small subset of its vision tokens, as shown in Fig. <ref type="figure" target="#fig_0">1</ref> (right, bottom). We call this answer-invariant tile and token redundancy (AITR): visual content that can be removed, at either tile or token granularity, without changing the answer.</p><p>AITR makes prefill costly in satellite images. While LLM queries are typically decode-dominated (a short prompt, then a long generation), satellite VLM queries reverse the trend. They have enormous visual inputs but answers of only a few words, therefore inference is prefill-dominated. Here visiontoken count determines both latency and energy per query. Fig. <ref type="figure" target="#fig_0">1</ref> (right top) shows the split in latency and energy for different VLM stages when prompting a satellite imagery.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">System Design</head><p>Rift's framework, shown in Fig. <ref type="figure">2</ref>, uses a two-fold approach to address AITR. Appendix B walks through the full pipeline on a real test query.</p><p>Stage 1 -Tile Pruning: Rift starts by assigning a query-conditioned relevance score to every tile and pruning out ones that do not survive a set threshold τ . Consider the query in Fig. <ref type="figure" target="#fig_0">1</ref> where the object of interest in the shown query is "ship". Rift uses a CLIP-style multimodal encoder to embed each tile, the query's object of interest ("ship"), and a fixed vocabulary of common satellite</p><p>Stage 1: Tile Pruning Stage 2: Elastic Prefill Satellite scene (6700×6700 pixels) Tiling 336×336 Relevance Scoring RemoteCLIP Tile selection N tiles scores</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Natural-language query</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Vision Token Pruning</head><p>per-tile answer</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>LLM decoding Answer aggregation</head><p>sum / vote / etc.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Final answer Decision Policy</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Multimodal Encoder</head><p>object &amp; background prompts per-tile question vision token attention scores tile embeddings (V) + relevance scores (s)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Token configuration</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Maximizes energyaccuracy utility</head><p>Primary Data Flow</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>External Signal</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>K&lt;N tiles kept</head><p>Figure <ref type="figure">2</ref>: Rift reduces answer-invariant tile and token redundancy with its 2-stage framework: (i) Tile Pruning, and (ii) Elastic Prefill.</p><p>background terms ("open water", "bare ground", "clouds", . . . ) into a shared space. Let V i , t and {B j } M j=1 denote their ℓ 2 -normalized embeddings. We define the relevance score of tile i as the margin between its cosine similarity to the object of interest and the background vocabulary:</p><formula xml:id="formula_0">s i = V i t - 1 M M j=1 V i B ⊤ j , i ∈ [N ].<label>(1)</label></formula><p>Subtracting background similarity reduces context-driven false positives. For example, an open-water tile may score highly for "ship" because CLIP associates ships with water. The contrastive score instead favors tiles that match the target more strongly than common backgrounds. Finally, Rift min-max normalizes scores within each scene and retains tiles whose normalized score exceeds τ .</p><p>Stage 2 -Elastic Prefill: For each retained tile from stage 1, the vision encoder of the VLM emits a fixed number of vision tokens n v , set by the encoder configuration. Because attention is concentrated on a small subset of vision tokens, we use VisionZip's compression mechanism <ref type="bibr" target="#b16">[18]</ref> to retain dominant high-attention tokens and merge the remainder. However, the key challenge is that different query-tile pairs contain different amounts of answer-invariant redundancy and therefore tolerate different compression levels. We introduce elastic prefill to solve this by choosing k independently for each tile to balance expected answer accuracy against energy cost.</p><p>In practice, Rift selects each tile's token budget from a discrete set C. For LLaVA-1.5, whose vision encoder emits 576 tokens per tile, we use C = {576, 432, 288, 144, 72}. For tile i, the decision policy assigns each candidate budget c ∈ C the utility:</p><formula xml:id="formula_1">U i (c) = A i (c) -λE c ,<label>(2)</label></formula><p>where A i (c) is the expected answer accuracy under budget c, E c is its average energy cost, and λ controls the accuracy-energy trade-off. We profile E c offline using tegrastats [13] for each value of c. The central challenge is estimating the tile-specific accuracy under each budget before the VLM generates an answer.</p><p>The key observation is that a tile that does not contain the target object can usually tolerate aggressive compression (high expected accuracy at small c). Whereas, a tile containing the target may need more tokens depending on task type (e.g., counting vs. identification), the object's visibility, and its surrounding context. Rift captures this offline: for each token configuration c ∈ C, it profiles the VLM's accuracy separately on object-containing tiles (α + c ) and object-absent tiles (α - c ) At runtime, Rift does not know whether a retained tile contains the target. It therefore estimates this. We train a gradient-boosted ensemble of decision trees to predict p i , the probability that tile i contains the object of interest. The predictor uses features already available from the pipeline, including the tile embedding V i , its Stage 1 relevance score, vision-token attention scores, and the relevance scores of its four quadrants. The expected accuracy of processing tile i under configuration c is then approximated as: A i (c) = p i α + c + (1 -p i ) α - c . Finally, elastic prefilling selects, for each tile, the configuration that best trades expected accuracy against energy:c ⋆ i = arg max c∈C U i (c) Each retained tile is processed at its selected configuration, and the per-tile answers are aggregated into the final response: counting queries sum the per-tile counts, while identification queries are voted "yes" if ≥2 tiles return positive answers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Evaluation</head><p>Setup. We benchmark Rift on Jetson AGX Orin running at 60W power mode. Our dataset consists of visual question answering (VQA) queries on two high-resolution, large satellite image datasets: xView (with image size 2576×2426 to 5121×3325 pixels) and GLH-Bridge dataset (2048×2048 to 8192×8192 pixels). These datasets consist of object labels and annotations in satellite images. Therefore, we adapt them for VQA by generating whole-image existence and counting questions over the images. Refer to appendix A for details. Finally, to implement Rift stage-1 (tile pruning) we use RemoteCLIP <ref type="bibr" target="#b7">[8]</ref>, a vision-language model trained on satellite imagery. Stage-2 relies on LLaVA-1.5 (7B) for processing the VQA on the retained tiles.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>End-to-end evaluation</head><p>Impact of elastic prefill Benchmarks. Fig. <ref type="figure" target="#fig_1">3</ref>(left) compares Rift with existing approaches do not deal with redundancy. Our system saves 78% energy and 69% latency compared to such a naive deployment that does not eliminate AITR. Tile pruning alone contributes to 64% energy and 60% latency savings and elastic prefill adds additional 14% energy and 9% latency savings. To generate these benchmarks we set the normalized relevance score threshold (τ = 0.37). The threshold was deliberately kept low to favor recall (81%) over precision (17%) since accidentally discarded tiles cannot be seen by the VLM.</p><p>A falsely retained tile costs only additional inference energy, and elastic prefill bounds that cost by assigning low-relevance tiles few vision tokens. Accuracy also improves with redundancy removal. Tile pruning particularly reduces false positives by filtering out negative tiles from reaching the VLM.</p><p>Next, we evaluate the efficacy of Rift's elastic prefill. We try to answer the question that if we were to simply discard a fixed number of vision tokens during inference (similar to VisionZip <ref type="bibr" target="#b16">[18]</ref>) would that be enough? From Fig. <ref type="figure" target="#fig_1">3</ref>(right) it is evident that elastic prefill the cheapest and most accurate compared to fixed configurations. We also benchmark elastic prefill against an "oracle" policy that, given the ground-truth answer, picks the cheapest configuration per tile that still answers correctly. The oracle saves 33% more energy compared to our current elastic prefill decision policy and increases accuracy by 3%. This sets a ceiling for how much a better per-tile predictor could buy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Related Work</head><p>A. Satellite edge query processing. Prior systems reduce satellite query latency and downlinked bytes through adaptive onboard processing <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b15">17,</ref><ref type="bibr" target="#b2">3]</ref>. These systems optimize query placement, scheduling, and data transmission. Rift is complementary in that once a VLM query is assigned to a satellite, it reduces its inference energy by pruning irrelevant image tiles and allocating vision-token budgets across the retained tiles. B. Efficient VLM inference. A growing body of work reduces VLM inference cost by exploiting redundancy in vision tokens. While some of them target compression before prefill <ref type="bibr" target="#b16">[18]</ref>, others target pruning in the LLM layers during prefill <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b19">21]</ref>. There are also systems that adapt to input rather than imposing a single fixed compression ratio <ref type="bibr" target="#b18">[20,</ref><ref type="bibr" target="#b6">7,</ref><ref type="bibr" target="#b17">19]</ref>. Most closely related to our setting is <ref type="bibr" target="#b9">[10]</ref>, that combines text-guided tile selection with vision-token pruning for large remote-sensing images. However, prior methods optimize computational proxies such as token count, FLOPs, or latency rather than total consumed energy on a edge platform. Rift profiles the energy and accuracy of candidate token budgets and uses these measurements to allocate vision-token budgets to each query-tile pair.</p><p>Identification questions. For each category, we construct positive examples from image-category pairs with N (i, c) &gt; 0 and negative examples from pairs with N (i, c) = 0. To avoid trivial negatives from otherwise empty scenes, negative examples are restricted to images containing at least one annotated object from another xView category. We balance positive and negative examples independently within each category by subsampling the majority class. This yields 978 identification questions: 276 for aircraft, 318 for boats or ships, 232 for buildings or structures, and 152 for rail vehicles, spanning 635 unique images.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Counting questions.</head><p>For each counting category, we balance the four count buckets by subsampling each bucket to the size of the smallest bucket. Zero-count examples follow the same negative-example criterion as the identification task. This yields 172 aircraft, 152 boats-or-ships, and 48 rail-vehicle questions, for 372 counting questions in total.</p><p>Overall, the xView dataset contains 1,350 whole-image questions over 656 unique images.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2 GLH-Bridge</head><p>Source data. We use the publicly annotated GLH-Bridge training and validation images and their corresponding bridge annotations. Unlike xView, GLH-Bridge contains a single target category, bridge, so no semantic class aggregation is required. For each image i, we compute the wholeimage bridge count N (i) as the number of annotated bridge instances and derive the corresponding identification and counting labels using the definitions above.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Identification questions.</head><p>We construct positive examples from images with N (i) &gt; 0 and negative examples from images with N (i) = 0. Because the number of zero-bridge images is substantially smaller than the positive pool, we retain all 99 negative images and subsample 99 positive images. This yields 198 balanced identification questions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Counting questions.</head><p>We group images into the four count buckets defined above and balance the buckets by subsampling each to the size of the smallest bucket. The zero-count bucket is limiting, with 99 images, so this yields 396 counting questions, with 99 examples per bucket.</p><p>Overall, the GLH-Bridge dataset contains 594 whole-image questions over 489 unique images.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B End-to-end walkthrough on a test query from xView image 1565.tif</head><p>Here we trace one test query through the deployed pipeline. All scores, budgets, and answers below are taken from an actual run of the system. User Query: "How many instances of aircraft are visible? Choose one: 0, 1-2, 3-9, or more than 9" &lt;1565.tif&gt;</p><p>Ground Truth: 3-9 Step 1: Tiling. The 2960×2814 px region is cropped into an 8×8 grid of 336 2 px tiles, matching the VLM's native input resolution, giving N = 64 tiles.(Fig.4) Figure 5: Step 2. Per-tile relevance score Step 2: Relevance scoring. Stage 1 encodes every tile once with RemoteCLIP and scores it against the query object ("aircraft") using a background-margin score: the cosine similarity to the object phrase minus the mean similarity to a fixed set of generic background terms (Listing 1). Each tile's score is then smoothed against its m=6 most visually similar tiles and range-normalized within the image to u i ∈ [0, 1]. The aircraft cluster in the top-right corner scores highest; the dense urban fabric in the lower two-thirds scores near the bottom of the range.  query every false count is added directly into the final sum. The policy therefore pays for tokens exactly where compression would corrupt the answer, not where the objects are. Step 5: Per-tile answers and aggregation. Each retained tile is answered independently ("How many aircraft are in this tile? Answer with a single integer"). Seven tiles report a count of 1; the counts are summed (Σ = 7) and mapped to the bucket "3-9", matching the ground truth. In total, the query used 17 VLM calls at an average of 36% of the full token budget, and no call at all on the other 47 tiles.</p><p>V = E ( tiles ) # (N , d ) tile embeddings t = E ( " a satellite image of aircraft " ) # object of interest B = E ([ " open water " , " bare ground " , " clouds " , ...]) # (M , d ) background s = V @ t -( V @ B . T ) . mean ( axis =1) # Eq . ( <ref type="formula" target="#formula_0">1</ref>) : background margin # impl . detail : t averages 5 caption templates ; each s_i is then # smoothed with its 6 most similar tiles to suppress per -tile noise u = ( s -s . min () ) / ( s . max () -s .</p><p>min () ) # min -max normalize per scene retained = [ i for i in range ( N ) if u [ i ] &gt;= 0.37] # threshold tau Listing 1: Stage-1 relevance scoring E(...) is the RemoteCLIP encoder returning unit-norm embeddings; notation follows § 2.3</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Left: A tiled satellite scene and query; red boxes mark tiles irrelevant to the query. Right (bottom): Attention is concentrated on a small subset of the vision tokens within one tile. Right (top): Stage-level latency and energy, showing prefill dominates this input-heavy VLM inference.</figDesc><graphic coords="2,346.73,381.31,139.22,69.40" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: (Left) Avg. per-query energy, latency and accuracy of Rift compared with a naive system and one that only prunes out redundant tiles. (Right) Impact of elastic prefill: Comparing avg. vlm inference energy, latency and accuracy with fixed configurations per-tile.</figDesc><graphic coords="4,336.43,268.22,156.33,74.57" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 :Figure 5 :</head><label>45</label><figDesc>Figure 4: Step 1. Tile the region 8×8 tiles of 336 2 px</figDesc><graphic coords="7,108.00,550.03,158.41,158.81" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Step 3. Prune irrelevant tilesStep 3: Tile pruning. Tiles with u i ≥ 0.37 are retained-17 of 64 here, a 73% reduction in VLM calls before any token pruning occurs. Because scores are normalized per-tile and the top-scoring tile always has u i = 1, no query can be left with zero tiles.Step 4: Per-tile token budgets.For each retained tile, Rift's utility-maximizing decision policy evaluates the utility of Eq. (2) and selects c ⋆ i ∈ C. The resulting assignment may look inverted at first glance: the tiles that actually contain aircraft get the smallest budget (72 tokens), while empty urban tiles get 288. This is Eq. (2) working as intended. For the aircraft tiles the predictor is confident (p i high), so A i (c) ≈ α + c -and the offline profiles show that compressing a tile with a clearly visible target object barely changes the count the VLM reports, so extra tokens buy no accuracy and the policy spends the minimum. For the clutter tiles p i is low, so A i (c) ≈ α - c -which does degrade under aggressive compression: over-compressed empty tiles hallucinate objects, and on a counting</figDesc><graphic coords="8,108.00,404.45,158.40,158.61" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: Step 4. Elastic prefill decision policy picks per tile token budget</figDesc><graphic coords="9,108.00,72.00,158.40,158.82" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 8 :</head><label>8</label><figDesc>Figure 8: Step 5. Per-tile VLM answers Σ counts = 7 → "3-9" (GT: 3-9)</figDesc><graphic coords="9,108.00,296.41,158.40,158.81" type="bitmap" /></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>40th Conference on Neural Information Processing Systems (NeurIPS 2026). Workshop: ML for Systems.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Dataset Generation</head><p>We constructed two question-answering (QA) datasets from existing remote-sensing object annotations: xView <ref type="bibr" target="#b4">[5]</ref> and GLH-Bridge <ref type="bibr" target="#b5">[6]</ref>. In both datasets, questions are generated from fixed templates and ground-truth answers are derived deterministically from the source annotations. We consider two tasks: (1) object identification and (2) object counting.</p><p>Object identification. The identification task asks whether at least one instance of a target semantic category is present in the image, with a binary answer space of Yes or No. For example:</p><p>Are any instances of aircraft visible in this satellite image? Answer Yes or No.</p><p>Object counting. The object-counting task asks which of four ranges contains the total number of target instances in the image: 0, 1-2, 3-9, and more than 9. For example: How many instances of aircraft are visible in this satellite image? Choose one: 0, 1-2, 3-9, or more than 9.</p><p>We retain zero-count examples as part of the counting task. Although these examples necessarily indicate the absence of the target category, they constitute a distinct count bucket and allow us to evaluate whether models spuriously predict objects in target-absent images.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.1 xView</head><p>Source data and semantic categories. We use publicly annotated xView training images and their corresponding GeoJSON annotations. The original 60 xView annotation classes contain distinctions that are unnecessarily fine-grained for our evaluation. We therefore group related classes into broader semantic categories that can be expressed naturally in whole-image visual questions. For example, fixed-wing aircraft, small aircraft, passenger/cargo plane, and helicopter are grouped as aircraft.</p><p>We use four categories with sufficient positive and negative annotation support for balanced object identification: aircraft, boats or ships, buildings or structures, and rail vehicles. For object counting, we use aircraft, boats or ships, and rail vehicles, excluding buildings or structures because dense and partially connected structures can make instance boundaries visually ambiguous.</p><p>For each image i and semantic category c, we compute the whole-image object count N (i, c) by summing all xView annotations mapped to c, and derive the corresponding identification and counting labels using the definitions above.</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">An image is worth 1/2 tokens after layer 2: Plug-and-play inference acceleration for large vision-language models</title>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haozhe</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianyu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junyang</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chang</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baobao</forename><surname>Chang</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Kodan: Addressing the computational bottleneck in space</title>
+		<author>
+			<persName><forename type="first">Bradley</forename><surname>Denby</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Krishna</forename><surname>Chintalapudi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ranveer</forename><surname>Chandra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brandon</forename><surname>Lucia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shadi</forename><surname>Noghabi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 28th ACM International Conference on Architectural Support for Programming Languages and Operating Systems</title>
+		<meeting>the 28th ACM International Conference on Architectural Support for Programming Languages and Operating Systems</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page" from="392" to="403" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Earthsight: A distributed framework for low-latency satellite intelligence</title>
+		<author>
+			<persName><forename type="first">Ansel</forename><surname>Kaplan Erol</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Seungjun</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Divya</forename><surname>Mahajan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2511.10834</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">Minotaur rocket launches earth-observation satellites</title>
+		<author>
+			<persName><forename type="first">William</forename><surname>Harwood</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">xview: Objects in context in overhead imagery</title>
+		<author>
+			<persName><forename type="first">Darius</forename><surname>Lam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Kuzma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Mcgee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Dooley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Laielli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Klaric</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaroslav</forename><surname>Bulatov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brendan</forename><surname>Mccord</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Learning to holistically detect bridges from large-size vhr remote sensing imagery</title>
+		<author>
+			<persName><forename type="first">Yansheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junwei</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongjun</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihua</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jin-Gang</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Bai</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Catp: Contextually adaptive token pruning for efficient and enhanced multimodal in-context learning</title>
+		<author>
+			<persName><forename type="first">Yanshu</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianjiang</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhennan</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ligong</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haoyan</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruixiang</forename><surname>Tang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI Conference on Artificial Intelligence</title>
+		<meeting>the AAAI Conference on Artificial Intelligence</meeting>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">40</biblScope>
+			<biblScope unit="page" from="6619" to="6627" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Remoteclip: A vision language foundation model for remote sensing</title>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Delong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhangqingyun</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaocong</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiale</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiaolin</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liyong</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Geoscience and Remote Sensing</title>
+		<imprint>
+			<biblScope unit="volume">62</biblScope>
+			<biblScope unit="page" from="1" to="16" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">Improved baselines with visual instruction tuning</title>
+		<author>
+			<persName><forename type="first">Haotian</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunyuan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yong Jae</forename><surname>Lee</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">When large vision-language model meets large remote sensing imagery: Coarseto-fine text-guided token pruning</title>
+		<author>
+			<persName><forename type="first">Junwei</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yingying</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xue</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingdong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yansheng</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV)</title>
+		<meeting>the IEEE/CVF International Conference on Computer Vision (ICCV)</meeting>
+		<imprint>
+			<date type="published" when="2025-10">October 2025</date>
+			<biblScope unit="page" from="9206" to="9217" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Introducing owl: Planet&apos;s most advanced satellite mission yet</title>
+		<author>
+			<persName><forename type="first">Will</forename><surname>Marshall</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Planet Pulse</title>
+		<imprint>
+			<biblScope unit="page" from="2026" to="2027" />
+			<date type="published" when="2025-10">October 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">NVIDIA launches space computing, rocketing AI into orbit</title>
+	</analytic>
+	<monogr>
+		<title level="j">NVIDIA Newsroom</title>
+		<imprint>
+			<biblScope unit="page" from="2026" to="2027" />
+			<date type="published" when="2026-03">March 2026</date>
+		</imprint>
+		<respStmt>
+			<orgName>NVIDIA Corporation</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Planet Documentation, PSB.SD section. Last updated July</title>
+		<ptr target="https://docs.planet.com/data/imagery/planetscope/#psbsd" />
+		<imprint>
+			<date type="published" when="2026-08-29">2026. 2026. August 29, 2026</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+		<respStmt>
+			<orgName>Planet Labs PBC</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">greetings, earthlings&apos;: Nvidia-backed Starcloud trains first AI model in space as orbital data center race heats up</title>
+		<author>
+			<persName><forename type="first">Pia</forename><surname>Singh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">CNBC</title>
+		<imprint>
+			<biblScope unit="page" from="2026" to="2027" />
+			<date type="published" when="2025-12">December 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">SpaceX aims to launch orbital AI computing tests by end of next year, sources say. Reuters</title>
+		<author>
+			<persName><forename type="first">Akash</forename><surname>Sriram</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026-06">June 2026</date>
+			<biblScope unit="page" from="2026" to="2027" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Known knowns and unknowns: Near-realtime earth observation via query bifurcation in serval</title>
+		<author>
+			<persName><forename type="first">Bill</forename><surname>Tao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Om</forename><surname>Chabra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ishani</forename><surname>Janveja</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">21st USENIX Symposium on Networked Systems Design and Implementation (NSDI 24)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="809" to="824" />
+		</imprint>
+	</monogr>
+	<note>Indranil Gupta, and Deepak Vasisht</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Visionzip: Longer is better but not necessary in vision language models</title>
+		<author>
+			<persName><forename type="first">Senqiao</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yukang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuotao</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengyao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingyao</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bei</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaya</forename><surname>Jia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2025-06">June 2025</date>
+			<biblScope unit="page" from="19792" to="19802" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Vflowopt: A token pruning framework for lmms with visual information flow-guided optimization</title>
+		<author>
+			<persName><forename type="first">Sihan</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Runsen</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenhang</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tai</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dahua</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiangmiao</forename><surname>Pang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2025 IEEE/CVF International Conference on Computer Vision (ICCV)</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="23924" to="23934" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Atp-llava: Adaptive token pruning for large vision language models</title>
+		<author>
+			<persName><forename type="first">Xubing</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yukang</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixiao</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiao-Ping</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yansong</forename><surname>Tang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2025-06">June 2025</date>
+			<biblScope unit="page" from="24972" to="24982" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Sparsevlm: Visual token sparsification for efficient vision-language model inference</title>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chun-Kai</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junpeng</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenzhao</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuan</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Denis</forename><surname>Gudovskiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tomoyuki</forename><surname>Okuno</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yohei</forename><surname>Nakata</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kurt</forename><surname>Keutzer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

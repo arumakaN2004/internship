@@ -1,0 +1,1087 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Locally Adaptive Label Smoothing for Predictive Churn</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Dara</forename><surname>Bahri</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Heinrich</forename><surname>Jiang</surname></persName>
+						</author>
+						<title level="a" type="main">Locally Adaptive Label Smoothing for Predictive Churn</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">2EB65F00523062B47328641EEE0CBFAF</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-04T18:04+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Training modern neural networks is an inherently noisy process that can lead to high prediction churndisagreements between re-trainings of the same model due to factors such as randomization in the parameter initialization and mini-batcheseven when the trained models all attain similar accuracies. Such prediction churn can be very undesirable in practice. In this paper, we present several baselines for reducing churn and show that training on soft labels obtained by adaptively smoothing each example's label based on the example's neighboring labels often outperforms the baselines on churn while improving accuracy on a variety of benchmark classification tasks and model architectures.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.">Introduction</head><p>Deep neural networks (DNNs) have proved to be immensely successful at solving complex classification tasks across a range of problems. Much of the effort has been spent towards improving their predictive performance (i.e. accuracy), while comparatively little has been done towards improving the stability of training these models <ref type="bibr" target="#b43">(Zheng et al., 2016)</ref>. Modern DNN training is inherently noisy due to factors such as the random initialization of network parameters <ref type="bibr" target="#b17">(Glorot &amp; Bengio, 2010)</ref>, the minibatch ordering <ref type="bibr" target="#b25">(Loshchilov &amp; Hutter, 2015)</ref>, the effects of various data augmentation <ref type="bibr" target="#b32">(Shorten &amp; Khoshgoftaar, 2019)</ref> or pre-processing tricks <ref type="bibr" target="#b30">(Santurkar et al., 2018)</ref>, and the non-determinism arising from the hardware <ref type="bibr" target="#b40">(Turner &amp; Nowotny, 2015)</ref>, all of which are exacerbated by the nonconvexity of the loss surface <ref type="bibr" target="#b31">(Scardapane &amp; Wang, 2017)</ref>. This results in local optima corresponding to models that have very different predictions on the same data points. This may seem counter-intuitive, but even when the different runs all produce very high accuracies for the classification task, their predictions can still differ quite drastically <ref type="foot" target="#foot_0">1</ref> Google Research, Mountain View, USA. Correspondence to: Dara Bahri &lt;dbahri@google.com&gt;.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Proceedings of the 38 th International Conference on Machine</head><p>Learning, PMLR 139, 2021. Copyright 2021 by the author(s). as we will show later in the experiments. Thus, even an optimized training procedure can lead to high prediction churn, which refers to the proportion of sample-level disagreements between classifiers caused by different runs of the same training procedure 1 .</p><p>In practice, reducing such predictive churn can be critical. For example, in a production system, models are often continuously improved on by being trained or retrained with new data or better model architectures and training procedures. In such scenarios, a candidate model for release must be compared to the current model serving in production. Oftentimes, this decision is conditioned on more than just overall offline test accuracy-in fact, the offline metrics are often not completely aligned with the actual goal, especially if these models are used as part of a larger system (e.g. maximizing offline click-through rate vs. maximizing revenue or user satisfaction) <ref type="bibr" target="#b10">(Deng et al., 2013;</ref><ref type="bibr" target="#b3">Beel et al., 2013;</ref><ref type="bibr" target="#b12">Dmitriev &amp; Wu, 2016)</ref>. As a result, these comparisons require extensive and costly live experiments, requiring human evaluation in situations where the candidate and the production model disagree (i.e. in many situations, the true labels are not available without a manual labeler) <ref type="bibr" target="#b37">(Theocharous et al., 2015;</ref><ref type="bibr" target="#b8">Deng, 2015;</ref><ref type="bibr" target="#b9">Deng &amp; Shi, 2016)</ref>. In these cases, it can be highly desirable to lower predictive churn.</p><p>Despite the practical relevance of lowering churn, there has been surprisingly little work done in this area, which we highlight in the related work section. In this work, we focus on predictive churn reduction under retraining the same model architecture on an identical train and test set. Our main contributions are as follows:</p><p>• We provide one of the first comprehensive analyses of baselines to lower prediction churn, showing that popular approaches designed for other goals are effective baselines for churn reduction, even compared to methods designed for this goal.</p><p>• We improve label smoothing, a global smoothing method popular for calibrating model confidence, by utilizing the local information leveraged by the k-NN labels thus introducing a locally adaptive label smoothing which we show to often outperform the baselines on a wide range of benchmark datasets and model architectures.</p><p>• We show new theoretical results for the k-NN labels suggesting the usefulness of the k-NN label. We show under mild nonparametric assumptions that for a wide range of k, the k-NN labels uniformly approximates the optimal soft label and when k is tuned optimally, achieves the minimax optimal rate. We also show that when k is linear in n, the distribution implied by the k-NN label approximates the original distribution smoothed with an adaptive kernel.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Related Works</head><p>Our work spans multiple sub-areas of machine learning. The main problem this paper tackles is reducing prediction churn. In the process, we show that label smoothing is an effective baseline and we improve upon it in a principled manner using deep k-NN label smoothing to obtain a locally adaptive version of it.</p><p>Prediction Churn. There are only a few works which explicitly address prediction churn. <ref type="bibr" target="#b14">Fard et al. (2016)</ref> proposed training a model so that it has small prediction instability with future versions of the model by modifying the data that the future versions are trained on. They furthermore propose turning the classification problem into a regression towards corrected predictions of an older model as well as regularizing the new model towards the older model using example weights. <ref type="bibr" target="#b6">Cotter et al. (2019)</ref>; <ref type="bibr" target="#b18">Goh et al. (2016)</ref> use constrained optimization to directly lower prediction churn across model versions. Simultaneously training multiple identical models (apart from initialization) while tethering their predictions together via regularization has been proposed in the context of distillation <ref type="bibr" target="#b1">(Anil et al., 2018;</ref><ref type="bibr" target="#b42">Zhang et al., 2018;</ref><ref type="bibr" target="#b44">Zhu et al., 2018;</ref><ref type="bibr" target="#b34">Song &amp; Chai, 2018)</ref> and robustness to label noise <ref type="bibr" target="#b26">(Malach &amp; Shalev-Shwartz, 2017;</ref><ref type="bibr" target="#b19">Han et al., 2018)</ref>. This family of methods was termed "co-distillation" by <ref type="bibr" target="#b1">Anil et al. (2018)</ref>, who also noted that it can be used to reduce churn in addition to improving accuracy. In this paper, we show much more extensively that co-distillation is indeed a reasonable baseline for churn reduction.</p><p>Label Smoothing. Label smoothing <ref type="bibr" target="#b36">(Szegedy et al., 2016)</ref> is a simple technique wherein the model is trained on the soft labels obtained by a convex combination of the hard true label and the soft uniform distribution across all the labels. It has been shown that it leads to better confidence calibration and generalization <ref type="bibr" target="#b27">(Müller et al., 2019)</ref>. Here we show that label smoothing is a reasonable baseline for reducing prediction churn, and we moreover enhance it for this task by smoothing the labels locally via k-NN rather than a pure global approach mixing with the uniform distribution.</p><p>k-NN Theory. The theory of k-NN classification has a long history (e.g. <ref type="bibr" target="#b15">Fix &amp; Hodges Jr (1951)</ref>; <ref type="bibr" target="#b7">Cover (1968)</ref>; <ref type="bibr" target="#b35">Stone (1977)</ref>; <ref type="bibr" target="#b11">Devroye et al. (1994)</ref>; <ref type="bibr" target="#b5">Chaudhuri &amp; Dasgupta (2014)</ref>). To our knowledge, the most relevant k-NN classification result is by <ref type="bibr" target="#b5">Chaudhuri &amp; Dasgupta (2014)</ref>, who show statistical risk bounds under similar assumptions as used in our work. Our analysis shows finite-sample L ∞ bounds on the k-NN labels, which is a stronger notion of consistency as it provides a uniform guarantee, rather than an average guarantee as is shown in previous works under standard risk measures such as L 2 error. We do this by leveraging recent techniques developed in <ref type="bibr" target="#b20">Jiang (2019)</ref> for k-NN regression, which assumes an additive noise model instead of classification. Moreover, we provide to our knowledge the first consistency guarantee for the case where k grows linearly with n.</p><p>Deep k-NN. k-NN is a classical method in machine learning which has recently been shown to be useful when applied to the intermediate embeddings of a deep neural network <ref type="bibr" target="#b28">(Papernot &amp; McDaniel, 2018)</ref> to obtain more calibrated and adversarially robust networks. This is because standard distance measures are often better behaved in these representations leading to better performance of k-NN on these embeddings than on the raw inputs.</p><p>Jiang et al. (2018) uses nearest neighbors on the intermediate representations to obtain better uncertainty scores than softmax probabilities and Bahri et al. (2020) uses the k-NN label disagreement to filter noisy labels for better training. Like these works, we also leverage k-NN on the intermediate representations but we show that utilizing the k-NN labels leads to lower prediction churn.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Algorithm</head><p>Suppose that the task is multi-class classification with L classes and the training datapoints are (x 1 , y 1 ), ..., (x n , y n ), where x i ∈ X , and X is a compact subset of R D and y i ∈ R L , represents the one-hot vector encoding of the label -that is, if the i-th example has label j, then y i has 1 in the j-th entry and 0 everywhere else. We give the formal definition of the smoothed labels:</p><p>Definition 1 (Label Smoothing). Given label smoothing parameter 0 ≤ a ≤ 1, then the smoothed label y is (where</p><formula xml:id="formula_0">1 L denotes the vector of all 1's in R L ). y LS a := (1 -a) • y + a L • 1 L .</formula><p>We next formally define the k-NN label, which is the average label of the example's k-nearest neighbors in the training set. Let us use shorthand X := {x 1 , ..., x n } and</p><formula xml:id="formula_1">y i ∈ R L . Definition 2 (k-NN label). Let the k-NN radius of x ∈ X be r k (x) := inf{r : |B(x, r) ∩ X| ≥ k} where B(x, r) := {x ∈ X : |x -x | ≤ r} and the k-NN set of x ∈ X be N k (x) := B(x, r k (x)) ∩ X. Then for all x ∈ X , the k-NN label is defined as η k (x) := 1 |N k (x)| n i=1 y i • 1 [x i ∈ N k (x)] .</formula><p>The label smoothing method can be seen as performing a global smoothing. That is, every label is equally transformed towards the uniform distribution over all labels. While it seems almost deceptively simple, it has only recently been shown to be effective in practice, specifically for better calibrated networks <ref type="bibr" target="#b27">(Müller et al., 2019)</ref>. However, since this smoothing technique is applied equally to all datapoints, it fails to incorporate local information about the datapoint. To this end, we propose using the k-NN label, which smooths the label across its nearest neighbors. We show theoretically that the k-NN label can be a strong proxy for the optimal soft label, that is, the expected label given the features and thus the best prediction one can make given the uncertainty under an L 2 risk measure. In other words, compared to the true label (or even the label smoothing), the k-NN label is robust to variability in the data distribution and provides a more stable estimate of the label than the original hard label which may be noisy. Training on such noisy labels have been shown to hurt model performance <ref type="bibr" target="#b2">(Bahri et al., 2020)</ref> and using the smoothed labels can help mitigate these effects. To this end, we define k-NN label smoothing as follows:</p><p>Definition 3 (k-NN label smoothing). Let 0 ≤ a, b ≤ 1 be k-NN label smoothing parameters. Then the k-NN smoothed label of datapoint (x, y) is defined as:</p><formula xml:id="formula_2">y kNN a,b = (1 -a) • y + a • b • 1 L • 1 L + (1 -b) • η k (x) .</formula><p>We see that a is used to weight between using the true labels vs. using smoothing, and b is used to weight between the global vs. local smoothing. We provide an illustrative simulation in Figure <ref type="figure" target="#fig_0">1</ref>. Algorithm 1 shows how k-NN label smoothing is applied to deep learning models. Like <ref type="bibr" target="#b2">Bahri et al. (2020)</ref>, we perform k-NN on the network's logits layer.</p><formula xml:id="formula_3">Algorithm 1 Deep k-NN locally adaptive label smoothing 1: Inputs: 0 ≤ a, b ≤ 1, k, training data (x 1 , y 1 ), ..., (x n , y n ), model training procedure M. 2: Train model M 0 on (x 1 , y 1 ), ..., (x n , y n ) with M. 3: Let z 1 , ..., z n ∈ R L be the logits of x 1 , ..., x n , respec- tively, w.r.t. M 0 . 4: Let y kNN i be the k-NN smoothed label (see Defini- tion 3) of (z i , y i ) computed w.r.t. (z 1 , y 1 ), ..., (z n , y n ). 5: Train model M on (x 1 , y kNN 1 ), ..., (x n , y kNN n ) with M.</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.">Theoretical Analysis</head><p>In this section, we provide theoretical justification for why the k-NN labels may be useful. In particular, we show results for two settings, where n is the number of datapoints.</p><p>• When k n, we show that with appropriate setting of k, the k-NN smoothed labels approximate the predictions of the optimal soft classifier at a minimaxoptimal rate.</p><p>• When k = O(n), we show that the distribution implied by the k-NN smoothed labels is equivalent to the original distribution convolved with an adaptive smoothing kernel.</p><p>Our results may also reveal insights into why distillation methods (the procedure of training a model on another model's predictions instead of the true labels) can work.</p><p>Another way of considering the result is that the k-NN smoothed label is equivalent to the soft prediction of the k-NN classifier. Thus, if one were to train on the k-NN labels, it would essentially be distillation on the k-NN classifier and our theoretical results show that the labels implied by k-NN approximate the predictions of the optimal classifier (in the k n setting). Learning the optimal classifier may indeed be a better goal than learning from the true labels, because the latter may lead to overfitting to the sampling noise rather than just the true signal implied by the optimal classifer. While distillation is not the topic of this work, our results in this section may be of independent interest to that area.</p><p>For the analysis, we assume the binary classification setting, but it is understood that our results can be straightforwardly generalized to the multi-class setting. The feature vectors are defined on compact support X ⊆ R D and datapoints are drawn as follows: the feature vectors are drawn from density p X on X and the labels are drawn according to the label function η : X → [0, 1], i.e. η(x) = P(Y = 1|X = x).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.">k n</head><p>We make a few mild regularity assumptions for our analysis to hold, which are standard in works analyzing nonparametric methods <ref type="bibr" target="#b33">(Singh et al., 2009;</ref><ref type="bibr" target="#b5">Chaudhuri &amp; Dasgupta, 2014;</ref><ref type="bibr" target="#b29">Reeve &amp; Kaban, 2019;</ref><ref type="bibr" target="#b20">Jiang, 2019;</ref><ref type="bibr" target="#b2">Bahri et al., 2020)</ref>. The first part ensures that the support X does not become arbitrarily thin anywhere, the second ensures that the density does not vanish anywhere in the support, and the third ensures that the label function η is smooth w.r.t. to its input.</p><p>Assumption 1. The following three conditions hold:</p><p>• Support Regularity: There exists ω &gt; 0 and r 0 &gt; 0 such that Vol(X ∩ B(x, r)) ≥ ω • Vol(B(x, r)) for all x ∈ X and 0 &lt; r &lt; r 0 , where B(x, r) := {x ∈ X : |x -x | ≤ r}.</p><p>• Non-vanishing density: p X,0 := inf x∈X p X (x) &gt; 0.</p><p>• Smoothness of η: There exists 0 &lt; α ≤ 1 and</p><formula xml:id="formula_4">C α &gt; 0 such that |η(x) -η(x )| ≤ C α |x -x | α for all x, x ∈ X .</formula><p>We have the following result which provides a uniform bound between the smoothed k-NN label η k and the optimal soft label η. Theorem 1. Let 0 &lt; δ &lt; 1 and suppose that Assumption 1 holds and that k satisfies the following:</p><formula xml:id="formula_5">2 8 • D log 2 (4/δ) • log n ≤ k ≤ 1 2 • ω • p X,0 • v D • r D 0 • n, where v D := π D/2 Γ(d/2+1)</formula><p>is the volume of a D-dimensional unit ball. Then with probability at least 1 -δ, we have</p><formula xml:id="formula_6">sup x∈X |η k (x) -η(x)| ≤C α 2k ω • v D • n • p X,0 α/D + 2 log(4D/δ) + 2D log(n) k .</formula><p>In other words, there exists constants C 1 , C 2 , C depending on η and δ such that if k satisfies</p><formula xml:id="formula_7">C 1 log n ≤ k ≤ C 2 • n,</formula><p>then with probability at least 1 -δ, ignoring logarithmic factors in n and 1/δ:</p><formula xml:id="formula_8">sup x∈X |η k (x) -η(x)| ≤ C • k n α/D + 1 √ k .</formula><p>Choosing k ≈ n 2α/(2α+D) , gives us a bound of</p><formula xml:id="formula_9">sup x∈X |η k (x) -η(x)| ≤ O(n -1/(2α+D)</formula><p>), which is the minimax optimal rate as established by <ref type="bibr" target="#b39">Tsybakov et al. (1997)</ref>.</p><p>Therefore, the advantage of using the smoothed labels η k (x 1 ), ..., η k (x n ) instead of the true labels y 1 , ..., y n , is that the smoothed labels approximate the optimal soft classifier. Moreover, as shown above, with appropriate setting of k, the smoothed labels are a minimax-optimal estimator of the true label function η. Thus, the smoothed labels provide as good of a proxy for η as any estimator possibly can.</p><p>As suggested earlier, another way of considering this result is that the original labels may contain considerable noise and thus no single label can be guaranteed reliable. Using the smoothed label instead mitigates this effect and allows us to train the model to match the label function η.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.">k linear in n</head><p>In the previous subsection, we showed the utility of k-NN label smoothing as a theoretically sound proxy for the optimal soft labels, which attains statistical consistency guarantees as long as k grows faster than log n and k/n → 0.</p><p>Now, we analyze the case where k grows linearly with n. In this case, the k-NN smoothed labels no longer recover the optimal soft label function η, but instead an adaptive kernel smoothed version of η. We make this relationship precise here.</p><p>Suppose that k = β • n for some 0 &lt; β &lt; 1. We define the β-smoothed label function.</p><p>Definition 4 (β-smoothed label function). Let r β (x) := inf{r &gt; 0 : P(B(x, r)) ≥ β}, that is the radii of the smallest ball centered at x with probability mass β w.r.t. P X . Then, let η β (x) be the expectation of η on B(x, r β (x)) w.r.t. P X :</p><formula xml:id="formula_10">η β (x) := 1 β B(x,r β (x)) η(x) • P X (x)dx.</formula><p>We can view η β as an adaptively kernel smoothed version of η, where adaptivity arises from the density of the point (the more dense, the smaller the bandwidth we smooth it across) and the kernel is based on the density.</p><p>We now prove the following result which shows that in this setting η k estimates η β (x). It is worth noting that we need very little assumption on η as compared to the previous result because the β-smoothing of η provides a more regular label function; moreover, the rates are fast (i.e. O( D/n)). Theorem 2. Let 0 &lt; δ &lt; 1 and k = β • n . Then with probability at least 1 -δ, we have for n sufficiently large depending on β, δ:</p><formula xml:id="formula_11">sup x∈X |η k (x) -η β (x)| ≤ 3 2 log(4D/δ) + 2D log(n) β • n .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.">Experiments</head><p>We now describe the experimental methodology and results for validating our proposed method.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1.">Baselines</head><p>We start by detailing the suite of baselines we compare against. We tune baseline hyper-parameters extensively, with the precise sweeps and setups available in the Appendix.</p><p>• Control: Baseline where we train for accuracy with no regards to churn.</p><p>• ℓ p Regularization: We control the stability of a model's predictions by simply regularizing them (independently of the ground truth label) using classical ℓ p regularization. The loss function is given by:</p><formula xml:id="formula_12">L ℓp (x i , y i ) = L(x i , y i ) + a||f (x i )|| p .</formula><p>We experiment with both ℓ 1 and ℓ 2 regularization.</p><p>• Bi-tempered: This is a baseline by <ref type="bibr" target="#b0">Amid et al. (2019)</ref>, originally designed for robustness to label noise. It modifies the standard logistic loss function by introducing two temperature scaling parameters t 1 and t 2 . We apply their "bi-tempered" loss here, suspecting that methods which make model training more robust to noisy labels may also be effective at reducing churn.</p><p>• Anchor: This is based on a method proposed by <ref type="bibr" target="#b14">Fard et al. (2016)</ref> specifically for churn reduction. It uses the predicted probabilities from a preliminary model to smooth the training labels of the second model. We first train a preliminary model f prelim using regular cross-entropy loss. We then retrain the model using smoothed labels (1 -a)y i + af prelim (x i ), thus "anchoring" on a preliminary model's predictions. In our experiments, we train one preliminary model and fix it across the runs for this baseline to reduce prediction churn.</p><p>• Co-distillation: We use the co-distillation approach presented by <ref type="bibr" target="#b1">Anil et al. (2018)</ref>, who touched upon its utility for churn reduction. We train two identical models M 1 and M 2 (but subject to different random initialization) in tandem while penalizing divergence between their predictions. The overall loss is</p><formula xml:id="formula_13">L codistill (x i , y i ) = L(f 1 (x i ), y i ) + L(f 2 (x i ), y i ) + aΨ(f 1 (x i ), f 2 (x i )).</formula><p>In their paper the authors set Ψ to be cross-entropy:</p><formula xml:id="formula_14">Ψ(p (1) , p (2) ) = i∈[L] p (1) i log(p (2) i ),</formula><p>but they note KL divergence can be used. We experiment with both cross-entropy and KL divergence. We also tune n warm , the number of burn-in steps of training before turning on the regularizer.</p><p>• Label Smoothing: This is the method of <ref type="bibr" target="#b36">Szegedy et al. (2016)</ref> defined earlier in the paper. Our proposed method augments global label smoothing by leveraging the local k-NN estimates. Naturally, we compare against doing global smoothing only and this serves as a key ablation model to see the added benefits of leveraging the k-NN labels.</p><p>• Mixup: This method proposed by <ref type="bibr" target="#b41">Zhang et al. (2017)</ref> generates synthetic training examples on the fly by convex-combining random training inputs and their associated labels, where the combination weights are random draws from a Beta(a, a) distribution. Mixup improves generalization, increases robustness to adversarial examples as well as label noise, and also improves model calibration <ref type="bibr" target="#b38">(Thulasidasan et al., 2019)</ref>.</p><p>• Ensemble: Ensembling deep neural networks can improve the quality of their uncertainty estimation <ref type="bibr" target="#b22">(Lakshminarayanan et al., 2017;</ref><ref type="bibr" target="#b16">Fort et al., 2019)</ref>. We consider the simple case where m identical deep neural networks are trained independently on the same training data, and at inference time, their predictions are uniformly averaged together.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.">Datasets and Models.</head><p>We do not use standard data augmentation strategies for the image datasets so that the training data is constant across different training rounds. For all datasets we use the Adam optimizer with default learning rate 0.001. We use a minibatch size of 128 throughout.</p><p>• MNIST: We train a three-layer MLP with 256 hidden units and ReLU activations for 20 epochs.</p><p>• Fashion MNIST: We use the same architecture as the one used for MNIST.</p><p>• SVHN: We use LeNet5 CNN <ref type="bibr" target="#b23">(LeCun et al., 1998)</ref> for 30 epochs on the Google Street View Housing Numbers (SVHN) dataset, where each image is cropped to be 32 × 32 pixels.</p><p>• CelebA: CelebA <ref type="bibr" target="#b24">(Liu et al., 2018)</ref> is a large-scale face attributes dataset with more than 200k celebrity images, each with 40 attribute annotations. We use the standard train and test splits, which consist of 162770 and 19962 images respectively. Images were resized to be 28 × 28 × 3. We select the "smiling" and "high cheekbone" attributes and perform binary classification, training LeNet5 for 20 epochs.</p><p>• Phishing: To validate our method beyond the image classification setting, we train a three-layer MLP with 256 hidden units per layer on UCI Phishing dataset <ref type="bibr" target="#b13">(Dua &amp; Graff, 2017)</ref>, which consists of 7406 train and 3649 test examples on a 30-dimensional input feature.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.">Evaluation Metrics and Hyperparameter Tuning</head><p>For each dataset, baseline and hyper-parameter setting, we run each method on the same train and test split exactly 5 times. We then report the average test accuracy as well as the test set churn averaged across every possible pair (i, j) of runs (10 total pairs). To give a more complete picture of the sources of churn, we also slice the churn by the whether or not the test predictions of the first run in the pair were correct. Then, lowering the churn on the correct predictions is desirable (i.e. if the base model is correct, we clearly don't want the predictions to change), while churn We see better performance under both accuracy and churn as a increases, which suggests that the less weight we put on the original label, the better. Middle: We tune b while fixing k = 10 and a = 0.5. We don't see any clear pattern which suggests that b is an essential hyperparameter trading off the locally adaptive vs global smoothing-this suggests that our adding the locally adaptive component to the label smoothing is indeed having an effect on performance. Bottom: We tune k while fixing a = 1 and b = 0.9. We see that the accuracy and churn have little differences across a wide range of k from k = 10 to k = 500, which suggests that k is not an essential hyperparameter and that we are stable in it.</p><p>Dataset Method Accuracy % Churn % Churn Correct Churn Incorrect k-NN LS (k=10, a=1, b=0.9) 88.98 (0.33) 10.98 (0.28) 4.64 (0.29) 62.23 (1.22) Label Smoothing (a=0.9) 87.26 (0.73) 13.46 (0.62) 5.31 (0.57) 67.2 (1.44) Anchor (a=1.0) 87.17 (0.16) 12.48 (0.39) 5.19 (0.2) 61.66 (1.85) SVHN ℓ2 Reg (a=0.5) 88.16 (0.35) 11.85 (0.35) 5.07 (0.16) 62.73 (2.1) ℓ1 Reg (a=0.2) 74.18 (3.41) 22.89 (3.74) 9.58 (4.04) 59.36 (5.7) Co-distill (CE, a=0.5) 87.64 (0.64) 12.46 (0.48) 5.16 (0.51) 63.82 (1.67) Co-distill (KL, a=0.5) 87.52 (0.45) 13.01 (0.3) 5.54 (0.33) 65.44 (1.46) Bi-tempered (t1=0.5, t2=1) 88.04 (0.5) 12.03 (0.3) 5.26 (0.3) 62.48 (1.83) Mixup (a=0.5) 89.08 (0.18) 9.56 (0.16) 4.07 (0.15) 54.75 (0.95) Control 86.64 (0.54) 14.64 (0.51) 6.03 (0.5) 69.59 (1.32) k-NN LS (k=5, a=0.9, b=0.9) 98.23 (0.11) 1.52 (0.12) 0.7 (0.1) 47.16 (3.39) Label Smoothing (a=0.9) 98.15 (0.07) 1.65 (0.05) 0.71 (0.07) 50.73 (2.62) Anchor (a=1.0) 97.72 (0.11) 2.66 (0.2) 1.21 (0.14) 64.51 (4.13) MNIST ℓ2 Reg (a=0.5) 98.08 (0.1) 1.67 (0.12) 0.8 (0.08) 46.65 (3.2) ℓ1 Reg (a=0.01) 97.67 (0.29) 2.51 (0.31) 1.3 (0.27) 56.8 (2.84) Co-distill (CE, a=0.2, nwarm=2k) 98.08 (0.06) 2.08 (0.11) 0.98 (0.07) 58.6 (3.91) Co-distill (KL, a=0.05, nwarm=1k) 97.98 (0.14) 2.16 (0.16) 0.97 (0.13) 59.56 (3.64) Bi-tempered (t1=0.9, t2=1.0) 98.09 (0.2) 2.04 (0.15) 1.07 (0.14) 55.82 (4.32) Mixup (a=0.2) 98.17 (0.04) 1.59 (0.07) 0.74 (0.04) 47.8 (2.53) Control 97.98 (0.13) 2.28 (0.13) 0.96 (0.07) 63.36 (2.55) k-NN LS (k=10, a=1, b=0.5) 88.89 (0.14) 6.94 (0.18) 3.27 (0.15) 36.26 (1.09) Label Smoothing (a=0.8) 88.46 (0.17) 7.2 (0.46) 3.32 (0.28) 36.63 (2.02) Anchor (a=0.9) 88.55 (0.14) 7.53 (0.45) 3.6 (0.23) 37.78 (2.29) Fashion ℓ2 Reg (a=0.5) 88.52 (0.19) 7.86 (0.36) 3.59 (0.18) 40.38 (1.81) MNIST ℓ1 Reg (a=0.1) 86.88 (0.35) 8.24 (0.55) 3.88 (0.41) 36.81 (2.63) Co-distill (CE, a=0.5, nwarm=2k) 88.76 (0.21) 7.51 (0.39) 3.67 (0.3) 37.98 (1.71) Co-distill (KL, a=0.5, nwarm=2k) 88.85 (0.35) 7.83 (0.43) 3.68 (0.29) 40.59 (2.4) Bi-tempered (t1=0.7, t2=2) 88.7 (0.29) 7.36 (0.47) 3.5 (0.19) 37.24 (3.04) Mixup (a=0.4) 89.17 (0.10) 6.77 (0.29) 3.23 (0.15) 35.97 (1.43) Control 88.95 (0.26) 9.13 (0.51) 4.42 (0.4) 46.99 (2.49) k-NN LS (k=100, b=0.1, a=0.9) 90.02 (0.11) 5.46 (0.32) 2.97 (0.18) 27.71 (1.74) Label Smoothing (a=0.05) 89.39 (0.29) 6.77 (0.41) 3.81 (0.26) 31.67 (2.34) Anchor (a=0.8) 89.87 (0.14) 5.57 (0.28) 3.07 (0.21) 27.66 (1.38) CelebA ℓ2 Reg (a=0.01) 89.35 (0.16) 6.85 (0.34) 3.92 (0.27) 31.62 (1.21) Smiling ℓ1 Reg (a=0.5) 89.39 (0.26) 6.71 (0.26) 3.61 (0.22) 32.48 (1.35) Co-distill (CE, a=0.5, nwarm=1k) 89.59 (0.29) 6.31 (0.23) 3.66 (0.3) 29.47 (1.47) Co-distill (KL, a=0.5, nwarm=2k) 89.57 (0.22) 6.1 (0.23) 3.34 (0.26) 29.66 (1.47) Bi-tempered (t1=0.9, t2=2.) 89.88 (0.18) 6.44 (0.31) 3.56 (0.19) 31.96 (1.96) Mixup (a=0.2) 89.71 (0.14) 6.15 (0.12) 3.51 (0.12) 29.37 (0.66) Control 89.67 (0.19) 7.3 (0.45) 4.06 (0.27) 35.34 (2.35) k-NN LS (k=100, b=0.1, a=0.9) 84.48 (0.21) 7.7 (0.29) 4.64 (0.27) 24.44 (0.98) Label Smoothing (a=0.005) 83.73 (0.17) 8.68 (0.46) 5.2 (0.35) 26.61 (1.28) Anchor (a=0.9) 84.48 (0.2) 7.97 (0.39) 4.77 (0.22) 25.44 (1.58) CelebA ℓ2 Reg (a=0.001) 83.6 (0.14) 9.06 (0.32) 5.41 (0.24) 27.66 (1.03) High ℓ1 Reg (a=0.01) 83.59 (0.26) 8.43 (0.23) 4.93 (0.23) 26.14 (1.16) Cheekbone Co-distill (CE, a=0.5, nwarm=1k) 84.08 (0.21) 8.96 (0.37) 5.33 (0.36) 28.11 (0.88) Co-distill (KL, a=0.5, nwarm=1k) 84.31 (0.08) 8.57 (0.16) 5.06 (0.13) 27.39 (0.47) Bi-tempered (t1=0.5, t2=4) 83.92 (0.13) 7.84 (0.32) 4.75 (0.21) 24.01 (1) Mixup (a=0.4) 84.53 (0.14) 7.92 (0.47) 4.69 (0.31) 25.53 (1.54) Control 83.93 (0.56) 10.18 (0.93) 6.2 (0.89) 31.1 (2.22) k-NN LS (k=500, a=0.8, b=0.9) 96.69 (0.09) 1.04 (0.21) 0.54 (0.14) 15.81 (3.52) Label Smoothing (a=0.8) 96.63 (0.09) 1.26 (0.26) 0.64 (0.17) 18.8 (3.42) Anchor (a=0.9) 96.02 (0.25) 2.33 (0.25) 1.08 (0.15) 31.58 (5.11) Phishing ℓ2 Reg (a=0.5) 96.51 (0.12) 1.35 (0.3) 0.7 (0.21) 19.37 (4) ℓ1 Reg (a=0.5) 95.38 (0.18) 1.48 (0.34) 0.83 (0.24) 14.95 (4.08) Co-distill (CE, a=0.2, nwarm=2) 96.02 (0.19) 1.45 (0.26) 0.83 (0.21) 16.72 (4.13) Co-distill (KL, a=0.001, nwarm=1k) 95.94 (0.33) 1.51 (0.2) 0.65 (0.18) 20.95 (6.14) Bi-tempered (t1=0.9, t2=1.0) 96.26 (0.37) 2.32 (0.69) 1.23 (0.53) 30.19 (8.51) Mixup (a=0.1) 96.22 (0.23) 1.80 (0.33) 1.05 (0.28) 21.53 (4.25) Control 96.3 (0.32) 2.25 (0.59) 1.21 (0.38) 29.05 (7.93) Table <ref type="table">1</ref>. Results across all datasets and baselines under optimal hyperparameter tuning (settings shown). Note that we report the standard deviation of the runs instead of standard deviation of the mean (i.e. standard error) which is often reported instead. The former is higher than the latter by a factor of the square root of the number of trials (10). All other hyperparameters are sweeped as specified in the appendix. We see that k-NN label smoothing ranks reasonably high, mostly achieving low churn without sacrificing accuracy.</p><p>reduction on incorrect predictions is less relevant (i.e. if the base model was incorrect, then it may be better for there to be higher churn-however at the same time, some examples may be inherently difficult to classify or the label is such an outlier that we don't expect an optimal model to correctly classify, in which case lower churn may be desirable). This is why in the results for Table <ref type="table">1</ref>, we bold the best performing baseline for churn on correct examples, but not for churn on incorrect examples.</p><p>In the results (Table <ref type="table">1</ref>), for each dataset and baseline, we chose the optimal hyperparameter setting by first sorting by accuracy and choosing the setting with the highest accuracy, and if there were multiple settings with very close to the top accuracy (defined as within less than 0.1% difference in test accuracy), then we chose the setting with the lowest churn among those settings with accuracy close to the top accuracy. There is often no principled way to trade-off the two sometimes competing objectives of accuracy and churn. <ref type="bibr" target="#b6">Cotter et al. (2019)</ref> offer a heuristic to trade off the two objectives in a more balanced manner on the Pareto frontier. However in this case, biasing towards higher accuracy is most realistic because in practice, when given a choice between two models, it's usually best to go with the more accurate model. Fortunately, we will see that accuracy and churn are not necessarily competing objectives and our proposed method usually gives the best result for both simultaneously.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4.">Performance across hyperparameter settings</head><p>In Figure <ref type="figure" target="#fig_1">2</ref>, we show the performance on SVHN w.r.t. the hyperparameters for both accuracy and churn. We fix two of the hyperparameters and show the results across tunings of the remaining hyperparameters. We do this for each of the three hyperparameters of our approach (a, b and k). We see that larger a corresponds to better performance, implying that less weight on the original labels leads to better results. We also see that across a wide range of k, the performance did not change much, which suggests that in practice, k can be set to some default and not require tuning. Such stability in k is desirable. Hence, the remaining hyperparameter b, which decides the trade-off between the locally adaptive vs global smoothing appears most essential. This further shows that our proposal of using locally adaptive label smoothing has a real effect on the results for both churn and accuracy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.5.">Results</head><p>We see from Table <ref type="table">1</ref> that mixup and our method, k-NN label smoothing, are consistently the most competitive; mixup outperforms on SVHN and Fashion MNIST while k-NN label smoothing outperforms on all the remaining datasets. Notably, both methods do well on accuracy and churn metrics simultaneously. Figure <ref type="figure" target="#fig_2">3</ref> plots accuracy versus churn for different hyperparameter settings and highlights the Pareto frontier. We find that the k-NN label smoothing is often Pareto efficient.</p><p>Results for the ensemble baseline can be found in the Appendix. While we found ensembling to be remarkably effective, it does come with higher cost (more trainable parameters and higher inference cost), and so we discourage a direct comparison with other methods since an ensemble uses a different model class than a single model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.">Conclusion</head><p>Modern DNN training is a noisy process: randomization arising from stochastic minibatches, weight initialization, data preprocessing techniques, and hardware can all lead to models with drastically different predictions on the same datapoints when using the same training procedure.</p><p>Reducing such prediction churn is important in practical problems as production ML models are constantly updated and improved on. Since offline metrics can usually only serve as proxies to the live metrics, comparing the models in A/B tests and live experiments oftentimes must involve manual labeling of the disagreements between the models, making it a costly procedure. Thus, controlling the amount of predictive churn can be crucial for more efficiently iterating and improving models in a production setting.</p><p>Despite the practical importance of this problem, there has been little work done in the literature on this topic. We provide one of the first comprehensive analyses of reducing predictive churn arising from retraining the model on the same dataset and model architecture. We show that numerous methods used for other goals such as learning with noisy labels and improving model calibration serve as reasonable baselines for lowering prediction churn. We propose a new technique, locally adaptive label smoothing, that often outperforms the baselines across a range of datasets and model architectures.</p><p>Further study in this area is critical: the problem of predictive churn has received far too little treatment in the academic literature given its practical significance. Our technique may also help in the subfields that we drew many of our baselines from, including better calibrated DNNs and robustness to label noise, suggesting a bi-directional flow of ideas between the goal of reducing predictive churn and these subfields. This is a direction for future work.</p><p>Dataset (m=5) Accuracy (%) Churn (%) Churn Correct Churn Incorrect SVHN 90.34 (0.31) 6.61 (0.19) 2.75 (0.28) 43.12 (1.49) MNIST 98.5 (0.07) 0.94 (0.14) 0.44 (0.09) 33.74 (4.39) Fashion MNIST 89.71 (0.12) 4.05 (0.14) 1.85 (0.05) 23.16 (1.29) CelebA Smiling 90.56 (0.09) 3.35 (0.16) 1.82 (0.11) 17.95 (0.99) CelebA High Cheekbone 85.12 (0.16) 4.95 (0.2) 2.87 (0.1) 16.81 (1.24) Phishing 96.11 (0.06) 0.54 (0.08) 0.29 (0.08) 6.77 (1.31)</p><p>Table 2. Ensemble results for all datasets. In all settings, the optimal m (number of subnetworks) is 5. We see that compared to the other methods presented, ensembling does well in both predictive performance and in reducing churn. It does come at a cost, however: the model is effectively 5 times larger, making both training and inference more expensive.</p><p>By Lemma <ref type="formula">3 of Jiang (2019</ref>), the number of unique sets of points consisting of balls intersected with the sample is bounded by D • n D and thus by union bound, we have with probability at least 1 -δ/2:</p><formula xml:id="formula_15">sup x∈X |k (x) -k| ≤ n 2 • (log(4D/δ) + D log(n)).</formula><p>We now have</p><formula xml:id="formula_16">|η k (x) (x) -η k (x)| ≤ 1 k - 1 k (x) min {k, k (x)} + min 1 k , 1 k (x) |k -k (x)| ≤ 2 k • |k -k (x)| ≤ 2 log(4D/δ) + 2D log(n) β • n .</formula><p>where the first inequality follows by comparing the difference contributed by the shared neighbors among the k-NN and k (x)-NN (first term on RHS) and contributed by the neighbors that are not shared (second term on RHS).</p><p>For the second term, define A x := X ∩ B(x, r β (x)). For any x sampled from B(x, r β (x)), we have that the expected label is η β (x). Since η k (x) (x) is the mean label among datapoints in A x , then we have by Hoeffding's inequality that</p><formula xml:id="formula_17">P(|η k (x) -η β (x)| ≥ k (x) • t) ≤ 2 exp -t 2 /2k . Then setting t = √ 2k • log(4D/δ) + D log(n) gives P |η k (x) (x) -η β (x)| ≥ 2 log(4D/δ) + 2D log(n) k (x) ≤ δ 2D • n D .</formula><p>By Lemma 3 of <ref type="bibr" target="#b20">Jiang (2019)</ref>, the number of unique sets A x across all x ∈ X is bounded by D • n D . Thus, by union bound, with probability at least 1 -δ/2L</p><formula xml:id="formula_18">|η k (x) (x) -η β (x)| ≤ 2 log(4D/δ) + 2D log(n) k (x) .</formula><p>The result follows immediately for n sufficiently large.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Ensemble Results</head><p>In Table <ref type="table">2</ref> we present the experimental results for the ensemble baseline. The method performs remarkably well, beating the proposed method and the other baselines on both accuracy and churn reduction across datasets. We do note, however, that ensembling does come at a cost which may prove prohibitive in many practical applications. Firstly, having m times the number of trainable parameters, training time (if done sequentially) takes m times as long, as does inference, since each subnetwork must be evaluated before aggregation.</p><p>Fixed Ablated Accuracy (%) Churn (%) Churn Correct k = 10, a = 1 b = 0 86.54 (0.67) 13.43 (0.58) 5.86 (0.57) b = 0.05 87.37 (0.38) 12.22 (0.31) 5.34 (0.31) b = 0.1 86.94 (0.65) 13.41 (0.39) 5.69 (0.57) b = 0.5 88.48 (0.52) 11.12 (0.5) 4.37 (0.35) b = 0.9 88.98 (0.33) 10.98 (0.28) 4.64 (0.29) k = 10, a = 0.5 b = 0 84.44 (2.43) 15.85 (2.39) 6.73 (2.47) b = 0.05 79.64 (3.1) 22.02 (5.15) 10.28 (4.06) b = 0.1 79.88 (2.63) 21.09 (3.59) 10.25 (1.85) b = 0.5 84.44 (2.54) 14.33 (1.78) 6.52 (2.83) b = 0.9 81.06 (2.35) 20.53 (4.52) 8.68 (3.36) k = 10, b = 0.9 a = 0.005 73.91 (3.01) 28.02 (5.66) 13.85 (4.82) a = 0.01 72.41 (4.86) 25.57 (5.78) 13.66 (7.01) a = 0.02 72.03 (1.79) 31.25 (7.25) 17.26 (6.56) a = 0.05 73.2 (3.33) 30.41 (6.2) 17.96 (6.04) a = 0.1 75.28 (1.98) 23.96 (4.76) 10.13 (4.25) a = 0.5 81.06 (2.35) 20.53 (4.52) 8.68 (3.36) a = 0.8 85.99 (0.73) 13.76 (0.75) 6 (0.83) a = 0.9 87.27 (0.41) 13.72 (0.41) 5.68 (0.32) a = 1.0 88.98 (0.33) 10.98 (0.28) 4.64 (0.29) k = 10, b = 0.5 a = 0.005 71.45 (3.81) 21.14 (4.37) 11.5 (5.46) a = 0.01 74.73 (6.24) 25.24 (3.84) 8.28 (4.35) a = 0.02 73.59 (3.72) 29.47 (6.89) 17.52 (6.13) a = 0.05 74.17 (3.88) 20.26 (4.15) 5.79 (3.7) a = 0.1 72.43 (2.75) 25.77 (5.41) 13.42 (4.89) a = 0.5 84.44 (2.54) 14.33 (1.78) 6.52 (2.83) a = 0.8 87.26 (0.41) 11.76 (0.24) 4.62 (0.21) a = 0.9 86.85 (0.54) 12.54 (0.44) 5.25 (0.48) a = 1.0 88.48 (0.52) 11.12 (0.5) 4.37 (0.35) a = 1, b = 0.9 k = 10 88.98 (0.33) 10.98 (0.28) 4.64 (0.29) k = 100 88.19 (0.19) 11.15 (0.23) 4.67 (0.17) k = 500 87.98 (0.62) 11.33 (0.35) 4.72 (0.55)</p><p>Table 3. Ablation on k-NN label smoothing's hyperparameters: a, b, and k for the SVHN dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Ablation Study</head><p>In Table <ref type="table">3</ref>, we report SVHN results ablating k-NN label smoothing's hyperparameters: k, a, and b. We observe the following trends: with a fixed to 1, both accuracy and churn improve with increasing b, and a similar relationship holds as a increases with b fixed to 0.9. Lastly, both key metrics are stable with respect to k.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D. Hyperparameter Search</head><p>Our experiments involved performing a grid search over hyperparameters. We detail the search ranges per method below.</p><p>k-NN label smoothing.</p><p>• k ∈ [5, 10, 100, 500]</p><p>• a ∈ [0.005, 0.01, 0.02, 0.05, 0.1, 0.5, 0.8, 0.9, 1.0]</p><p>• b ∈ [0, 0.05, 0.1, 0.5, 0.9]</p><p>Anchor.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 .</head><label>1</label><figDesc>Figure1. Visualization of the effects of global vs locally adaptive label smoothing. This visualization provides intuition for why our locally adaptive label smoothing method can improve neural network training stability. Left: A binary classification dataset in 2 dimensions where there are magenta points for the positive class and cyan points for the negative class. The data is generated from a mixture of two Gaussians, where the bottom-left Gaussian corresponds to the positive examples and the top-right corresponds to the negative examples, and to add label noise, we swap the labels of 10% chosen uniformly. Middle: We see that label smoothing simply pushes the labels uniformly closer to the average label (0.5). In particular, we see that the noisy labels still remain and thus may still cause conflicting information during training, possibly leading to predictive churn. Right: We now show our locally adaptive label smoothing approach, which also smooths the labels based on local information. This alleviates the examples with noisy labels by bringing them more in line with the average label amongst its neighbors and provides a more locally smooth label profile with respect to the input space. Such smoothness can help model training converge in a more stable manner.</figDesc><graphic coords="3,55.44,67.06,486.01,117.96" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 .</head><label>2</label><figDesc>Figure2. Performance across hyperparameters for SVHN. For each of the three hyperparameters of our method (a, b, and k), we show the performance across a range of this hyperparameter keeping the other two hyperparameters fixed. Standard error bands are shaded. Top: We tune a while fixing k = 10 and b = 0.9. We see better performance under both accuracy and churn as a increases, which suggests that the less weight we put on the original label, the better. Middle: We tune b while fixing k = 10 and a = 0.5. We don't see any clear pattern which suggests that b is an essential hyperparameter trading off the locally adaptive vs global smoothing-this suggests that our adding the locally adaptive component to the label smoothing is indeed having an effect on performance. Bottom: We tune k while fixing a = 1 and b = 0.9. We see that the accuracy and churn have little differences across a wide range of k from k = 10 to k = 500, which suggests that k is not an essential hyperparameter and that we are stable in it.</figDesc><graphic coords="6,307.44,364.27,243.01,153.87" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 .</head><label>3</label><figDesc>Figure 3. Accuracy vs. correct churn plots. This figure plots accuracy against correct churn achieved by various hyperparameter settings of each method. The top-left corner (high accuracy, low churn) is most desirable. The dotted lines depict the Pareto frontier for each method, and we zoom in for a detailed view. We fix k-NN LS k = 100 and the number of codistillation warmup steps to 1000.All other hyperparameters are sweeped as specified in the appendix. We see that k-NN label smoothing ranks reasonably high, mostly achieving low churn without sacrificing accuracy.</figDesc><graphic coords="8,61.42,385.92,218.70,160.18" type="bitmap" /></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Concretely, given two classifiers applied to the same test samples, the prediction churn between them is the fraction of test samples with different predicted labels.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Proofs</head><p>For the proofs, we make use of the following result from <ref type="bibr" target="#b20">Jiang (2019)</ref> which bounds the number of distinct k-NN sets on the sample across all k: Lemma 1 (Lemma 3 of <ref type="bibr" target="#b20">Jiang (2019)</ref>). Let M be the number of distinct k-NN sets over X , that is, M := |{N k (x) : x ∈ X }|. Then M ≤ D • n D .</p><p>Proof of Theorem 1. We have by triangle inequality and the smoothness condition in Assumption 1 that:</p><formula xml:id="formula_19">|η k (x) -η(x)| ≤ n i=1 (η(x i ) -η(x)) • 1 [x i ∈ N k (x)] |N k (x)| + n i=1 (y i -η(x i )) • 1 [x i ∈ N k (x)] |N k (x)| ≤ C α • r k (x) α + n i=1 (y i -η(x i )) • 1 [x i ∈ N k (x)] |N k (x)| .</formula><p>We now bound each of the two terms separately.</p><formula xml:id="formula_20">To bound r k (x), let r = 2k ω•v D •n•p X,0 1/D . We have P(B(x, r)) ≥ ω inf x ∈B(x,r)∩X p X (x )•v D r D ≥ ωp X,0 v D r D = 2k</formula><p>n , where P is the distribution function w.r.t. p X . By Lemma 7 of <ref type="bibr" target="#b4">Chaudhuri &amp; Dasgupta (2010)</ref> and the condition on k, it follows that with probability 1 -δ/2, uniformly in x ∈ X , |B(x, r) ∩ X| ≥ k, where X is the sample of feature vectors. Hence, r k (x) &lt; r for all x ∈ X uniformly with probability at least 1 -δ/2.</p><p>Define ξ i := y i -η(x i ). Then, we have that -1 ≤ ξ i ≤ 1 and thus by Hoeffding's inequality, we have that A</p><formula xml:id="formula_21">x := n i=1 (y i -η(x i )) • 1[xi∈N k (x)] |N k (x)| = n i=1 ξ i • 1[xi∈N k (x)] |N k (x)| satisfies P (|A x | &gt; t/k) ≤ 2 exp -t 2 /2k . Then setting t = √ 2k • log(4D/δ) + D log(n) gives P |A x | ≥ 2 log(4D/δ) + 2D log(n) k ≤ δ 2D • n D .</formula><p>By Lemma 3 of <ref type="bibr" target="#b20">Jiang (2019)</ref>, the number of unique random variables A x across all x ∈ X is bounded by D • n D . Thus, by union bound,</p><formula xml:id="formula_22">P sup x∈X |A x | ≥ 2 log(4D/δ) + 2D log(n) k ≤ δ/2.</formula><p>The result follows.</p><p>Proof of Theorem 2. Let X be the n sampled feature vectors and let x ∈ X . Define k (x) := |X ∩ B(x, r β (x))|. We have:</p><formula xml:id="formula_23">|η k (x) -η β (x)| ≤ |η k (x) (x) -η k (x)| + |η k (x) (x) -η β (x)|.</formula><p>We bound each of the two terms separately. We have</p><formula xml:id="formula_24">|k (x) -k| = x∈X 1[x ∈ B(x, r(x))] -β • n</formula><p>By Hoeffding's inequality we have</p><formula xml:id="formula_25">P(|k (x) -k| ≥ t • n) ≤ 2 exp(-2t 2 n). Choosing t = log(4D/δ)+D log(n) 2n</formula><p>gives us</p><formula xml:id="formula_26">P |k (x) -k| ≥ n 2 • (log(4D/δ) + D log(n)) ≤ δ 2D • n D .</formula><p>• a ∈ [0.005, 0.01, 0.02, 0.05, 0.1, 0.5, 0.8, 0.9, 1.0] ℓ 1 , ℓ 2 Regularization.</p><p>• a ∈ [0.001, 0.01, 0.05, 0.1, 0.2, 0.5]</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Co-distill</head><p>• a ∈ [0.001, 0.01, 0.05, 0.1, 0.2, 0.5]</p><p>• n warm ∈ <ref type="bibr">[1000,</ref><ref type="bibr">2000]</ref> Bi-tempered</p><p>• t 1 ∈ [0.3, 0.5, 0.7, 0.9]</p><p>• t 2 ∈ [1., 2., 3., 4.]</p><p>• n iters always set to 5.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Mixup</head><p>• a ∈ [0.2, 0.3, 0.4, 0.5] Ensemble • m ∈ <ref type="bibr">[3,</ref><ref type="bibr">5]</ref> </p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Robust bi-tempered logistic loss based on bregman divergences</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Amid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">K</forename><surname>Warmuth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Anil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Koren</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="14987" to="14996" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Large scale distributed neural network training through online distillation</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Anil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Pereyra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Passos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ormandi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">E</forename><surname>Dahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">E</forename><surname>Hinton</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1804.03235</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Deep k-nn for noisy labels</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Bahri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Gupta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ICML</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">A comparative analysis of offline and online evaluations and discussion of research paper recom-mender system evaluation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Beel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Genzmehr</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Langer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nürnberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Gipp</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the international workshop on reproducibility and replication in recommender systems evaluation</title>
+		<meeting>the international workshop on reproducibility and replication in recommender systems evaluation</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="7" to="14" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Rates of convergence for the cluster tree</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chaudhuri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Dasgupta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="343" to="351" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Rates of convergence for nearest neighbor classification</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chaudhuri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Dasgupta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="3437" to="3445" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Optimization with nondifferentiable constraints with applications to fairness, recall, churn, and other goals</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Cotter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">R</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Narayan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>You</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Sridharan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">20</biblScope>
+			<biblScope unit="issue">172</biblScope>
+			<biblScope unit="page" from="1" to="59" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Rates of convergence for nearest neighbor procedures</title>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">M</forename><surname>Cover</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Hawaii International Conference on Systems Sciences</title>
+		<meeting>the Hawaii International Conference on Systems Sciences</meeting>
+		<imprint>
+			<date type="published" when="1968">1968</date>
+			<biblScope unit="page" from="413" to="415" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Objective bayesian two sample hypothesis testing for online controlled experiments</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Deng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 24th International Conference on World Wide Web</title>
+		<meeting>the 24th International Conference on World Wide Web</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="923" to="928" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Data-driven metric development for online controlled experiments: Seven lessons learned</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Shi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</title>
+		<meeting>the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="77" to="86" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Improving the sensitivity of online controlled experiments by utilizing pre-experiment data</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Kohavi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Walker</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the sixth ACM international conference on Web search and data mining</title>
+		<meeting>the sixth ACM international conference on Web search and data mining</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="123" to="132" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">On the strong universal consistency of nearest neighbor regression function estimates</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Devroye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Gyorfi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Krzyzak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Lugosi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Annals of Statistics</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="1371" to="1385" />
+			<date type="published" when="1994">1994</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Measuring metrics</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dmitriev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 25th ACM international on conference on information and knowledge management</title>
+		<meeting>the 25th ACM international on conference on information and knowledge management</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="429" to="437" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">UCI machine learning repository</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Dua</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Graff</surname></persName>
+		</author>
+		<ptr target="http://archive.ics.uci.edu/ml" />
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Launch and iterate: Reducing prediction churn</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">M</forename><surname>Fard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Cormier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Canini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Gupta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="3179" to="3187" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">Discriminatory analysisnonparametric discrimination: consistency properties</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Fix</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">L</forename><surname>Hodges</surname><genName>Jr</genName></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1951">1951</date>
+		</imprint>
+		<respStmt>
+			<orgName>California Univ Berkeley</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">Technical report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Deep ensembles: A loss landscape perspective</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Fort</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Lakshminarayanan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1912.02757</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Understanding the difficulty of training deep feedforward neural networks</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Glorot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bengio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the thirteenth international conference on artificial intelligence and statistics</title>
+		<meeting>the thirteenth international conference on artificial intelligence and statistics</meeting>
+		<imprint>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="249" to="256" />
+		</imprint>
+	</monogr>
+	<note>JMLR Workshop and Conference Proceedings</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Satisfying real-world goals with dataset constraints</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Goh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Cotter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">P</forename><surname>Friedlander</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="2415" to="2423" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Co-teaching: Robust training of deep neural networks with extremely noisy labels</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Niu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Tsang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Sugiyama</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="8527" to="8537" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Non-asymptotic uniform rates of consistency for k-nn regression</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jiang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI Conference on Artificial Intelligence</title>
+		<meeting>the AAAI Conference on Artificial Intelligence</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="3999" to="4006" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">To trust or not to trust a classifier</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">Y</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">R</forename><surname>Gupta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Simple and scalable predictive uncertainty estimation using deep ensembles</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Lakshminarayanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Pritzel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Blundell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="6402" to="6413" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Gradientbased learning applied to document recognition. Proceedings of the IEEE</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lecun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Bottou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Haffner</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1998">1998</date>
+			<biblScope unit="volume">86</biblScope>
+			<biblScope unit="page" from="2278" to="2324" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">Large-scale celebfaces attributes (celeba) dataset</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Tang</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018. 2018</date>
+			<biblScope unit="volume">15</biblScope>
+		</imprint>
+	</monogr>
+	<note>Retrieved August</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Online batch selection for faster training of neural networks</title>
+		<author>
+			<persName><forename type="first">I</forename><surname>Loshchilov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hutter</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1511.06343</idno>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Decoupling&quot; when to update&quot; from&quot; how to update</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Malach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shalev-Shwartz</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="960" to="970" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">When does label smoothing help?</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kornblith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">E</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="4694" to="4703" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">Deep k-nearest neighbors: Towards confident, interpretable and robust deep learning</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Papernot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Mcdaniel</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.04765</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">Fast rates for a kNN classifier robust to unknown asymmetric label noise</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">W</forename><surname>Reeve</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kaban</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1906.04542</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Santurkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Tsipras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ilyas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Madry</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1805.11604</idno>
+		<title level="m">How does batch normalization help optimization? arXiv preprint</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Randomness in neural networks: an overview</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Scardapane</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Wiley Interdisciplinary Reviews: Data Mining and Knowledge Discovery</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page">1200</biblScope>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">A survey on image data augmentation for deep learning</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Shorten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">M</forename><surname>Khoshgoftaar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Big Data</title>
+		<imprint>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="1" to="48" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Adaptive Hausdorff estimation of density level sets</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Scott</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Nowak</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Annals of Statistics</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="issue">5B</biblScope>
+			<biblScope unit="page" from="2760" to="2782" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Collaborative learning for deep neural networks</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Chai</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1832" to="1841" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title level="m" type="main">Consistent nonparametric regression. The Annals of Statistics</title>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">J</forename><surname>Stone</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1977">1977</date>
+			<biblScope unit="page" from="595" to="620" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Rethinking the inception architecture for computer vision</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Szegedy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Vanhoucke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ioffe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shlens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wojna</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="2818" to="2826" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Ad recommendation systems for life-time value optimization</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Theocharous</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">S</forename><surname>Thomas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ghavamzadeh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 24th International Conference on World Wide Web</title>
+		<meeting>the 24th International Conference on World Wide Web</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="1305" to="1310" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Thulasidasan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Bhattacharya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Bilmes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Chennupati</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Mohd-Yusof</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1905.10964</idno>
+		<title level="m">Combating label noise in deep learning using abstention</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">On nonparametric estimation of density level sets</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">B</forename><surname>Tsybakov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Annals of Statistics</title>
+		<imprint>
+			<biblScope unit="volume">25</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="948" to="969" />
+			<date type="published" when="1997">1997</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Estimating numerical error in neural network simulations on graphics processing units</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">P</forename><surname>Turner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Nowotny</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">BMC Neuroscience</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">198</biblScope>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Cisse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">N</forename><surname>Dauphin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Lopez-Paz</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1710.09412</idno>
+		<title level="m">mixup: Beyond empirical risk minimization</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Deep mutual learning</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Xiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">M</forename><surname>Hospedales</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="4320" to="4328" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Improving the robustness of deep neural networks via stability training</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Leung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Goodfellow</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ieee conference on computer vision and pattern recognition</title>
+		<meeting>the ieee conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="4480" to="4488" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Knowledge distillation by on-thefly native ensemble</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="7517" to="7527" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,939 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Investigating Retrieval Method Selection with Axiomatic Features</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2019-04-11">11 Apr 2019</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Siddhant</forename><surname>Arora</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Indian Institute of Technology</orgName>
+								<address>
+									<settlement>Delhi</settlement>
+									<country key="IN">India</country>
+								</address>
+							</affiliation>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Andrew</forename><surname>Yates</surname></persName>
+							<email>ayates@mpi-inf.mpg.de</email>
+							<affiliation key="aff1">
+								<orgName type="department">Max Planck Institute for Informatics</orgName>
+								<address>
+									<settlement>Saarbrücken</settlement>
+									<country key="DE">Germany</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Investigating Retrieval Method Selection with Axiomatic Features</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2019-04-11">11 Apr 2019</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">EEEADC7598A3C9BFD13266262B5371A7</idno>
+					<idno type="arXiv">arXiv:1904.05737v1[cs.IR]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T00:19+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>algorithm selection</term>
+					<term>meta-learning</term>
+					<term>neural IR</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>We consider algorithm selection in the context of ad-hoc information retrieval. Given a query and a pair of retrieval methods, we propose a meta-learner that predicts how to combine the methods' relevance scores into an overall relevance score. Inspired by neural models' different properties with regard to IR axioms, these predictions are based on features that quantify axiom-related properties of the query and its top ranked documents. We conduct an evaluation on TREC Web Track data and find that the meta-learner often significantly improves over the individual methods. Finally, we conduct feature and query weight analyses to investigate the meta-learner's behavior.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>While many ranking methods have been proposed for ad-hoc information retrieval, it is often unclear which domains and specific queries any given ranking method is well-suited to be applied to. Work proposing IR axioms <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b30">31]</ref> has highlighted behaviors that help to make a ranking method successful. The axioms describe properties that an ideal retrieval function should satisfy. We observe that different queries often have different retrieval needs and hence the importance of a particular axiom can vary with the query. For example, for the query New York Tourism, capturing the proximity between the terms New and York is important. On the other hand, for the query Bidgely Data Science Company, the occurrence of Bidgely is most important, and documents talking about a different Data Science Company are unlikely to be relevant. Thus, for the latter query, we would like a retrieval function to weight the occurrence of rare unigrams higher than the occurrence of ordered bigram or trigram matches. This behavior may not be ideal for the former query.</p><p>Different retrieval methods are generally sensitive to different retrieval axioms, especially in the case of neural ranking methods. <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b23">24]</ref> Many neural ranking methods are not sensitive to document length normalization, for example, and others are not sensitive to term discrimination because they do not consider IDF. This observation motivates our effort to combine scores from different retrieval method based on a given query's retrieval needs. Determining the optimal behavior for a given query (or even domain) is inherently difficult, however, and axioms cannot yet describe a retrieval method's optimal behavior on a per-query level. In this work we aim to reduce this gap by investigating query-level metalearning in order to select an optimal combination of retrieval methods for a given query.</p><p>Meta-learning in Information Retrieval is most common in the context of Query Prediction Performance (QPP), which share some similarities with this work. The goal of QPP is to predict a retrieval model's performance for a given query. Prior work in this area has used these predictions to select a retrieval algorithm <ref type="bibr" target="#b32">[33]</ref> or to weight an ensemble of models <ref type="bibr" target="#b31">[32]</ref>. We follow this line of research by investigating axiom-inspired features for differentiating between the performance of two ranking functions and predicting how to combine their scores in order to improve retrieval performance. This additionally shares some similarities with Learning to Rank (LTR) <ref type="bibr" target="#b22">[23]</ref>, where scores from different ranking functions are considered by a model in order to predict an improved ranking. However, we focus on learning when one model should be preferred over another for a given query instead of attempting to produce a ranking directly.</p><p>In this work we propose performing a query-dependent weighted combination of retrieval models' scores in order to improve retrieval performance. Inspired by IR axioms, we identify a set of nine feature types upon which to base this linear combination of relevance scores. This proposed meta-learner predicts the weights that should be given to the scores from two retrieval models M 1 and M 2 on a per-query basis. We consider several pairs of retrieval models, which consist of both BM25 and four neural re-ranking models. Our contributions are:</p><p>(1) the proposal of a meta-learner using nine feature types to predict how to best produce relevance scores for a given query; (2) an evaluation of the proposed approach against the base models themselves; and (3) an analysis of the weights given to the meta-learner's features and the model weights predicted by the meta-learner.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Related Work</head><p>Instance level meta learning, as defined in <ref type="bibr" target="#b1">[2]</ref>, refers to the task of selecting the best algorithm or appropriately combining a pool of algorithms for every instance in a dataset. Recent work has considered instance level meta learning in the context of recommender systems. Collins et al. <ref type="bibr" target="#b1">[2]</ref> trained a meta-learner to select the best recommendation algorithm from a pool for each instance by predicting the error for each model. At test time they perform recommendations by selecting the meta-learner with the lowest predicted error for a given instance. Their analysis showed that an oracle's RMSE was over 25% higher than the best RMSE obtained by a single model, motivating us to explore meta learning for adhoc information retrieval. In the context of ad-hoc information retrieval, instance level meta learning shares some similarities with query performance prediction, learning to rank, and federated search.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Query Performance Prediction.</head><p>Query performance prediction (QPP) is the task of predicting a model's retrieval performance on a given query. <ref type="bibr" target="#b8">[9]</ref> QPP has applications for tasks like choose performance sensitive parameters for early stage retrieval <ref type="bibr" target="#b16">[17]</ref> and performing selective query expansion. <ref type="bibr" target="#b35">[36]</ref> QPP techniques can be broadly categorized into two types: pre-retrieval and post retrieval approaches. Pre-retrieval approaches use linguistic features of the query as well as other features that can be computed without computing relevance scores for the collection. As a result, the pre-retrieval approaches are usually more efficient. Mothe et al. <ref type="bibr" target="#b19">[20]</ref> use linguistic features, such as part of speech tags and polysemy information obtained from Wordnet, to predict query difficulty. They found a significant correlation between these features and performance for a query. He et al. <ref type="bibr" target="#b8">[9]</ref> use corpus statistics like average query length, IDF of the query, and query scope to predict query performance. Query ambiguity, which was estimated by considering the coherence between documents containing query terms, has also been observed to be a useful feature. <ref type="bibr" target="#b10">[11]</ref> Hauff et al. <ref type="bibr" target="#b7">[8]</ref> provide a comprehensive overview of pre-retrieval predictors. Post-retrieval approaches use the ranked list for a given query to predict query difficulty. They have been found to outperform pre-retrieval approaches. Townsend et al. <ref type="bibr" target="#b2">[3]</ref> use predicted relevance scores to estimate query ambiguity. Zhou and Croft <ref type="bibr" target="#b37">[38,</ref><ref type="bibr" target="#b38">39]</ref> estimate performance by measuring how robust the ranked list is to perturbations. The retrieval score distribution can also give crucial insight into query performance. <ref type="bibr" target="#b28">[29]</ref> More recently, neural approaches with weak supervision has been employed for this task. <ref type="bibr" target="#b36">[37]</ref> There has also been some work in using these query performance prediction features for meta learning. Yom-Tov et al. <ref type="bibr" target="#b35">[36]</ref> query different datasets and compute the query's difficulty for each dataset. This query difficulty is used to weight the scores from each dataset to produce a final combined ranked list. Winaver et al. <ref type="bibr" target="#b31">[32]</ref> used a query clarity measure to predict the best performing language model from a pool of language models with different parameters. In <ref type="bibr" target="#b32">[33]</ref>, the authors use the ranked results produced by systems submitted to TREC and predict the performance of each of these systems. They use this predicted performance to categorize input systems as good, fair, or bad. This categorization is used to weight results from the input systems and produce a final ranking. While our approach shares some similarities with this prior work, we build upon it by predicting the retrieval systems' weights directly and attempting to characterize the systems' strengths in terms of axiom-related features.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Learning to Rank.</head><p>Another area of research closely aligned to ours is learning to rank. In learning to rank (LTR), multiple features are computed for each query-document pair and considered by a supervised model to produce a document ranking. Relevance scores from different retrieval functions are commonly used, making LTR an effective way to combine scores for different retrieval functions. Corpus statistics (e.g., TF, IDF) and their combinations may also be used as features <ref type="bibr" target="#b20">[21,</ref><ref type="bibr" target="#b0">1]</ref>. Nallapati et al. <ref type="bibr" target="#b20">[21]</ref> compute these features separately from the entire text of document, the anchor text, and the title. LTR features may also be based on only the document or query. For example, Nie et al. <ref type="bibr" target="#b21">[22]</ref> showed that combining relevance scores with page importance scores calculated using PageRank and HITS can improve performance. He et al. <ref type="bibr" target="#b9">[10]</ref> tried to incorporate topic of user's interest and other characteristics of user to improve retrieval process. Linguistic features, such as the number of adjectives in a paragraph, have also been considered. <ref type="bibr" target="#b34">[35]</ref> The Letor Benchmark <ref type="bibr" target="#b22">[23]</ref> includes many precomputed features like relevance scores from a range of retrieval models over different fields, the document's PageRank, and features derived from the URL. In terms of LTR models, a variety of algorithms have been proposed and can be group into three broad categories indicating how documents are compare to one another: pointwise, pairwise, and listwise approaches. While this work shares some similarity with LTR approaches, our approach differs in that we combine models' retrieval scores directly in order to produce an improved ranking, whereas LTR approaches use these scores as features to predict a ranking for a set of documents. In addition, our features are mostly based on properties of an initial result set rather than on relevance scores.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Federated Search.</head><p>In the area of federated search there has been much work on combining results from various algorithms and document collections <ref type="bibr" target="#b27">[28]</ref>, such as using the presence of a document in an external result set to predict relevance. <ref type="bibr" target="#b4">[5]</ref> More recently, some neural models for ad-hoc retrieval have tried to implicitly combine signals from multiple relevance models by incorporating the scores as features that are fed into the model. <ref type="bibr" target="#b25">[26,</ref><ref type="bibr" target="#b26">27]</ref> This work differs from ours because the scores considered are constant regardless of the query, whereas we perform algorithm selection on retrieval models trained independently and weight the models' scores based on a query.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Methodology</head><p>Our algorithm selection approach consists of a supervised meta-learner and a pair of retrieval methods M 1 (q, d) and M 2 (q, d). The meta-learner is trained to combine the scores from both retrieval methods to produce a ranking. That is, given a query q and features calculated over the top N documents returned by an initial ranking method, the meta-learner's goal is to predict a value α ∈ [0, 1] that maximizes the retrieval performance of the query-document ranking function score(q, d) = αM 1 (q, d)+(1-α)M 2 (q, d). In this section we describe the meta-learner and its features. We instantiate the approach with specific retrieval methods M 1 and M 2 in the next section.</p><p>The meta-learner consists of a regression model for predicting α based on a training set of queries and documents. In this work we use a linear regression since this allows for interpretable feature weights. <ref type="foot" target="#foot_0">3</ref> The meta-learner's predictions are based on nine features that were inspired by prior work studying how IR axioms relate to retrieval methods' performance. <ref type="bibr" target="#b5">[6]</ref> Of these nine features, two consider only the query terms (i.e., average query IDF and max query IDF ).</p><p>The remaining seven features consider interactions between the query and the top N documents returned by an initial ranker. Average query IDF and max query IDF. These feature consider the satisfaction of Term Discrimination Constraints (TDC) <ref type="bibr" target="#b5">[6]</ref>, which state that terms more popular in a collection should be penalized. A query with a low average IDF may not benefit from a model's ability to satisfy TDC, whereas retrieval performance on a query with a high IDF is expected to improve when a retrieval model satisfies this axiom. <ref type="foot" target="#foot_1">4</ref>Frequency of query terms. This feature is computed as the average frequency of query terms normalized by document length. It is used as a proxy for Term Frequency Constraints (TFC1) <ref type="bibr" target="#b5">[6]</ref>, which requires a retrieval function to give higher a score to document with more query term matches, and for TF-LNC <ref type="bibr" target="#b5">[6]</ref>, which requires the retrieval method to balance the interaction between term frequency and document length. Neural IR models that truncate documents to a fixed size, such as PACRR, are not capable of normalizing term matches by the document length.</p><p>Frequency of highest IDF query term. This feature is also normalized.</p><p>Document length. This feature is averaged over the top N documents. It is related to Length Normalization Constraints (LNCs). <ref type="bibr" target="#b5">[6]</ref>.</p><p>Query coverage. This feature is calculated as the average percentage of query terms that occur in the top N documents for the query. It is closely related to TFC3 <ref type="bibr" target="#b5">[6]</ref>, which requires a retrieval method to give a higher score to a document with more distinct query terms.</p><p>Bigram and trigram matches. These features are the average numbers of bigram matches and trigram matches in the top N documents (normalized by document length). They are related to the term proximity constraints that require term proximity <ref type="bibr" target="#b30">[31]</ref> to positively contribute to the retrieval score of document. Given that the retrieval models we consider commonly have a maximum kernel size of three, we do not consider larger n-gram sizes.</p><p>Unordered matches. This feature is the average number of query term matches occurring within a 3 term window in the query's top N documents (normalized by document length). As mentioned in <ref type="bibr" target="#b17">[18]</ref>, noncontiguous presence of query terms can provide evidence of a document's relevance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Evaluation</head><p>Data. We evaluate our approach on the 2010-2014 TREC Web Track ad-hoc task benchmarks, which consist of 248 queries and approximately 89,700 judgments over about 88,500 documents from the ClueWeb09 and ClueWeb12 document collections. We preprocess the documents and perform stopword removal using Terrier. <ref type="bibr" target="#b15">[16]</ref> We instantiate our approach using every pair of the following models to serve as M 1 and M 2 : BM25 <ref type="bibr" target="#b24">[25]</ref>, KNRM <ref type="bibr" target="#b33">[34]</ref>, PACRR <ref type="bibr" target="#b11">[12]</ref>, Deep-TileBar <ref type="bibr" target="#b29">[30]</ref> and ConvKNRM <ref type="bibr" target="#b3">[4]</ref> . These five models additionally serve as our baselines. We re-rank the TREC qrels (i.e., all judged documents) in order to remove the effects of an initial ranking method. All methods are evaluated using the common nDCG@20 (normalized discounted cumulative gain), MAP (mean average precision), and P@30 (precision at 30) metrics. We create five folds corresponding to years 2010-2014 of the Web Track and use them for training, testing, and validation in a round robin manner. Three folds are used for training, one fold for validation (i.e., hyperparameter and epoch selection), and the remaining fold for testing. We consider all combinations of these folds, resulting in 20 testing folds for each method evaluation. We consider nDCG@20 on the validation set.</p><p>Hyperparameters. We tune BM25's parameters k 1 and b on the concatenation of the training and validation folds, fixing the values that performed best across folds. We choose the value of k 1 from [0.1, 4.0] in intervals of 0.1 and b from [0.1, 1.0] in intervals of 0.1. We use pre-trained word2vec embeddings<ref type="foot" target="#foot_2">foot_2</ref>  <ref type="bibr" target="#b18">[19]</ref> with the neural IR models (i.e., KNRM, PACRR, DeepTileBar, and ConvKNRM) and train them further on our collection to avoid missing terms. We freeze the embeddings during training with all models. Given the high computational costs of hyperparameter tuning, we keep most of the models' parameters at their default values. We set PACRR's k-max pooling parameter to 2, replace its RNN with a fully connected layer of size 32 as in prior work <ref type="bibr" target="#b12">[13]</ref>, and keep PACRR's other parameters at their default values (as described in the original paper). Following prior work <ref type="bibr" target="#b12">[13]</ref>, we add a fully connected layer of size 30 with a tanh nonlinearity to KNRM. We leave KNRM's other parameters at their default values. For DeepTileBar, We use all parameters set to their default values as provided in <ref type="bibr" target="#b29">[30]</ref> (i.e., α = 20 and β = 6 for text tiling, n q = 5, n b = 30, l = 10, number of units in LSTM to 3 and MLP with 2 hidden layers with 32 and 16 units each). We perform TextTiling using NLTK's implementation. We change the loss function from ranknet loss to hinge loss in DeepTileBar and our empirical evaluation show no difference in performance. For ConvKNRM, we used all default parameters but freeze the embeddings. For ConvKNRM, KNRM, and PACRR we set the maximum document length to 800 and the maximum query length to 4; we truncate or zero pad to reach these lengths. All models are trained using a pairwise ranking hinge loss and the Adam optimizer <ref type="bibr" target="#b13">[14]</ref> with its default parameters. We use a batch size of 32 and train for 150 iterations consisting of 128 batches each.</p><p>Meta-learner training. We instantiate one meta-learning method for each pair of models considered and train each meta-learner using the same approach as with the neural IR models. That is, the meta-learner is trained on three out of five folds, and its single hyperparameter N is chosen using the validation fold from the following values: 20, 50, 100, 200, 500. Each meta-learner's ranking methods M 1 and M 2 are trained using the same training and validation folds as the meta-learner is.</p><p>Each meta-learner is trained to predict the optimal value of α for a given query based on the features described in the previous section. To determine the optimal values of α, we vary α from [0, 1] in 0.1 intervals. For each query we choose the value of α that maximizes the performance of the two methods as measured by nDCG@20 and use this value as the ground truth when training. When calculating the seven features that require an initial result set, we identify the top N documents using the strongest bag-of-words ranking method considered by the meta-learner. In cases where both the ranking models consider n-grams, we depend on BM25's top N documents to compute the features (i.e., we use KNRM for the KNRM+BM25, KNRM+PACRR, KNRM+DeepTileBar, KNRM+ConvKNRM pairs and we use BM25 for the remaining pairs). We calculate these seven features twice in order to consider the impact of document length, which neural models may be sensitive to: once over the entire top N documents and once over the first 500 terms of the top N documents. This yields 16 features total. In cases where the linear regression model that serves as our meta-learner predicts values for α outside of the range [0, 1], we round the value to 0 or 1 as appropriate. Given that M 1 and M 2 may produce scores in different ranges, we first normalize the scores before combining them. We do so by dividing the scores by the absolute value of the result set's average score.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Fixed alpha baselines.</head><p>In order to determine whether the gains achieved by our meta-learners are due to query-level alpha predictions or are simply due to the simple combination of different retrieval models, we consider baselines which use a fixed alpha value for all queries. For these fixed alpha baselines, we compute the optimal α that maximizes the performance on the entire training set. We vary α from [0, 1] in 0.1 intervals as done with the meta-learners. We then use this α to compute the performance on all queries in the test set. Since this model performs no query specific computations, its performance can be considered to signify the gain that can be achieved by simply combining two ranking methods without considering any query-level features.</p><p>Oracles. In order to understand the theoretical maximum gain that can be achieved by the meta-learners, we additionally report results using query-level oracle models. For each query in the test, we report the results using the optimal alpha. As before we vary α from [0, 1] in 0.1 intervals. Thus oracle results reveal the performance of a perfect meta learner. These results signify the improvements in retrieval that can be achieved by using query level statistics for combining two ranking models and provide motivation of our approach.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Results</head><p>The results are shown in Table <ref type="table" target="#tab_0">1</ref>. All meta-learning methods significantly outperform the tuned BM25 baseline in terms of P@30 and usually also outperform BM25 in terms of nDCG and MAP. Furthermore, the meta-learners significantly outperform the neural IR baselines in terms of nDCG the majority of the time. The meta-learners that include ConvKNRM consistently perform best. While the performance of the meta-learners and the fixed alpha baselines are often similar, the ConvKNRM+BM25 and ConvKNRM+KNRM meta-learners perform significantly better than the corresponding fixed alpha baselines across all metrics. This provides evidence that retrieval performance can be improved with per-query algorithm selection, and the oracle results indicate that all metalearners could be further improved. The oracle's performance is generally better when the two models being considered have different characteristics. Combining unigram and n-gram models gives better performance than combining two ngram models. For example, ConvKNRM+KNRM and ConvKNRM+BM25 perform better than ConvKNRM+PACRR and ConvKNRM+DeepTileBar despite the fact that PACRR outperforms BM25. The ranking of the meta-learning methods is similar to the ranking of the oracles, suggesting that our metalearner's features are robust to the choice of models being combined. Table <ref type="table">3</ref>: Feature weights from the meta-learners (continued).</p><p>Analysis. In order to gain further insight about the meta-learning methods, we consider the weights they assign to features. In order to mitigate the impact of the features' varying scales, we scale the feature values to zero mean and unit variance before training. These feature weights are shown in Table <ref type="table" target="#tab_1">2</ref> and <ref type="table">3</ref>. Negative weights indicate that the meta-learner favors the second ranking method, whereas positive weights indicate the first ranking method is favored (e.g., given PACRR+KNRM, a negative weight means the feature favors KNRM over PACRR). Note that the two types of document features can sometimes cancel each other out. To remove the impact of such cancellation on our analysis, we train two separate meta-learners, with each using only one type of document feature. We then choose the meta learner that achieved better performance and used its feature weights in the analysis.</p><p>In this table, several features weights are related to behavior described by the IR axioms. Features related to the frequency of query terms generally do not favor PACRR, which may be related to the fact that PACRR's k-max pooling considers only the k strongest matches for each query term. This violates TFC1, because it makes the model oblivious to the difference in relevance of a document with more than k matches as compared to a document with exactly k matches. The unordered match feature favors PACRR over BM25 and DeepTile-Bar but prefers KNRM and ConvKNRM over PACRR. The document length feature favors PACRR, DeepTileBar, and KNRM over BM25 even though both these ranking methods do not consider document length as an explicit signal. This may be related to the observation that BM25 sometimes overpenalizes long documents. <ref type="bibr" target="#b14">[15]</ref>. The document length feature always favors KNRM over other models, indicating that summing query term scores can help KNRM to consider document length. The query coverage feature tends to favor models that sum query term scores rather than combining them with a fully connected layer (i.e., KNRM and BM25 are preferred over PACRR). Query coverage seems to strongly favour BM25 over DeepTileBar, whereas DeepTileBar is favoured over KNRM and PACRR, which may indicate that DeepTileBar's bagging with different kernel sizes is a more efficient mechanism for query coverage. Additionally, DeepTileBar is strongly preferred over BM25 for both ordered and unordered matches. Regarding the ConvKNRM meta-learners, which are empirically the best-performing, bigram matches seem to favour BM25 and PACRR whereas unordered matches seem to favour ConvKNRM in both meta learners. It may be that ConvKNRM's cross matching CNN layers capture unordered matches more efficiently than PACRR's approach. DeepTileBar and KNRM are preferred over ConvKNRM for unordered matches, whereas ConvKNRM is preferred over bigram matches for DeepTileBar and trigram matches for KNRM.</p><p>In Figure <ref type="figure">1</ref> we analyze the distribution of per-query weights predicted by several meta-learners and compare them to the query weights selected by the fixed alpha baseline. 6 The KNRM+ConvKNRM meta-learner is an interesting case. The baseline always gives zero weight to KNRM and exclusively uses Con-vKNRM's predictions. However, the meta-learner uses ConvKNRM exclusively for only 38% of the queries, which yields a significant improvement. The difference in alphas is even larger for the BM25+ConvKNRM meta-learner: the baseline chooses an alpha of at least 0.9 the vast majority of the time, whereas the meta-learner chooses alphas between 0.4 and 0.6 about 50% of the time. Our empirical evaluation demonstrates that both meta-learners significantly improve over the fixed alpha baselines. Similar analysis holds true for Con-vKNRM+PACRR; the baseline chooses alpha less than or equal to 0.1 for 60% of total queries whereas the meta-learner chooses alpha between 0.2-0.5 for 75% of queries.</p><p>It is not the case that the meta-learner simply favors the models that perform better. For example, with PACRR+BM25, the baseline chooses a value of alpha greater than 0.6 about 50% of time (favors PACRR over BM25). This is in sharp contrast to the meta-learner, which prefers BM25 over PACRR (alpha less than 0.5) for about 64% of queries. The alpha weights can be used to differentiate meta-learners into two broad categories: the first category consists of model combinations where both methods are given nearly equal weights 7 , and the second category consists of combinations where the meta-learner often favors one ranking method over the other 8 . On average the meta-learners in the second category were more likely to perform better than the baseline than the meta-learners in the first category. Additionally, oracle results for meta-learners in the former category are usually higher than for those in the latter category.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Conclusion</head><p>In this work we investigated using a meta-learning method to improve retrieval performance by predicting how to combine the scores from two different retrieval models. Using an empirical evaluation on TREC Web Track data, we found that these meta-learning methods significantly outperformed both base models for the majority of model combinations and metrics considered. In order to investigate the source of this improvement, we compared these meta-learners to baselines which used the same model weights for all queries, finding that our best-performing meta-learners also significantly outperformed these "fixed alpha" baselines. Finally, we consider a per-query oracle and find that it substantially improves over our meta-learning methods, demonstrating that there is room for improvement in future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Acknowledgements</head><p>We gratefully acknowledge the support of NVIDIA Corporation with the donation of a Titan X Pascal GPU used in this research. 7 KNRM+BM25, PACRR+KNRM, DeepTileBar+KNRM, PACRR+BM25, and Con-vKNRM+BM25 have alphas between 0.3-0.7 for more than 50% of queries 8 DTB+BM25 (favors DTB), PACRR+CoKNRM (favors CoKNRM), CoKNRM+KNRM (favors CoKNRM), PACRR+DTB (favors PACRR), and CoKNRM+DTB (favors DTB)</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Results on the TREC Web Track years 2010-2014. Significance tests were conducted using a two-tailed paired Student's t-test. Uppercase or lowercase characters in brackets indicate statistical significance with p &lt; 0.05 or</figDesc><table><row><cell></cell><cell>Model</cell><cell>nDCG@20</cell><cell>MAP</cell><cell>P@30</cell></row><row><cell>Single Models (Baselines)</cell><cell>BM25 PACRR KNRM</cell><cell>0.226 0.232 0.267</cell><cell>0.369 0.367 0.388</cell><cell>0.337 0.350 0.382</cell></row><row><cell></cell><cell>DeepTileBar</cell><cell>0.221</cell><cell>0.332</cell><cell>0.330</cell></row><row><cell></cell><cell>CoKNRM</cell><cell>0.291</cell><cell>0.396</cell><cell>0.411</cell></row><row><cell>Fixed Alpha (Baselines)</cell><cell>KNRM+BM25 PACRR+BM25 PACRR+KNRM</cell><cell>0.278 0.246 0.271</cell><cell>0.397 0.379 0.392</cell><cell>0.393 0.362 0.388</cell></row><row><cell></cell><cell>DTB+BM25</cell><cell>0.259</cell><cell>0.366</cell><cell>0.373</cell></row><row><cell></cell><cell>DTB+PACRR</cell><cell>0.255</cell><cell>0.363</cell><cell>0.369</cell></row><row><cell></cell><cell>DTB+KNRM</cell><cell>0.278</cell><cell>0.381</cell><cell>0.389</cell></row><row><cell></cell><cell>CoKNRM+DTB</cell><cell>0.293</cell><cell>0.397</cell><cell>0.413</cell></row><row><cell></cell><cell>CoKNRM+PACRR</cell><cell>0.299</cell><cell>0.402</cell><cell>0.420</cell></row><row><cell></cell><cell>CoKNRM+KNRM</cell><cell>0.291</cell><cell>0.396</cell><cell>0.411</cell></row><row><cell></cell><cell>CoKNRM+BM25</cell><cell>0.294</cell><cell>0.398</cell><cell>0.414</cell></row><row><cell></cell><cell>KNRM+BM25</cell><cell>0.278 (KB)</cell><cell>0.396 (KB)</cell><cell>0.392 (KB)</cell></row><row><cell>Meta-learners</cell><cell>PACRR+BM25</cell><cell>0.248 (PB)</cell><cell>0.381 (FPB)</cell><cell>0.365 (PB)</cell></row><row><cell></cell><cell>PACRR+KNRM</cell><cell>0.270 (PB)</cell><cell>0.392 (KPB)</cell><cell>0.389 (KPB)</cell></row><row><cell></cell><cell>DTB+BM25</cell><cell>0.250 (DB)</cell><cell>0.359 (D)</cell><cell>0.366 (DB)</cell></row><row><cell></cell><cell>DTB+PACRR</cell><cell>0.248 (PDb)</cell><cell>0.355 (D)</cell><cell>0.363 (pDB)</cell></row><row><cell></cell><cell>DTB+KNRM</cell><cell>0.279 (KDB)</cell><cell>0.383 (FDb)</cell><cell>0.392 (KDB)</cell></row><row><cell></cell><cell>CoKNRM+DTB</cell><cell>0.300 (fCDB)</cell><cell>0.397 (DB)</cell><cell>0.415 (DB)</cell></row><row><cell></cell><cell>CoKNRM+PACRR</cell><cell>0.307 (CPB)</cell><cell>0.409 (FCPB)</cell><cell>0.425 (CPB)</cell></row><row><cell></cell><cell>CoKNRM+KNRM</cell><cell>0.321 (FCKB)</cell><cell>0.420 (FCKB)</cell><cell>0.437 (FCKB)</cell></row><row><cell></cell><cell>CoKNRM+BM25</cell><cell>0.324 (FCB)</cell><cell>0.423 (FCB)</cell><cell>0.439 (FCB)</cell></row><row><cell>Oracle (Per-query)</cell><cell>KNRM+BM25 PACRR+BM25 PACRR+KNRM</cell><cell>0.338 0.308 0.338</cell><cell>0.418 0.398 0.416</cell><cell>0.427 0.395 0.428</cell></row><row><cell></cell><cell>DTB+BM25</cell><cell>0.321</cell><cell>0.390</cell><cell>0.404</cell></row><row><cell></cell><cell>DTB+PACRR</cell><cell>0.324</cell><cell>0.385</cell><cell>0.406</cell></row><row><cell></cell><cell>DTB+KNRM</cell><cell>0.351</cell><cell>0.405</cell><cell>0.431</cell></row><row><cell></cell><cell>CoKNRM+DTB</cell><cell>0.369</cell><cell>0.414</cell><cell>0.450</cell></row><row><cell></cell><cell>CoKNRM+PACRR</cell><cell>0.392</cell><cell>0.441</cell><cell>0.470</cell></row><row><cell></cell><cell>CoKNRM+KNRM</cell><cell>0.398</cell><cell>0.444</cell><cell>0.474</cell></row><row><cell></cell><cell>CoKNRM+BM25</cell><cell>0.402</cell><cell>0.457</cell><cell>0.480</cell></row><row><cell cols="5">p &lt; 0.10, respectively, over the BM25 (B/b), PACRR (P/p), KNRM (K/k),</cell></row><row><cell cols="5">ConvKNRM (C/c), DeepTileBar (D/d) and corresponding fixed alpha (F/f)</cell></row><row><cell cols="5">baselines. Comparisons were made only between the ranking methods combined,</cell></row><row><cell cols="3">the corresponding fixed alpha baseline, and BM25.</cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Feature weights from the meta-learners.</figDesc><table><row><cell>Feature</cell><cell></cell><cell cols="5">PACCR PACCR BM25+ DTB+ PACCR +KNRM +BM25 KNRM BM25 +DTB</cell></row><row><cell>Average query IDF</cell><cell></cell><cell cols="2">0.014</cell><cell cols="3">0.046 -0.048 0.029 -0.017</cell></row><row><cell>Max query IDF</cell><cell></cell><cell cols="5">0.000 -0.013 0.042 -0.026</cell><cell>0.037</cell></row><row><cell>Freq. of query term</cell><cell></cell><cell cols="5">-0.018 -0.009 -0.045 0.010 -0.011</cell></row><row><cell cols="2">Freq. of max IDF query term</cell><cell cols="2">-0.018</cell><cell cols="3">0.023 -0.022 0.020 -0.004</cell></row><row><cell>Document length</cell><cell></cell><cell cols="2">-0.040</cell><cell cols="3">0.025 -0.034 0.010</cell><cell>0.002</cell></row><row><cell>Query coverage</cell><cell></cell><cell cols="5">-0.009 -0.009 -0.008 -0.023 -0.010</cell></row><row><cell>Bigram match</cell><cell></cell><cell cols="5">-0.009 -0.072 0.021 -0.003 -0.015</cell></row><row><cell>Trigram match</cell><cell></cell><cell cols="2">0.009</cell><cell cols="3">0.018 -0.011 0.012 -0.019</cell></row><row><cell>Unordered match</cell><cell></cell><cell cols="2">-0.026</cell><cell cols="3">0.089 -0.017 0.028</cell><cell>0.010</cell></row><row><cell>Feature</cell><cell cols="6">DTB+ DTB+ PACRR+ CKNRM CKNRM KNRM CKNRM CKNRM +KNRM +BM25</cell></row><row><cell>Average query IDF</cell><cell cols="2">-0.011</cell><cell></cell><cell>0.008</cell><cell>-0.007</cell><cell>-0.027</cell><cell>-0.012</cell></row><row><cell>Max query IDF</cell><cell></cell><cell>0.011</cell><cell cols="2">-0.002</cell><cell>0.013</cell><cell>0.015</cell><cell>0.016</cell></row><row><cell>Freq. of query term</cell><cell cols="2">-0.015</cell><cell cols="2">-0.004</cell><cell>-0.017</cell><cell>-0.006</cell><cell>-0.043</cell></row><row><cell cols="3">Freq. of max IDF query term 0.012</cell><cell></cell><cell>0.000</cell><cell>0.003</cell><cell>0.000</cell><cell>0.009</cell></row><row><cell>Document length</cell><cell cols="2">-0.004</cell><cell></cell><cell>0.006</cell><cell>0.008</cell><cell>-0.014</cell><cell>-0.023</cell></row><row><cell>Query coverage</cell><cell></cell><cell>0.014</cell><cell></cell><cell>0.002</cell><cell>0.005</cell><cell>0.002</cell><cell>-0.019</cell></row><row><cell>Bigram match</cell><cell></cell><cell>0.034</cell><cell cols="2">-0.017</cell><cell>0.038</cell><cell>-0.000</cell><cell>-0.042</cell></row><row><cell>Trigram match</cell><cell></cell><cell>0.020</cell><cell></cell><cell>0.001</cell><cell>-0.002</cell><cell>0.034</cell><cell>0.002</cell></row><row><cell>Unordered match</cell><cell cols="2">-0.061</cell><cell></cell><cell>0.030</cell><cell>-0.018</cell><cell>-0.056</cell><cell>0.035</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_0"><p>We did not observe substantial improvements when using more powerful models.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_1"><p>Results from prior work<ref type="bibr" target="#b6">[7]</ref> have suggested that neural IR models do not always benefit from the presence of an explicit IDF signal (cf. TV vs. IDF in Table2).</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="5" xml:id="foot_2"><p>https://code.google.com/archive/p/word2vec/</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0" /><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Fig. 1 :</head><label>1</label><figDesc>Weight (α) distributions for meta-learners and fixed alpha baselines.</figDesc></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Adapting ranking svm to document retrieval</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">W</forename><surname>Hon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;06</title>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">One-at-a-time: A meta-learning recommendersystem for recommendation-algorithm selection on micro level</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Collins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Tkaczyk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Beel</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1805.12118</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Precision prediction based on ranked list coherence</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Cronen-Townsend</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Croft</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Inf Retrieval</title>
+		<imprint>
+			<biblScope unit="issue">06</biblScope>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Convolutional neural networks for softmatching n-grams in ad-hoc search</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Callan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">AAAI</title>
+		<imprint>
+			<biblScope unit="page">19</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Snippetbased relevance predictions for federated web search</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Demeester</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Trieschnigg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Develder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hiemstra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 35th European Conference on Information Retrieval Research</title>
+		<meeting>the 35th European Conference on Information Retrieval Research</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Diagnostic evaluation of information retrieval models</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Tao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhai</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">TOIS</title>
+		<imprint>
+			<biblScope unit="page">11</biblScope>
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">A deep relevance matching model for adhoc retrieval</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Ai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">B</forename><surname>Croft</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 25th ACM International on Conference on Information and Knowledge Management. CIKM &apos;16</title>
+		<meeting>the 25th ACM International on Conference on Information and Knowledge Management. CIKM &apos;16</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">The combination and evaluation of query performance prediction methods</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hauff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Azzopardi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hiemstra</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page">9</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Query performance prediction</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Ounis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Information Systems</title>
+		<imprint>
+			<biblScope unit="issue">06</biblScope>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Hard experiment at maryland: From need negotiation to automated hard process</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Demner-Fushman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">TREC</title>
+		<imprint>
+			<biblScope unit="page">3</biblScope>
+			<date type="published" when="2003">2003</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Using coherence-based measures to predict query difficulty</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Larson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>De Rijke</surname></persName>
+		</author>
+		<idno>ECIR&apos;08</idno>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">PACRR: A position-aware neural ir model for relevance matching</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yates</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Berberich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>De Melo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">EMNLP</title>
+		<imprint>
+			<biblScope unit="page">17</biblScope>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Co-pacrr: A context-aware neural ir model for ad-hoc retrieval</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yates</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Berberich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>De Melo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">WSDM 2018: The Eleventh ACM International Conference on Web Search and Data Mining</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kingma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ba</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1412.6980</idno>
+		<title level="m">Adam: A method for stochastic optimization</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">When documents are very long, bm25 fails</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhai</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 34th International ACM SIGIR Conference on Research and Development in Information Retrieval. SIGIR &apos;11</title>
+		<meeting>the 34th International ACM SIGIR Conference on Research and Development in Information Retrieval. SIGIR &apos;11</meeting>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">From puppy to maturity: Experiences in developing terrier</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Macdonald</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mccreadie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">L</forename><surname>Santos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Ounis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. of OSIR at SIGIR</title>
+		<meeting>of OSIR at SIGIR</meeting>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="page" from="60" to="63" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Query driven algorithm selection in early stage retrieval</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Mackenzie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Culpepper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Blanco</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Crane</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">L</forename><surname>Clarke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<publisher>WSDM</publisher>
+			<biblScope unit="page">18</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Latent concept expansion using markov random fields</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Meltzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">B C</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;07</title>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Distributed representations of words and phrases and their compositionality</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Mikolov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">S</forename><surname>Corrado</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dean</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="3111" to="3119" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Linguistic features to predict query difficulty</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Mothe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Tanguy</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR Workshop on predicting Query Difficulty -Methods and Applications</title>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Discriminative models for information retrieval</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Nallapati</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;04</title>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Topical link analysis for web search</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Nie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">D</forename><surname>Davison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Qi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;06</title>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Letor: A benchmark collection for research on learning to rank for information retrieval</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Inf Retrieval</title>
+		<imprint>
+			<biblScope unit="issue">10</biblScope>
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">D</forename><surname>Rennings</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Moraes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hauff</surname></persName>
+		</author>
+		<title level="m">An axiomatic approach to diagnosing neural ir models</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Some simple effective approximations to the 2-poisson model for probabilistic weighted retrieval</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">E</forename><surname>Robertson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Walker</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 17th Annual International ACM SIGIR Conference on Research and Development in Information Retrieval. SIGIR &apos;94</title>
+		<meeting>the 17th Annual International ACM SIGIR Conference on Research and Development in Information Retrieval. SIGIR &apos;94</meeting>
+		<imprint>
+			<date type="published" when="1994">1994</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Deep relevance ranking using enhanced document-query interactions</title>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Mcdonald</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Georgios-Ioannis</forename><surname>Brokos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">A</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">EMNLP</title>
+		<imprint>
+			<biblScope unit="page">18</biblScope>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Learning to rank short text pairs with convolutional deep neural networks</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Severyn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Moschitti</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 38th International ACM SIGIR Conference on Research and Development in Information Retrieval. SIGIR &apos;15</title>
+		<meeting>the 38th International ACM SIGIR Conference on Research and Development in Information Retrieval. SIGIR &apos;15</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">Federated search</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Shokouhi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Si</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2011-01">Jan 2011</date>
+			<biblScope unit="volume">5</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Predicting query performance by query-drift estimation</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Shtok</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kurland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Carmel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Raiber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Markovitis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Trans Inf. Syst</title>
+		<imprint>
+			<biblScope unit="page">12</biblScope>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Deeptilebars: Visualizing term distribution for neural information retrieval</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hui Yang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">AAAI</title>
+		<imprint>
+			<biblScope unit="page">19</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">An exploration of proximity measures in information retrieval</title>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">Z</forename><surname>Tao Tao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;07</title>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<title level="m" type="main">Towards robust query expansion: Model selection in the language modelling framework</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Winaver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kurland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Domshlak</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+			<biblScope unit="page">7</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title level="m" type="main">Data fusion with estimated weights</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Crestani</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2002">2002</date>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">End-to-end neural ad-hoc ranking with kernel pooling</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Callan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Power</surname></persName>
+		</author>
+		<idno>SIGIR&apos;17</idno>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<title level="m" type="main">Ranking definitions with supervised learning methods</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zhao</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+			<publisher>WWW</publisher>
+			<biblScope unit="page">5</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Learning to estimate query difficulty: Including applications to missing content detection and distributed information retrieval</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Yom-Tov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Fine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Carmel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Darlow</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;05</title>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Neural query performance prediction using weak supervision from multiple signals</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zammani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Croft</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Culpepper</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;18</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Ranking robustness: A novel framework to predict query performance</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Croft</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CIKM&apos;06</title>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Query performance prediction in web search</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Croft</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGIR&apos;07</title>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

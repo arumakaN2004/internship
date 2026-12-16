@@ -1,0 +1,1079 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">LAMP: Large Deep Nets with Automated Model Parallelism for Image Segmentation</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2020-09-15">15 Sep 2020</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Wentao</forename><surname>Zhu</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Can</forename><surname>Zhao</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Wenqi</forename><surname>Li</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Holger</forename><surname>Roth</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Ziyue</forename><surname>Xu</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Daguang</forename><surname>Xu</surname></persName>
+						</author>
+						<title level="a" type="main">LAMP: Large Deep Nets with Automated Model Parallelism for Image Segmentation</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2020-09-15">15 Sep 2020</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">6E28121BCE8F1D31020DAC2BE8A7CE9E</idno>
+					<idno type="arXiv">arXiv:2006.12575v3[cs.CV]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T04:11+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Automated model parallelism</term>
+					<term>Large deep ConvNets</term>
+					<term>Large image segmentation</term>
+					<term>Parallel U-Net</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Deep Learning (DL) models are becoming larger, because the increase in model size might offer significant accuracy gain. To enable the training of large deep networks, data parallelism and model parallelism are two well-known approaches for parallel training. However, data parallelism does not help reduce memory footprint per device. In this work, we introduce Large deep 3D ConvNets with Automated Model Parallelism (LAMP) and investigate the impact of both input's and deep 3D ConvNets' size on segmentation accuracy. Through automated model parallelism, it is feasible to train large deep 3D ConvNets with a large input patch, even the whole image. Extensive experiments demonstrate that, facilitated by the automated model parallelism, the segmentation accuracy can be improved through increasing model size and input context size, and large input yields significant inference speedup compared with sliding window of small patches in the inference. Code is available 1 .</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Currently, deep learning models have been becoming larger. More and more studies demonstrate that, the increase in model size offers significant accuracy gain. In the natural language processing (NLP), transformers have paved the way for large models. For instance, the Bert-large model <ref type="bibr" target="#b6">[7]</ref> consumes 0.3 billion (B) parameters and GPT-2 <ref type="bibr" target="#b17">[18]</ref> has 1.5B parameters. In the image classification of computer vision, AmoebaNet (B) <ref type="bibr" target="#b9">[10]</ref> consists of 550 million (M) parameters and achieves the best top-1 accuracy of 84.4% on ImageNet 2012 validation dataset <ref type="bibr" target="#b5">[6]</ref>. As the model size continues to grow, training these large models becomes challenging because it is difficult to fit the training within the memory limit of one single GPU.</p><p>There are several ways to train large models on GPUs. Model compression, such as mixed precision training <ref type="bibr">[16]</ref>, tries to use less bits to represent the network. It can reduce GPU memory consumption to some extent, however, might affect accuracy and can only fit a slightly or moderately large model to one GPU. Checkpointing <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b14">15]</ref> reduces the memory of the intermediate feature maps and gradients during training, such that the memory consumption can be reduced to O(log n) with O(n log n) extra time for forward computation in the network of n layers theoretically. Invertible networks <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b1">2,</ref><ref type="bibr" target="#b2">3,</ref><ref type="bibr" target="#b33">34]</ref> further reduce memory consumption to O(1) by modifying the networks to be invertible which recalculate the feature maps in the back-propagation and might impact accuracy for discriminative models such as commonly used U-Net for segmentation <ref type="bibr" target="#b20">[21]</ref>.</p><p>Facilitated by the high speed communication tools such as NVLINK, parallel training across devices is a popular direction for this challenge. Generally, there are two common parallelisms to fit large models into GPUs without information loss and re-calculation, data parallelism and model parallelism <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b18">19,</ref><ref type="bibr" target="#b16">17]</ref>. Data parallelism duplicates the model and runs split batch in multiple devices. It does not reduce model's memory footprint per device and cannot address out of memory issue faced by training large models. Model parallelism splits a model into multiple partitions and naturally handles this issue. For instance, a state-of-theart model parallelism, Megatron, can scale up to 20B parameter models by using 16 GPUs. Advanced model parallelism executes partitions concurrently across devices for efficient training, and multiple model parallelisms have emerged, e.g., pipeline parallelism in GPipe <ref type="bibr" target="#b9">[10]</ref> and PipeDream <ref type="bibr" target="#b16">[17]</ref>, and TensorSlicing <ref type="bibr" target="#b21">[22]</ref> in Megatron <ref type="bibr" target="#b22">[23]</ref> and Mesh Tensorflow <ref type="bibr" target="#b21">[22]</ref>. However, model parallelisms, such as Megatron <ref type="bibr" target="#b22">[23]</ref>, only support a limited set of operators and models. For example, in medical image analysis, the most widely used model, U-Net <ref type="bibr" target="#b20">[21]</ref>, is not supported by these existing parallelisms. In medical domain, it is a common need to be able to handle 3D volumetric image, which essentially consumes more memory with 3D ConvNets than their 2D counterparts. Unfortunately, current medical image computing is still limited by GPU memory size. A lot of techniques, such as sliding window and resampling, are utilized to get around the problem. Moreover, the designed 3D models often use much less filters than advanced 2D models in each convolution <ref type="bibr" target="#b10">[11]</ref>. Therefore, insightful investigations of large models and large context, i.e., large input, might be extremely useful for the current research by leveraging automated model parallelism.</p><p>Training large models with large input is especially challenging for medical images due to limited number of training data. Large input increases context which is critical for image understanding <ref type="bibr" target="#b10">[11]</ref>. However, it reduces the variation of training input and aggravates the extremely imbalance issue among background and relatively small subjects (e.g., small organs and lesions) commonly existed in medical image computing <ref type="bibr" target="#b28">[29,</ref><ref type="bibr" target="#b24">25]</ref>. Various loss functions have been proposed to alleviate this challenge. For example, adaptive weighted loss is proposed with a hybrid loss between dice loss of class-level loss and focal loss of voxel-level loss for small organ segmentation <ref type="bibr" target="#b28">[29]</ref>. The second example is the boundary loss <ref type="bibr" target="#b12">[13]</ref>, which is different from previous approaches using unbalanced integrals over the regions. It uses integrals over the boundary (interface) between the regions, which can be implemented by a level set distance map weighted cross entropy loss leveraging an integral approach to computing boundary variations. Transfer learning by fine-tuning from a pretrained model is another way to reduce the training difficulty of specially designed medical image models <ref type="bibr" target="#b25">[26]</ref>. Based on learning theory such as curriculum learning <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b11">12]</ref>, a model can be well trained by firstly being fit easy samples/tasks and later being fit hard samples/tasks.</p><p>Contributions In this work, we investigate the impact of model size and input size in medical image analysis. We choose 3D U-Net <ref type="bibr" target="#b20">[21]</ref> and the other advanced U-Net, 3D Squeeze-and-Excitation U-Net (SEU-Net) <ref type="bibr" target="#b8">[9]</ref> in AnatomyNet <ref type="bibr" target="#b28">[29]</ref>, and validate them on large image segmentation tasks, i.e., head and neck (HaN) multi-organ segmentation <ref type="bibr" target="#b28">[29]</ref> and decathlon liver and tumor segmentation <ref type="bibr" target="#b23">[24]</ref>. Considering the flexibility and efficiency, we design a parallel U-Net based on GPipe <ref type="bibr" target="#b9">[10]</ref> as the back-end parallelism. In the training, we employ existing welldesigned adaptive weighted loss in <ref type="bibr" target="#b28">[29]</ref> and design a curriculum training strategy based on different input sizes. Specifically, we sequentially fit the model with small patches for training in the first stage, medium patches thereafter, and large input lastly. We conduct extensive experiments, and conclude that, employing large models and input context increases segmentation accuracy. Large input also reduces inference time significantly by leveraging automated model parallelism in Fig. <ref type="figure" target="#fig_0">1</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Method</head><p>Considering flexibility and efficiency, we employ GPipe <ref type="bibr" target="#b9">[10]</ref> as the backend parallelism. The model parallelism is introduced in Section 2.1. We describe how to design a parallel U-Net in Section 2.2. How to train the large models with large context input is introduced in Section 2.3.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Automated Model Parallelism</head><p>Deep networks can be defined as a sequential model of L layers. Each layer L i can be modeled by a forward computation function f i with parameters w i . Given the number of partitions K, i.e., the number of GPUs typically, the model can be partitioned into K parts as illustrated in Fig. <ref type="figure" target="#fig_1">2 (a)</ref>. Specifically, let part p k consist of consecutive layers from layer L i to layer L j . The parameters of part p k is the union of parameters w i , w i+1 , . . . , w j , and the forward function can be derived sequentially</p><formula xml:id="formula_0">F k = f j • f j-1 • • • • • f i .<label>(1)</label></formula><p>According to the chain rule in the gradient calculation, the back-propagation function B k can be derived from F k by automated symbolic differentiation in the existing deep learning packages, e.g., PyTorch.</p><p>In the forward pass, GPipe <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b13">14]</ref> first splits the input mini-batch of size N to M micro-batches as illustrated in Fig <ref type="figure" target="#fig_1">2 (c</ref>). Micro-batches are pipelined through K devices by model parallelism sequentially as illustrated in Fig <ref type="figure" target="#fig_1">2 (b)</ref>. This micro-batch splitting in Fig <ref type="figure" target="#fig_1">2 (c</ref>) has a higher device utilization than conventional model parallelism in Fig <ref type="figure" target="#fig_1">2 (b</ref>). After forward pass of all the micro-batches in the current mini-batch, gradients from all M micro-batches are accumulated synchronously and back-propagation is applied to update model parameters. GPipe reduces space complexity from O(N × L) to O(N + L K × N M ), where L K is the size of layers per partition and N M is the micro-batch size <ref type="bibr" target="#b9">[10]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Parallel U-Net</head><p>The pipeline parallelism is extremely simple and intuitive, and it is flexible and can be easily used to design various parallel algorithms. To use GPipe, we only need to 1) set the number of partitions K, which is the number of GPUs typically, 2) set the number of micro-batches M , which can also be set as the number of GPUs for efficiency, 3) modify the network into sequential layers. Next, we describe how to design a parallel U-Net. We employ the conventional U-Net <ref type="bibr" target="#b20">[21]</ref>, which can be divided into three parts: an encoder E with five blocks e 1 , e 2 , . . . , e 5 from input sequentially, a decoder D with four blocks d 5 , d 4 , . . . , d 1 , and four skip connections s 1 , s 2 , . . . , s 4 . The U-Net can be formulated</p><formula xml:id="formula_1">E = e 5 • e 4 • • • • • e 1 , d i = s i (e i , d i+1 ), i = 1, 2, . . . , 4, D = d 1 • d 2 • • • • • d 5 ,<label>(2)</label></formula><p>where s i is typically a concatenation along channel dimension. The input of encoder E is the image, and the input of decoder block d 5 is the output of encoder. We can then add a softmax function after decoder D for segmentation.</p><p>The main challenge of pipeline-based parallel U-Net is the dependency of intermediate encoder in the skip connection s i . GPipe requires that the model needs to be implemented in a sequential way. However, each e i , i = 1, 2, . . . , 4, is used in both encoder and decoder, which affects automated partition in GPipe. We can remove the dependency and modify U-Net by duplicating the output of each encoder e i = {e i,0 , e i,1 }, i = 1, 2, . . . , 4. Specifically, the sequential U-Net can be derived</p><formula xml:id="formula_2">E = e 5 • e 4,0 • • • • e 2,0 • e 1,0 , d i = s i (e i,1 , d i+1 ), i = 1, 2, . . . , 4, D = d 1 • d 2 • • • • • d 5 .</formula><p>(</p><formula xml:id="formula_3">)<label>3</label></formula><p>The temporary variable e i,1 breaks the dependency in the skip connection and facilitates the automated partition in automated parallelism of GPipe. We can employ the existing GPipe algorithm to implement parallel U-Net based on the designed sequential U-Net.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Learning Large Models</head><p>Leveraging the powerful tool of parallel U-Net, we investigate the impact of model size and input context size. Although previous study demonstrates large input size increases segmentation accuracy because of large context <ref type="bibr" target="#b10">[11]</ref>, it also decreases the variation of training input and aggravates the extremely imbalance issue between background and the small subjects. From model size's perspective, large model consists of more parameters which typically require more various data to fit. Therefore, designing a learning strategy is essential to fully exploit the power of large input with more context information.</p><p>Inspired by the learning theory, i.e. curriculum learning <ref type="bibr" target="#b0">[1]</ref>, we can fit easy data/task into the network first and let the network to solve hard task later. Learning from smaller patches is easier, because smaller patches can be sampled with less imbalance and the lower dimension of smaller patches consists of less structures to learn for structured tasks, e.g., image segmentation. In practice, we firstly sample small positive patches (size of 64×64×64) to train the model in the initial stage. In the second stage, we sample medium positive patches (size of 128×128×128) to train the model. Finally, we use the largest patch to train the model. In this way, we can fully train models with large input patches in a practical way.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Experiments</head><p>We use two datasets to investigate the impact of large models and large input context for segmentation, the head and neck (HaN) and decathlon liver datasets. The HaN dataset consists of whole-volume computed tomography (CT) images with manually generated binary masks of nine anatomies, i.e., brain stem (BS), chiasm (CH), mandible (MD), optic nerve left (OL), optic nerve right (OR), parotid gland left (PL), parotid gland right (PR), submandibular gland left (SL), and submandibular gland right (SR). We download the publicly available preprocessed data from AnatomyNet <ref type="bibr" target="#b28">[29]</ref>, which includes three public datasets: 1) MICCAI Head and Neck Auto Segmentation Challenge 2015 <ref type="bibr" target="#b19">[20]</ref>; 2) the Head-Neck Cetuximab collection from The Cancer Imaging Archive (TCIA) <ref type="bibr" target="#b4">[5]</ref>; 3) the CT images from four different institutions in Québec, Canada <ref type="bibr" target="#b27">[28]</ref>, also from TCIA. We use the dataset directly for fair comparison with benchmark methods. The dataset consists of 261 training images with missing annotations and ten test samples consisting of all annotations of nine organs. The largest image size can be 352×256×288. We use the same data augmentation techniques in <ref type="bibr" target="#b28">[29]</ref>.</p><p>The other dataset is 3D liver and tumor segmentation CT dataset from the medical segmentation decathlon <ref type="bibr" target="#b23">[24]</ref>. We randomly split the dataset into 104 training images and 27 test images. We re-sample the CT images to 1×1×1 mm 3 spacing. To focus on the liver region, we clip the voxel value within range <ref type="bibr">[-21, 89]</ref> and linearly transform each 3D image into range [0, 1]. In the training, we randomly flip and rotation 90 degrees in XY space with probability 0.1. We further add uniform random noise [-0.2, 0.2] to augment the training data. The largest image size can be 512×512×704. We will release the script and data splitting for reproducibility.</p><p>In the training, for the largest input, we use batch size of one and RMSProp optimizer <ref type="bibr" target="#b26">[27]</ref> with 300 epochs and learning rate of 1×10 -3 . For training with patch size 128×128×128, we use batch size of four and 1200 epochs. For training with patch size 64×64×64, we use batch size of 16 and 4800 epochs. For U-Net-32 and Squeeze-and-Excitation U-Net (SEU-Net-32), the number of filters in each convolution of the first encoder block is 32. We increase the number of filters to 64 and 128 to investigate the impact of increasing model size. In the encoder of each model, the number of filters are doubled with the increase of encoder blocks accordingly. The decoder is symmetric with the encoder.</p><p>We employ two networks, 3D U-Net and 3D SEU-Net, to investigate the impact of model size and input context size in table 1 and 2 on HaN dataset. With the increase of model size and input size, the segmentation accuracy increases consistently for both U-Net and SEU-Net. The SEU-Net-128 with whole image as input achieves better performance than AnatomyNet searching differ- </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Conclusion</head><p>In this work, we try to investigate the impact of model size and input context size on two medical image segmentation tasks. To run large models and large input in the GPUs, we design a parallel U-Net with sequential modification based on an automated parallelism. Extensive results demonstrate that, 1) large model and input increases segmentation accuracy, 2) large input reduces inference time significantly. The Large deep networks with Automated Model Parallelism (LAMP) can be a useful tool for many medical image analysis tasks such as large image registration <ref type="bibr" target="#b30">[31,</ref><ref type="bibr" target="#b32">33]</ref>, detection <ref type="bibr" target="#b29">[30,</ref><ref type="bibr" target="#b31">32]</ref> and neural architecture search.  </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Fig. 1 .</head><label>1</label><figDesc>Fig. 1. Segmentation accuracy (Dice coefficient, %) and inference time (s) comparisons among 3D U-Net and 3D SEU-Net of different sizes (#filters in the first convolutional layer: 32, 64, 128) and different input sizes (64×64×64, 128×128×128, whole image or 192×192×192) on HaN nine organ auto-segmentation and decathlon liver and tumor segmentation datasets. Large model and input yield better segmentation accuracy consistently, and large input significantly decreases inference time.</figDesc><graphic coords="3,133.93,115.00,174.59,180.03" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Fig. 2 .</head><label>2</label><figDesc>Fig. 2. (a) A deep model is partitioned across three GPUs. F k is the forward function of the k-th cell. B k is the back-propagation function which relies on both B k+1 from upper layer and feature F k . (b) Conventional model parallelism has low device utilization because of dependency of the model. (c) Pipeline parallelism splits the input minibatch to smaller micro-batches (two micro-batches in the figure) and enables different devices to run micro-batches simultaneously. Synchronized gradient calculation can be applied lastly.</figDesc><graphic coords="4,184.86,114.94,244.75,123.34" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Fig. 4 .</head><label>4</label><figDesc>Fig.4. In the conventional U-Net based on pipeline parallelism, using three devices processes t/2 batches in t device time.</figDesc><graphic coords="12,168.84,165.26,277.67,123.72" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Fig. 5 .</head><label>5</label><figDesc>Fig. 5. In the parallel U-Net based on LAMP parallelism, using three devices processes 3t/4 batches in t device time. Parallel U-Net based on LAMP has a higher throughput.</figDesc><graphic coords="12,168.82,439.86,277.72,129.57" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 .</head><label>1</label><figDesc>Dice coefficient (%) achieved on the HaN test set using different sizes of U-Nets and inputs.</figDesc><table><row><cell>Models</cell><cell>BS CH MA OL OR PL PR SL SR Average ↑</cell></row><row><cell>U-Net-32 (64 3 )</cell><cell>84.23 48.87 89.75 69.11 68.28 87.43 85.48 79.36 77.41 76.66</cell></row><row><cell>U-Net-64 (64 3 )</cell><cell>84.28 46.21 91.55 70.34 69.92 87.76 85.98 81.46 79.23 77.41</cell></row><row><cell>U-Net-128 (64 3 )</cell><cell>84.58 48.52 91.12 71.04 69.28 87.76 85.78 81.34 80.03 77.72</cell></row><row><cell>U-Net-32 (128 3 )</cell><cell>84.23 53.30 91.97 70.29 68.40 87.43 85.48 79.36 78.17 77.63</cell></row><row><cell>U-Net-64 (128 3 )</cell><cell>84.71 46.21 92.47 70.34 69.92 87.76 85.98 81.46 79.23 77.56</cell></row><row><cell cols="2">U-Net-128 (128 3 ) 84.84 48.52 93.71 71.04 69.28 87.76 85.78 81.57 80.03 78.06</cell></row><row><cell cols="2">U-Net-32 (Whole) 84.23 53.30 91.97 70.29 68.40 87.43 85.48 79.36 79.02 77.72</cell></row><row><cell cols="2">U-Net-64 (Whole) 84.71 48.59 92.47 70.34 69.92 87.76 85.98 81.46 79.23 77.83</cell></row><row><cell cols="2">U-Net-128 (Whole) 84.84 48.52 93.71 71.04 70.09 87.76 85.78 81.57 80.03 78.15</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 .</head><label>2</label><figDesc>Dice coefficient (%) achieved on the HaN test set using different sizes of SEU-Nets and inputs.</figDesc><table><row><cell>Models</cell><cell>BS CH MA OL OR PL PR SL SR Average ↑</cell></row><row><cell>AnatomyNet [29]</cell><cell>86.65 53.22 92.51 72.10 70.64 88.07 87.35 81.37 81.30 79.25</cell></row><row><cell>SEU-Net-32 (64 3 )</cell><cell>84.07 47.09 90.12 68.58 69.73 87.14 85.21 79.20 75.81 76.33</cell></row><row><cell>SEU-Net-64 (64 3 )</cell><cell>85.49 50.32 92.45 71.93 69.94 88.24 86.27 81.15 79.37 78.35</cell></row><row><cell>SEU-Net-128 (64 3 )</cell><cell>86.38 51.85 93.55 70.62 70.08 88.11 85.99 81.79 81.13 78.83</cell></row><row><cell>SEU-Net-32 (128 3 )</cell><cell>85.76 50.52 92.91 70.76 69.73 87.31 85.86 81.03 77.95 77.98</cell></row><row><cell>SEU-Net-64 (128 3 )</cell><cell>85.73 50.37 94.26 71.97 71.09 88.34 86.58 81.15 79.64 78.79</cell></row><row><cell cols="2">SEU-Net-128 (128 3 ) 86.38 51.85 93.87 71.63 70.44 88.11 86.75 81.79 82.48 79.26</cell></row><row><cell cols="2">SEU-Net-32 (Whole) 85.76 51.27 92.91 70.76 69.73 87.31 85.86 81.03 78.43 78.12</cell></row><row><cell cols="2">SEU-Net-64 (Whole) 85.73 52.29 94.26 71.97 71.09 88.34 86.58 81.15 79.64 79.01</cell></row><row><cell cols="2">SEU-Net-128 (Whole) 86.38 51.85 93.87 73.70 70.44 88.26 86.75 81.96 82.48 79.52</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 .</head><label>3</label><figDesc>Average inference time (s) per test image achieved on the HaN test set using different sizes of networks and inputs.</figDesc><table><row><cell>Models</cell><cell cols="2">Inference time ↓ Models</cell><cell>Inference time ↓</cell></row><row><cell cols="2">U-Net-32 (64 3 ) 2×16G 1.21±0.07</cell><cell cols="2">SEU-Net-32 (64 3 ) 2×16G 1.69±0.17</cell></row><row><cell cols="2">U-Net-64 (64 3 ) 4×16G 1.75±0.08</cell><cell cols="2">SEU-Net-64 (64 3 ) 2×32G 2.85±0.13</cell></row><row><cell cols="2">U-Net-128 (64 3 ) 2×32G 2.53±0.04</cell><cell cols="2">SEU-Net-128 (64 3 ) 4×32G 4.73±0.69</cell></row><row><cell>U-Net-32 (128 3 )</cell><cell>1.09±0.28</cell><cell>SEU-Net-32 (128 3 )</cell><cell>1.16±0.36</cell></row><row><cell>U-Net-64 (128 3 )</cell><cell>1.19±0.16</cell><cell>SEU-Net-64 (128 3 )</cell><cell>1.29±0.18</cell></row><row><cell>U-Net-128 (128 3 )</cell><cell>1.23±0.16</cell><cell>SEU-Net-128 (128 3 )</cell><cell>2.25±0.13</cell></row><row><cell>U-Net-32 (Whole)</cell><cell>0.61±0.07</cell><cell>SEU-Net-32 (Whole)</cell><cell>0.92±0.07</cell></row><row><cell>U-Net-64 (Whole)</cell><cell>0.96±0.22</cell><cell>SEU-Net-64 (Whole)</cell><cell>0.94±0.07</cell></row><row><cell>U-Net-128 (Whole)</cell><cell>0.90±0.14</cell><cell>SEU-Net-128 (Whole)</cell><cell>1.66±0.14</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 .</head><label>4</label><figDesc>Dice coefficientt (%) achieved on the Decathlon liver segmentation test set using different sizes of inputs and U-Nets and SEU-Nets.</figDesc><table><row><cell>Models</cell><cell cols="2">Liver Tumor Average ↑ Models</cell><cell>Liver Tumor Aevage ↑</cell></row><row><cell cols="2">U-Net-32 (64 3 ) 4.76 38.06 21.41</cell><cell cols="2">SEU-Net-32 (64 3 ) 0.73 42.56 21.65</cell></row><row><cell cols="2">U-Net-64 (64 3 ) 9.70 31.96 20.83</cell><cell cols="2">SEU-Net-64 (64 3 ) 11.90 46.19 29.05</cell></row><row><cell cols="2">U-Net-128 (64 3 ) 34.52 35.99 35.26</cell><cell cols="2">SEU-Net-128 (64 3 ) 0.34 43.44 21.89</cell></row><row><cell cols="2">U-Net-32 (128 3 ) 26.23 51.12 38.68</cell><cell cols="2">SEU-Net-32 (128 3 ) 58.88 50.83 54.86</cell></row><row><cell cols="2">U-Net-64 (128 3 ) 40.95 52.63 46.79</cell><cell cols="2">SEU-Net-64 (128 3 ) 38.38 50.25 44.32</cell></row><row><cell cols="2">U-Net-128 (128 3 ) 84.83 51.98 68.41</cell><cell cols="2">SEU-Net-128 (128 3 ) 20.20 48.44 34.32</cell></row><row><cell cols="2">U-Net-32 (192 3 ) 82.83 51.57 67.20</cell><cell cols="2">SEU-Net-32 (192 3 ) 89.25 55.38 72.32</cell></row><row><cell cols="2">U-Net-64 (192 3 ) 91.58 45.29 68.44</cell><cell cols="2">SEU-Net-64 (192 3 ) 77.66 51.93 64.80</cell></row><row><cell cols="2">U-Net-128 (192 3 ) 90.99 50.67 70.83</cell><cell cols="2">SEU-Net-128 (192 3 ) 87.61 56.48 72.05</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 5 .</head><label>5</label><figDesc>Average inference time (s) per test image achieved on the Decathlon liver segmentation test set using different sizes of networks and inputs.The reason for the accuracy improvement is that large input and model yield big context and learning capacity, respectively. We investigate the impact of large input on inference time by averaging three rounds of inferences in table3. Using large input in the inference reduces the inference time significantly because it reduces the number of inference rounds. Results on liver and tumor segmentation task validate large input increases segmentation accuracy and reduces the inference time in table 4 and 5.</figDesc><table><row><cell>Models</cell><cell cols="2">Inference time ↓ Models</cell><cell>Inference time ↓</cell></row><row><cell cols="2">U-Net-32 (64 3 ) 2×16G 6.78±0.06</cell><cell cols="2">SEU-Net-32 (64 3 ) 4×16G 12.23±0.08</cell></row><row><cell cols="2">U-Net-64 (64 3 ) 4×16G 14.52±0.02</cell><cell cols="2">SEU-Net-64 (64 3 ) 2×32G 31.47±0.16</cell></row><row><cell cols="2">U-Net-128 (64 3 ) 4×32G 25.37±1.10</cell><cell cols="2">SEU-Net-128 (64 3 ) 8×32G 57.99±11.08</cell></row><row><cell>U-Net-32 (128 3 )</cell><cell>1.77±0.42</cell><cell>SEU-Net-32 (128 3 )</cell><cell>2.64±0.06</cell></row><row><cell>U-Net-64 (128 3 )</cell><cell>3.30±0.52</cell><cell>SEU-Net-64 (128 3 )</cell><cell>6.23±0.17</cell></row><row><cell>U-Net-128 (128 3 )</cell><cell>5.84±0.21</cell><cell>SEU-Net-128 (128 3 )</cell><cell>8.49±0.08</cell></row><row><cell>U-Net-32 (256 3 )</cell><cell>1.52±0.58</cell><cell>SEU-Net-32 (256 3 )</cell><cell>2.00±0.20</cell></row><row><cell>U-Net-64 (256 3 )</cell><cell>2.11±0.10</cell><cell>SEU-Net-64 (256 3 )</cell><cell>3.37±0.10</cell></row><row><cell>U-Net-128 (256 3 )</cell><cell>4.39±0.25</cell><cell>SEU-Net-128 (256 3 )</cell><cell>8.10±0.50</cell></row><row><cell cols="2">ent network structures [29].</cell><cell></cell><cell></cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>https://monai.io/research/lamp-automated-model-parallelism</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Appendix: Design of LAMP</head><p>The figure <ref type="figure" target="#fig_4">3</ref> shows we reduce the dependency of long range skip-connection (Up) by separating it to two blocks (Bottom). Through the design of LAMP, the parallel U-Net achieves more parallel blocks, which lead to high throughput. We proof this in the next section. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Appendix: Proof for High Throughput of LAMP</head><p>We demonstrate the parallel U-Net with LAMP has higher throughput in Fig. <ref type="figure">4</ref> and Fig. <ref type="figure">5</ref>.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Fig. 3 .</head><label>3</label><figDesc>Up: The long range skip-connection hinders the parallelism in the U-Net. Bottom: We explicitly construct a variant of U-Net to remove the long range dependency in the U-Net. The parallel U-Net has higher parallel efficiency.</figDesc></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">Curriculum learning</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Louradour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Collobert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Weston</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="41" to="48" />
+		</imprint>
+		<respStmt>
+			<orgName>ICML</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Deeper image quality transfer: Training low-memory neural networks for 3d images</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">B</forename><surname>Blumberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Tanno</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Kokkinos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">C</forename><surname>Alexander</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<publisher>Springer</publisher>
+			<biblScope unit="page" from="118" to="125" />
+		</imprint>
+		<respStmt>
+			<orgName>MICCAI</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">A partially reversible u-net for memory-efficient volumetric image segmentation</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Brügger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">F</forename><surname>Baumgartner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Konukoglu</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<publisher>Springer</publisher>
+			<biblScope unit="page" from="429" to="437" />
+		</imprint>
+		<respStmt>
+			<orgName>MICCAI</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">Training deep nets with sublinear memory cost</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Guestrin</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1604.06174</idno>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">The cancer imaging archive (tcia): maintaining and operating a public information repository</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Clark</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of digital imaging</title>
+		<imprint>
+			<biblScope unit="volume">26</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page" from="1045" to="1057" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Imagenet: A largescale hierarchical image database</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Fei-Fei</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+			<publisher>Ieee</publisher>
+			<biblScope unit="page" from="248" to="255" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Bert: Pre-training of deep bidirectional transformers for language understanding</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Devlin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">W</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Toutanova</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1810.04805</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">The reversible residual network: Backpropagation without storing activations</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Urtasun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">B</forename><surname>Grosse</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="2214" to="2224" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Squeeze-and-excitation networks</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="7132" to="7141" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">Gpipe: Efficient training of giant neural networks using pipeline parallelism</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bapna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Firat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ngiam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wu</surname></persName>
+		</author>
+		<editor>NIPS.</editor>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="103" to="112" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">nnu-net: Self-adapting framework for u-net-based medical image segmentation</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Isensee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Petersen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Klein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zimmerer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">F</forename><surname>Jaeger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kohl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wasserthal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Koehler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Norajitra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wirkert</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Bildverarbeitung für die Medizin</title>
+		<imprint>
+			<biblScope unit="page" from="22" to="22" />
+			<date type="published" when="2019">2019. 2019</date>
+			<publisher>Springer</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Cased: curriculum adaptive sampling for extreme data imbalance</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jesson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Guizard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">H</forename><surname>Ghalehjegh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Goblot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Soudan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Chapados</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Medical Image Computing and Computer-Assisted Intervention</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="639" to="646" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Boundary loss for highly unbalanced segmentation</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Kervadec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Bouchtiba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Desrosiers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Granger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dolz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">B</forename><surname>Ayed</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Medical Imaging with Deep Learning</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="285" to="296" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Jeong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Lim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Baek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Yoon</surname></persName>
+		</author>
+		<ptr target="https://github.com/kakaobrain/torchgpipe" />
+		<title level="m">torchgpipe, A GPipe implementation in PyTorch</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Training deep and recurrent networks with hessian-free optimization</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Martens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neural networks: Tricks of the trade</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="page">16</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">P</forename><surname>Micikevicius</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Alben</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Diamos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Elsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Garcia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ginsburg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Houston</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kuchaiev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Venkatesh</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1710.03740</idno>
+		<title level="m">Mixed precision training</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Pipedream: generalized pipeline parallelism for dnn training</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Narayanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Harlap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Phanishayee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Seshadri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">R</forename><surname>Devanur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">R</forename><surname>Ganger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">B</forename><surname>Gibbons</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zaharia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 27th ACM Symposium on Operating Systems Principles</title>
+		<meeting>the 27th ACM Symposium on Operating Systems Principles</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1" to="15" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Language models are unsupervised multitask learners</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Child</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Luan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Amodei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">OpenAI Blog</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="issue">8</biblScope>
+			<biblScope unit="page">9</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Rajbhandari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rasley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Ruwase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>He</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1910.02054</idno>
+		<title level="m">Zero: Memory optimization towards training a trillion parameter models</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Evaluation of segmentation methods on head and neck ct: Auto-segmentation challenge</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">F</forename><surname>Raudaschl</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Medical physics</title>
+		<imprint>
+			<date type="published" when="2015">2015. 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">U-net: Convolutional networks for biomedical image segmentation</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Ronneberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Fischer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Brox</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Medical image computing and computer-assisted intervention</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="234" to="241" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Mesh-tensorflow: Deep learning for supercomputers</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Tran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Koanantakool</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Hawkins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Young</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="10414" to="10423" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<author>
+			<persName><forename type="first">M</forename><surname>Shoeybi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Patwary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Puri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Legresley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Casper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Catanzaro</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1909.08053</idno>
+		<title level="m">Megatron-lm: Training multi-billion parameter language models using gpu model parallelism</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">A large annotated medical image dataset for the development and evaluation of segmentation algorithms</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">L</forename><surname>Simpson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Antonelli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bakas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bilello</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Farahani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Van Ginneken</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kopp-Schneider</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">A</forename><surname>Landman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Litjens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Menze</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1902.09063</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">Generalised dice overlap as a deep learning loss function for highly unbalanced segmentations</title>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">H</forename><surname>Sudre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Vercauteren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ourselin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">J</forename><surname>Cardoso</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<publisher>Springer</publisher>
+			<biblScope unit="page" from="240" to="248" />
+		</imprint>
+	</monogr>
+	<note>Deep learning in medical image analysis and multimodal learning for clinical decision support</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Convolutional neural networks for medical image analysis: Full training or fine tuning?</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Tajbakhsh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">Y</forename><surname>Shin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">R</forename><surname>Gurudu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">T</forename><surname>Hurst</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">B</forename><surname>Kendall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">B</forename><surname>Gotway</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Liang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on medical imaging</title>
+		<imprint>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="1299" to="1312" />
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Lecture 6.5-rmsprop: Divide the gradient by a running average of its recent magnitude</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Tieleman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">COURSERA: Neural networks for machine learning</title>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page" from="26" to="31" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Radiomics strategies for risk assessment of tumour failure in head-and-neck cancer</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Vallières</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Scientific reports</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page">10117</biblScope>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Anatomynet: Deep learning for fast and fully automated whole-volume segmentation of head and neck anatomy</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Xie</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Medical physics</title>
+		<imprint>
+			<biblScope unit="volume">46</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="576" to="589" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">Deeplung: Deep 3d dual path nets for automated pulmonary nodule detection and classification</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Xie</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<publisher>IEEE</publisher>
+			<biblScope unit="page" from="673" to="681" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<title level="m" type="main">Neurreg: Neural registration and its application to image segmentation</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Myronenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Roth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Milletari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Xu</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="3617" to="3626" />
+		</imprint>
+		<respStmt>
+			<orgName>WACV</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<title level="m" type="main">Deepem: Deep 3d convnets with em for weakly supervised pulmonary nodule detection</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">S</forename><surname>Vang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Xie</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<publisher>Springer</publisher>
+			<biblScope unit="page" from="812" to="820" />
+		</imprint>
+		<respStmt>
+			<orgName>MICCAI</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title level="m" type="main">Neural multi-scale self-supervised registration for echocardiogram dense tracking</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1906.07357</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">Invertible network for classification and biomarker selection for asd</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">C</forename><surname>Dvornek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Ventola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">S</forename><surname>Duncan</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<publisher>Springer</publisher>
+			<biblScope unit="page" from="700" to="708" />
+		</imprint>
+		<respStmt>
+			<orgName>MICCAI</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

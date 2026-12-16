@@ -1,0 +1,727 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main"></title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">42A3426BA08D9D36800B4836BF63B484</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-15T20:39+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Over the years, many different indexing techniques and search algorithms have been proposed, including CSS-trees, CSB + -trees, k-ary binary search, and fast architecture sensitive tree search. There have also been papers on how best to set the many different parameters of these index structures, such as the node size of CSB + -trees. These indices have been proposed because CPU speeds have been increasing at a dramatically higher rate than memory speeds, giving rise to the Von Neumann CPU-Memory bottleneck. To hide the long latencies caused by memory access, it has become very important to well-utilize the features of modern CPUs. In order to drive down the average number of CPU clock cycles required to execute CPU instructions, and thus increase throughput, it has become important to achieve a good utilization of CPU resources. Some of these are the data and instruction caches, and the translation lookaside buffers. But it also has become important to avoid branch misprediction penalties, and utilize vectorization provided by CPUs in the form of SIMD instructions. While the layout of index structures has been heavily optimized for the data cache of modern CPUs, the instruction cache has been neglected so far. In this paper, we present NitroGen, a framework for utilizing code generation for speeding up index traversal in main memory database systems. By bringing together data and code, we make index structures use the dormant resource of the instruction cache. We show how to combine index compilation with previous approaches, such as binary tree search, cache-sensitive tree search, and the architecture-sensitive tree search presented by Kim et al. v vi Prof. Dr. Jens Dittrich for providing me with the opportunity of pursuing this research idea under his guidance, for advising me over the course of it, and for being the first to encourage me to get involved in research. Prof. Dr. Sebastian Hack for serving as my second reviewer, and for his valuable suggestions. To Dr. Martin Theobald for offering his advise. To Stefan Richter, and Christoph Pinkel for offering me excellent feedback on draft copies of this work. To Alekh, Jorge, Jörg, Stefan, Pascal, and Julian for helping out with bits and ends. To the many friends and my family for their constant support. Lastly, I am deeply indebted to Katrin for her understanding, patience, and encouragement throughout the long process of work that went into this thesis.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Introduction "[T]here is a direct tradeoff between capacity and speed in DRAM chips, and the highest priority has been for increasing capacity.</p><p>The result is that from the perspective of the processor, memory has been getting slower at a dramatic rate. This affects all computer systems, making it increasingly difficult to achieve high processor efficiencies." -Stefan Manegold et al. <ref type="bibr" target="#b14">[MBK00]</ref> This chapter will start out with a brief description of the problem of index search, and the different classes of algorithms involved therein.</p><p>The main focus will be on a subset of representative index search problems with some restrictions, e.g. assuming read-intensive workloads, such as the ones commonly seen in online analytical processing.</p><p>Most of the ideas presented, however, apply to index search in general and can be adapted for other types of index search problems with relative ease. After giving a definition for index search, we will give a brief overview of modern hardware architecture, present a motivation for this work, and describe the contribution of this work. This chapter will then discuss related work, and conclude by describing the structure of the remaining chapters.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.1">On Index Search Algorithms</head><p>"An index makes the query fast."</p><p>-Markus Winand <ref type="bibr" target="#b24">[Win10]</ref> Just like the searching chapter of Knuth's book on the Art of Computer Programming <ref type="bibr" target="#b12">[Knu98]</ref>, most of this thesis is devoted to the study of a very fundamental search problem: how to find the data item that has been stored with a specific identification key.</p><p>This is sufficient for solving a wide assortment of search problems like finding the values of a mathematical function for some specific set of arguments, looking up the definition of a word in a dictionary, or the telephone number of a person based on that person's name in a telephone book.</p><p>In fact the only thing this view of index search requires is a set of records.</p><p>Some part of each of those records should be designated as the key, used for identifying that record in the search index. It is possible to have multiple indices on the same data, keyed with different parts of the records. For example, there could be two indices for the same list of students: One of the indices allows finding students by their student ID number, and the other allows finding them based on their last name.</p><p>In this work, we will not consider finding multiple records at the same time. The algorithms given in pseudo-code will not directly support range queries. In case there is multiple matching records for the same key, the algorithms will only return one of the matching records. For most of the algorithms given here, it is however simple to extend them for range queries, or returning all of the records matching a key.</p><p>We also will not consider set queries, where all records matching a set of keys are returned from one search operation. There is some potential for follow-up work in this area -most of the index search algorithms discussed in this work are not explicitly concerned with that case. However, there is potential for performing better than just sequentially probing the index for all of the keys in the set. Current commercial database systems already know when to switch from index probing to a full table scan. There might be some potential for performing better than both of those when explicitly considering this case in index structures.</p><p>The algorithms given in pseudo-code in this work will return one specific value in case there is a match for the specified key, or the special value of nil in case there was no match. One can think of the value as being either some concrete part of a record (such as the definition of a word), the full record itself, or some kind of identifier that can be used for reading the full record from somewhere else. In either case, it does not change the semantics of the algorithms. • Linear search just linearly searches through an array of key-value data, stopping at the first match. It works on any key-value data without any kind of build-time preparation. Its run time is in the order of O n</p><p>where n is the size of the key-value data.</p><p>• Hash-based search at build time uses a hashing function to distribute the n tuples of the key-value data into k buckets.</p><p>The hashing function should yield an uniform distribution even for non-uniformly distributed key data. At search time it only needs to check the key-data in the bucket belonging to the search key. Its asymptotic run time is in the ts nearest-key queries ents s Search algorithms h(x) search ar complexity ful for small datasets ased search stant (best) complexity itional space requirements performance for range/nearest-key queries ased search arithmic complexity d update properties ased search arithmic complexity dditional space requirements he-conscious range scans k-Ary Search on Modern Processors Slide 3 Motivation -Search algorithms h(x) Linear Search Hash-based Search near search Linear complexity Useful for small datasets ash-based search Constant (best) complexity Additional space requirements Bad performance for range/nearest-key queries ee-based search Logarithmic complexity Good update properties ort-based search Logarithmic complexity No additional space requirements Cache-conscious range scans 28/2009 k-Ary Search on Modern Processors Slide 3 Motivation -Search algorithms h(x) Sort-based Search • Linear search -Linear complexity -Useful for small datasets • Hash-based search -Constant (best) complexity -Additional space requirements -Bad performance for range/nearest-key queries • Tree-based search -Logarithmic complexity -Good update properties • Sort-based search -Logarithmic complexity -No additional space requirements -Cache-conscious range scans 6/28/2009 k-Ary Search on Modern Processors Slide 3 Motivation -Search algorithms h(x)</p><p>Tree-based Search order of O n/k . For a large enough k this can result in O 1 .</p><p>• Sort-based search at build time sorts the array of n key-value pairs by key, saving time at search. Asymptotic run time is O log n .</p><p>• Tree-based search creates an index tree out of the n key-value pairs at build time. At run time, it traverses that tree to find the specified key.</p><p>Asymptotic run time is in the order of O log n .</p><p>All of these approaches have two operations in common: Index build-up 1 , and search operations.</p><p>This work is mainly concerned with sort-based and tree-based search algorithms. There is potential for optimizing hash-based search for modern CPUs <ref type="bibr" target="#b17">[Ros07]</ref>. We will assume that index modification will be done through a full rebuild of the index, due to focusing on read-intensive workloads, such as the ones commonly seen in online analytical processing. There is some potential for optimizing this. We will briefly talk about it later.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.2">Overview of Modern Hardware Architecture</head><p>"Reading from L1 cache is like grabbing a piece of paper from your desk (3 seconds), L2 cache is picking up a book from a nearby shelf (14 seconds), main system memory is taking a 4-minute walk down the hall to buy a Twix bar, and waiting for a hard drive seek is like leaving the building to roam the earth for one year and three months." -Gustavo Duarte <ref type="bibr" target="#b7">[Dua08]</ref> CPU speed has increased at a much faster pace than main memory speed.</p><p>To avoid CPUs spending most of their time idly waiting for data to arrive 1 Which is an empty operation for linear search.</p><p>4 from main memory, CPU vendors have added significant amounts of very fast cache organized into multiple layers <ref type="bibr" target="#b10">[Int10]</ref>.</p><p>Whenever a CPU instruction needs to fetch data from main memory, it first checks the caches to see if a copy of the data has already been stored</p><p>here. If that is the case, it can load the data from the cache, which is much faster than needing to go through main memory. Otherwise the data is fetched from main memory, and a copy of the data is kept in the cache, potentially evicting other data that was already in the cache.</p><p>The primary cache resources of a typical modern CPU are displayed in Requests missing the Level 1 caches go to Level 2 Cache, which is unified:</p><p>CPU Registers Level 1 Code Cache Level 1 Data Cache Level 2 Unified Cache Latency: 15 Cycles Latency: ~200 Cycles Size: 128 Bytes Latency: 3 Cycles Size: 32 KB + 32 KB Size: 6 MB Size: 16 GB Latency: 0 Cycles Big Fast Slow Small Main Memory There is no separation of data and instructions in Level 2 Cache. In addition to the primary cache resources that are directly used to store copies of data and code, modern CPUs also include a translation lookaside buffer: Every memory access must go through a virtual-to-physical address translation, which is in the critical path of program execution. To improve translation speed, a translation look aside buffer (TLB) is used to cache translation of most frequently accessed pages. If the translation is not found in the TLB, processor pipeline stalls until the TLB miss is served [KCS + 10].</p><p>TLB misses carry the same penalty that uncached reads from main memory would carry. This means, that for a single read of data from main memory we can potentially trigger two cache misses and read requests needing to be served by main memory: One request for fetching the physical page address, and one request for fetching the actual data.</p><p>Current hardware offers support for prefetching data. The automatic prefetching done by hardware is not effective for irregular memory accesses like tree traversal, because the hardware can not predict complex access patterns. Software prefetching instructions are hard to insert for tree traversal, tree nodes far down from the current node can create a large fan out and prefetching all tree elements down wastes memory bandwidth significantly since only one of prefetches will be useful [KCS + 10].</p><p>If data structures are too big to fit in caches, we should ensure that a cache line brought from the memory is fully utilized before being evicted out of caches [KCS + 10].</p><p>Current hardware also offers SIMD instruction support, allowing us to use one instruction for executing the same task on multiple data elements in a single clock cycle. If it were not for SIMD, we would have to use one instruction per data element. Effectively we can save clock cycles by doing more in one cycle.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.3">Motivation of this Work</head><p>Searching is the most time-consuming part of many programs, and using a good search method instead of a bad one often leads to a substantial increase in speed <ref type="bibr" target="#b12">[Knu98]</ref>.</p><p>One of the most critical database primitives is tree-structured index search, which is used for a wide range of applications where low latency and high throughput matter, such as data mining, financial analysis, scientific workloads and more [KCS + 10]. Since searching is the most time-consuming part of many programs <ref type="bibr" target="#b12">[Knu98]</ref>, much time has been invested into finding good algorithms for it. The earliest search algorithm -binary search -was first mentioned by John Mauchly more than six decades ago, 25 years before the advent of relational databases <ref type="bibr" target="#b13">[Mau46,</ref><ref type="bibr" target="#b5">Cod70,</ref><ref type="bibr" target="#b12">Knu98]</ref>.</p><p>When only considering the number of comparisons needed to find a key inside an index, binary search on a sorted array is the optimal search algorithm. However, it is not true that all key comparisons come at the same cost -some comparisons are more expensive than others because of the effects of cache misses and seeks. Binary search is not optimal in reality.</p><p>Databases have traditionally wanted to avoid random access to disk at all cost due to the high seek latency of platter-based hard disk drives which vastly overshadows the computational cost of key comparison <ref type="bibr" target="#b3">[BM72]</ref>. Index structures like B + -trees reduce the number of expensive seeks required to find a key inside the index <ref type="bibr" target="#b6">[Com79]</ref>. In recent years, as main memory continued to get much bigger and cheaper <ref type="bibr" target="#b15">[McC09]</ref>, the size of main memory available to databases has kept increasing. For most workloads, it has become possible to simply keep all data in main memory [MKB09, HAMS08, SMA + 07]. Hard disk latencies have become much less important. However, it is still not the case that all key comparisons needed for index search come at the same cost <ref type="bibr" target="#b11">[Kam10]</ref>. If there is a cache miss for a key</p><p>CPU Level 1 Code Cache Latency: 15 Cycles Latency: ~200 Cycles Size: 128 Bytes Latency: 3 Cycles Size: 32 KB + 32 KB Size: 6 MB Size: 16 GB Latency: 0 Cycles Level 2 Unified Cache Level 1 Data Cache Registers Main Memory comparison, it can take up to ∼70× the amount of time a key comparison without a cache miss would need.</p><p>To avoid waiting for slow main memory, databases should well utilize these cache resource <ref type="bibr" target="#b16">[MKB09]</ref>. Cache optimization in a main memory databases is similar to main memory optimization in disk-based ones <ref type="bibr" target="#b19">[RR99]</ref>.</p><p>Prior research has focused mainly on how best to optimize the data layout of index structures for the data cache [KCS + 10, RR00, RR99]. However, modern CPUs split the Level 1 cache into data cache (which is well-utilized by existing approaches) and instruction cache (which is not, see Figure <ref type="figure" target="#fig_1">1</ref>.3).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.4">Related Work</head><p>In the following we are going to briefly outline the most important pieces of work related to the ideas behind NitroGen, and index structures and algorithms.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.4.1">Performance surveys</head><p>Ailamaki et al. <ref type="bibr" target="#b0">[ADHW99]</ref> show that the optimizations found in contemporary commercial database systems did not help with taking advantage of advancements in modern CPU architecture. They report that commercial database systems spend as much as half of their execution time in stalls, not actively making use of CPU resources. Interestingly, memory stalls occur two times more frequently when using index search instead of a sequential scan in query evaluation for finding records satisfying query predicates. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.4.2">Traditional index structures</head><p>The fundamental index structure used in database systems are B-trees. Btrees were originally designed as an improvement over binary tree search with the goal of avoiding slow random hard disk access as much as possible <ref type="bibr" target="#b3">[BM72]</ref>. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.4.3">CPU-optimized index structures</head><p>Cache sensitive search trees <ref type="bibr" target="#b19">[RR99]</ref> are similar to B + -trees without internal node pointers. Instead, all nodes are stored in one single contiguous block of memory. In node traversal the location of the next node inside this block of memory is obtained by index arithmetic. This increases efficiency, allowing more keys to be stored per node with the same node size. Node size is tuned to match the size of a cache line, drastically reducing the number of L1/L2 cache misses. Due to all the nodes being stored in one contiguous block of memory, insertion is a costly operation. CSS-trees are best suited for read-intensive work loads such as those of decision support systems. CSB + -trees <ref type="bibr" target="#b20">[RR00]</ref> are a compromise between the read performance of CSS-trees and the insertion performance of unmodified B + -trees. By storing all children of a node of the search tree together in one contiguous block of memory, only one node pointer needs to be stored per internal node.</p><p>While this does not achieve exactly the same level of efficiency as CSS-trees, CSB + -trees are much easier to update than CSS-trees and still much more efficient in exploiting the cache of modern CPUs than unmodified B + -trees.</p><p>Hankins and Patel <ref type="bibr" target="#b9">[HP03]</ref> report that by tuning the node size of a CSB + -tree to be significantly bigger than cache line size they are able to reduce the number of instructions executed, TLB misses and branch mispredictions. They report that the run time effects of this overshadow the additional cache misses introduced by the bigger node size, obtaining performance of up to 1.21× the performance of CSB + -trees with cache line sized nodes. We have not been able to observe a similar effect when increasing the node size of CSS-trees on present hardware architecture. This is consistent with the findings by Büttcher and Clarke <ref type="bibr" target="#b2">[BC07]</ref>. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.4.4">Compilation in Database Systems</head><p>Previous research by Rao et al. has used run-time compilation in database systems to reduce the overhead of passing data between the operators of a query plan <ref type="bibr" target="#b18">[RPML06]</ref> which is similar to context threading for efficiently interpreting dynamic programming languages <ref type="bibr" target="#b4">[BVZB05]</ref>. Earlier research proposed the use of buffer operators for reducing branch misses and thus avoid some of the overhead of passing data between operators <ref type="bibr" target="#b26">[ZR04]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.5">Description of Remaining Chapters</head><p>Chapter 2 is concerned with the most basic search techniques used in database systems. They were developed at a time when all main memory available to a database system had the size of cache resources available in today's CPUs.</p><p>Consequently, those techniques are not optimized for modern hardware.</p><p>Chapter 3 then deals with search techniques which were specifically optimized for modern CPU architecture, such as CSS-Trees, CSB + -Trees, k-ary Search, and FAST-Tree search.</p><p>Our contribution, NitroGen, will be covered in Chapter 4. It encompasses a detailed description of the idea of index compilation, the current status of its implementation, and future work.</p><p>Chapter 5 covers the experimental evaluation of existing indexing approaches, and our new technique of using code generation to speed up index search.</p><p>Finally, Chapter 6 concludes this work by summarizing its most important results, as well as briefly describing problems left unresolved.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chapter 2</head><p>Traditional Index Structures and Search Algorithms "We are concerned with the process of collecting information in a computer's memory, in such a way that the information can subsequently be recovered as quickly as possible." -Donald Knuth <ref type="bibr" target="#b12">[Knu98]</ref> All index structures are founded on one very simple idea: When a lot of time is spent searching inside the same large set of information, then it makes a lot of sense to invest a little time upfront, and organize the information in a suitable way, such that less time needs to be spent searching later on. The goal is to organize data for fast retrieval of individual pieces of information.</p><p>Less time spent searching allows us to have faster database systems. This chapter is concerned with the most basic search techniques used in database systems. They were developed at a time when all main memory available to a database system had the size of cache resources available in today's CPUs. Consequently, these search techniques are not optimized for modern hardware. Yet, one of them is used as a part of all the more modern techniques we will focus on in Chapter 3, and the other one already uses principles very similar to those of the more modern techniques<ref type="foot" target="#foot_0">foot_0</ref> .</p><p>In the following, I will first briefly outline why binary search on a sorted array performs sub-optimally for searching large main memory databases on modern hardware by not optimally utilizing modern hardware resources. I will then give a quick overview of B-trees and B + -trees, which were designed to work well with large disk-based databases. I will show that they perform better than binary search on modern hardware, but still fail to optimally utilize the resources of modern hardware.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">What's wrong with Binary Search?</head><p>Binary search operates on a linear array of sorted data, shrinking the search area by around half of the remaining keys on each search step <ref type="bibr" target="#b13">[Mau46]</ref>. However, in order to compare the search key against an index key, we first need to fetch that index key into a CPU register. Traditionally, this fetching meant waiting for a very slow hard disk. Recently, it has become possible to keep an increasingly larger amount of data in main memory.</p><p>While it is not as slow as waiting for disks, a read from main memory is still much slower than accessing data already present in a CPU register or already available in CPU cache due to previous memory reads.</p><p>Modern CPUs fetch data from main memory in units of cache lines <ref type="bibr" target="#b10">[Int10]</ref>.</p><p>Reading multiple elements of data from the same cache line is much faster than reading the equivalent amount of data spread over many cache lines:</p><p>The first read of data from a cache line will fetch that data to the cache if it is not already there. Subsequent reads will be able to directly read the data from cache instead of needing to go to main memory, when the temporal distance of all the reads is sufficiently low.  22 2 3 6 12 14 B C D J R 17 O 19 21 22 27 28 29 30 40 47 48 52 Y E P A W Q H L T S G 2 3 6 12 14 B C D J R Step 1 17 O 19 21 22 Y E P Step 2 Using binary search to search for key 12 12 ≤ 22 12 ≤ 14 2 3 6 12 14 B C D J R Step 3 12 &gt; 6 12 14 J R Step 4 12 = 12 Result 12 J Legend 2 B key value pivot key Binary search does not map well to cache architecture of modern CPUs.</p><p>Throughput could be much higher if subsequent reads of keys had some cache locality. This is very similar to why pure binary search is not traditionally used when reading data from disk. The same ideas used to improve disk locality can be used to improve cache locality in main memory databases.</p><p>22 2 3 6 12 14 B C D J R 17 O 19 21 22 27 28 29 30 40 47 48 Y E P A W Q H L T S Step 1 Step 2 Step 3 Step 4 Legend 2 B key value pivot key 2 3 6 12 B C D J 2 3 6 12 14 B C D J R 17 O 19 21 22 27 28 29 Y E P W Q H 2 3 6 12 14 B C D J R 17 O 19 21 Y E 2 3 6 12 14 B C D J R 17 O 19 21 Y E cache line cache miss data in cache or cache hit Figure 2.2: Cache behavior for a sample run of binary search: Three out of four key references cause slow cache misses. input: Key to search for key input: Number of data items n input: Array of keys keys, array of values vals, both of size n low ← 0; high ← n -1; mid ← midKey ← nil; while low &lt; high do mid ← (low + high)/2; midKey ← keys[mid]; if key &gt; midKey then low ← mid + 1; else high ← mid; end end if midKey = key then return vals[mid]; else return nil ; end Algorithm 2.1: An iterative implementation of binary search. The idea of grouping multiple items into nodes was originally used to reduce the number of hard disk seeks per index lookup in traditional database systems <ref type="bibr" target="#b3">[BM72]</ref>. It can, however, be used in main memory databases to reduce the number of page misses for an index lookup as well. B + -trees <ref type="bibr" target="#b6">[Com79]</ref> are an improvement over B-trees in that they do not store value data in leaf nodes, allowing better storage utilization and higher node fanout. Additionally, B + -trees arrange leaf nodes as a linked list in order to allow fast handling of range queries.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">B-trees and B + -trees</head><p>Algorithm 2.2 shows a sample implementation of the B + -tree search algorithm. That algorithm refers to a binary search on key ranges: The idea behind this is to perform a binary search on the keys of the node using the ≤ operator to compare keys, instead of using the = operator: If key ≤ node.keys[0], we branch to the first child node. If node.keys[0] ≤ key ≤ node.keys[1], we branch to the second child node etc. If the key is larger than the last of the node keys, we branch to the last child node<ref type="foot" target="#foot_3">foot_3</ref> .</p><p>In addition to storing keys in internal nodes, B + -trees also need to store one pointer per child node. This was not necessary in binary search due to using one contiguous array of main memory: The index of the next key</p><p>input: Key to search for key input: Root node of tree root node ← root; while node is not a leaf node do childIdx ← perform binary search on key ranges for key in keys of node; node ← node.children[childIdx]; end keyIdx ← perform binary search for key in keys of node; if keyIdx ̸ = nil then return node.values[keyIdx]; else return nil ; end Algorithm 2.2: An implementation of the B + -tree search algorithm.</p><p>to compare could simply be computed from the index of the previously compared key. Figure <ref type="figure" target="#fig_9">2</ref>.3 shows the logical and physical layouts of B + -trees and B-trees. Here each page node has three levels of binary nodes, resulting in seven keys and eight child page node pointers per page node. Storing one pointer per child node imposes significant space overhead in B + -trees: Assuming 32-bit-width integer keys and 32-bit-width pointers, more than 50% of storage space is wasted for storing internal pointer data.</p><p>As a consequence, more than 50% of cache space is not used for caching actual data. Chapter 3 CPU-optimized Index Structures and Search Algorithms "Would you believe me if I claimed that an algorithm that has been on the books as "optimal" for 46 years, which has been analyzed in excruciating detail by geniuses like Knuth and taught in all computer science courses in the world, can be optimized to run 10 times faster?" -Poul-Henning Kamp <ref type="bibr" target="#b11">[Kam10]</ref> Taking into account the concrete properties and functionality of hardware in algorithm design leads to better performance of algorithms. Traditional search algorithms have not taken into account things such as the vast difference in speed between CPUs and main memory, which can be narrowed by good use of CPU cache resources, or the advent of SIMD technology, which allows us to perform an operation on multiple data items in the same time it would take to complete the operation for one single data item.</p><p>This chapter is concerned with search techniques that take into account the properties and functionality of modern hardware. In the following, we briefly outline how CSS-tree search <ref type="bibr" target="#b19">[RR99]</ref> is similar to B + -tree search <ref type="bibr" target="#b6">[Com79]</ref>, but with the benefit of making more efficient use of CPU caches.</p><p>This comes at the cost of less flexibility in the structure of the trees, making incremental updates impossible, and requiring a full rebuild of the index structure on most changes. They are, however, still a good match for OLAP workloads.</p><p>Subsequently we will show how CSB + -trees <ref type="bibr" target="#b20">[RR00]</ref> overcome that limitation while still making much better use of CPU caches than B + -trees could.</p><p>They are more suitable than CSS-trees <ref type="bibr" target="#b19">[RR99]</ref> for update-heavy workloads, such as the ones that seen in OLTP environments.</p><p>Next we will show how k-ary search <ref type="bibr" target="#b21">[SGL09]</ref> elegantly makes use of SIMD instructions to speed up search in a sorted array, cutting in half the number of steps required for finding a key when compared to binary search when specialized for modern CPUs. However, as non-consecutive fetching of data from memory to SIMD registers is fairly expensive<ref type="foot" target="#foot_4">foot_4</ref> , we will see that it makes more sense to reorganize the underlying key array into a linearized tree that closely resembles the consecutive node storage already seen in CSS-tree search <ref type="bibr" target="#b19">[RR99]</ref>. We will then show that it is desirable to have the benefits of CSS-tree search and k-ary search both at the same time to obtain optimal utilization of cache-and SIMD-resources.</p><p>We will then see how fast architecture sensitive tree search [KCS + 10] achieves both goals at the same time, while also adding optimal utilization of translation-lookaside buffers to further reduce the cost of memory reads in the average case.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">CSS-Trees</head><p>Cache sensitive search trees (CSS-trees, <ref type="bibr" target="#b19">[RR99]</ref>) are an implicit data structure form of B + -trees [Com79]: The parent-child hierarchy of the tree structure is mapped to a linearized array. The index of the next child node to process can be calculated from the index of the current node. By encoding all the tree structure in one contiguous array, pointers to children no longer need to be stored.</p><p>We can still think of the tree as being composed of nodes, they have just been linearized into a sequential array of nodes. The size of the nodes should be optimized for two factors: a) matching the size of cache line as closely as possible to drive down cache accessing costs, and b) decreasing computational overhead costs in node processing.</p><p>By not having to store any child pointers, the amount of necessary storage  shrinks to 50% of the storage needed by B + -trees for storing the same amount of data 2 . The benefit of this is a better utilization of storage space, and much more importantly, better utilization of cache space. This leads to fewer cache misses and faster index lookups. Index search in CSS-trees works much the same as in B + -trees: The main difference is using node index calculation instead of pointers to traverse the tree. Algorithm 3.1 shows the resulting algorithm.</p><p>However, due to the removal of pointers and storing everything in one consecutive array of data, CSS-tree structure is more 'rigid': CSS-trees cannot grow dynamically. Insert, delete, and update operations are handled is by means of a full rebuild of the tree. For usage in online analytical processing where write operations are processed overnight in batches this is viable. But it does mean that special care needs to be exercised when using CSS-trees in write-heavy online transactional processing. Possible improvements are using techniques like differential indexing to batch together updates <ref type="bibr" target="#b22">[SL76]</ref>.</p><p>2 Assuming 32-bit integer keys and 32-bit child pointers.</p><p>input: Key to search for key input: Array of node data nodes input: Maximum number of node children fanout nodeIdx ← 0; while nodeIdx does not refer to a leaf node do childIdx ← perform binary range search for key in keys of node nodes[nodeIdx]; nodeIdx ← nodeIdx * fanout + childIdx + 1; end keyIdx ← perform binary search for key in keys of node nodes[nodeIdx]; if keyIdx ̸ = nil then return nodes[nodeIdx].values[keyIdx]; else return nil ; end Algorithm 3.1: An implementation of the CSS-tree search algorithm.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">CSB + -Trees</head><p>Another way to overcome the inflexibility of CSS-trees is by changing the structure to a hybrid scheme: Cache-sensitive B + -trees (CSB + -trees, <ref type="bibr" target="#b20">[RR00]</ref>) are an interesting compromise between CSS-trees and B + -trees.</p><p>Figure <ref type="figure" target="#fig_14">3</ref>.2 shows the structure of CSB + -trees, which is similar to the structure of CSS-and B + -trees. Solid lines between nodes visualize physical pointers that need to be stored as part of the physical layout. Dashed lines between nodes visualize virtual references to child nodes: The exact address of a child node needs to be calculated based on the index of the child and the pointer to the first child node.</p><p>By storing all children of a node together in one contiguous memory area, input: Key to search for key input: Root node of tree root node ← root; while node is not a leaf node do childIdx ← perform binary range search for key in keys of node; node ← * (node.firstChild + childIdx * childSize)<ref type="foot" target="#foot_5">foot_5</ref> ; end keyIdx ← perform binary search for key in keys of node; if keyIdx ̸ = nil then return node.values[keyIdx]; else return nil ; end Algorithm 3.2: Implementation of the CSB + -tree search algorithm.</p><p>they only need to store one pointer for all children. At the same time it is still possible for parts of the tree to grow in size without needing to perform a full rebuild of the CSB + -tree. This means that CSB + -trees can support incremental updates in a fashion similar to B + -trees, but with much lower space and cache utilization overhead than B + -trees, making them a good match for update-frequent workloads, for example in OLTP. In particular, they are a better match than CSS-trees for those workloads.</p><p>Algorithm 3.2 shows the implementation of CSB + -tree search. Apart from the arithmetic needed to calculate the address of child nodes, it is identical with B + -tree search.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">k-ary Search</head><p>Binary search does only one comparison at a time to split the search domain into two partitions. This is optimal from an asymptotic point of view.</p><p>Modern CPUs provide support for SIMD instructions. These allow us to execute multiple parallel operations with one CPU instruction. Currently, they allow us to do four 32-bit integer comparisons in one cycle <ref type="bibr" target="#b10">[Int10]</ref>.</p><p>However, binary search only performs one comparison per cycle. It only utilizes one of four comparisons that the CPU could be doing in one cycle, search key in one step, are kept contiguously in memory. This is easy to achieve when we reorganize the elements of the key array before running the algorithm. Figure <ref type="figure" target="#fig_14">3</ref>.4 shows a run of k-ary search with a reorganized array.</p><p>Interestingly, the array we obtain by this reorganization is very similar to the linearized tree representation of CSS search: In fact both have the very same underlying structure; the only difference is in the size of nodes.</p><p>Let us briefly summarize existing approaches before moving on: CSS search reorganizes key data into blocks of cache-line-sized nodes.</p><p>k-ary search reorganizes key data into blocks of SIMD-register-sized nodes.</p><p>On current hardware, cache line size is four times that of SIMD registers.</p><p>With these approaches we can either have cache-optimal or SIMD-optimal behavior, but not both. Is there a way of unifying them, obtaining cacheand SIMD-optimal behavior at the same time?  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Fast Architecture Sensitive Tree Search</head><p>Fast architecture sensitive tree search (FAST, [KCS + 10]) unifies the optimality properties of CSS-tree search and k-ary search. Just like those two approaches, it uses a binary tree and organizes it inside of a single contiguous array in such a way that the resulting node access sequence is closely optimized to features of modern hardware architecture. In contrast to those earlier approaches, however, it can actually optimize for multiple hardware architecture features at the same time.</p><p>The ideas behind FAST are new: They have only recently been published in June at SIGMOD 2010, just three months before the publication of this thesis. Unfortunately, despite requests, the reference implementation is not available. All of the following information is from the paper and our own reimplementation of the ideas presented therein.</p><p>In addition to optimizing data layout for SIMD register size and cache line size, FAST also optimizes data layout for page size. Virtual memory management on modern hardware works by using virtual addresses for every memory request. Virtual addresses are split into a page selector and an offset into that page. Before it can actually read the data for a memory request, the CPU needs to look up the physical start address of that page in memory. The mapping of a page selector to a physical page start address is done by lookup in the page table, which is also located in memory. In order to speed up the process of virtual address translation, CPUs have a so called translation lookaside buffer where the physical start addresses of most recently accessed pages are stored <ref type="foot" target="#foot_6">5</ref> .</p><p>The goal of page-, cache-line-, and SIMD-blocking in FAST is to keep memory requests inside the same memory page, cache line, and SIMD data for as long as possible. Page blocking allows FAST to make optimal use of the translation lookaside buffer, cache line blocking allows FAST to optimally utilize data cache resources, and SIMD blocking allows for using k-ary SIMD search with fast SIMD register loading from contiguous memory.</p><p>The way this is achieved is by multi-level reordering of key data: Figure <ref type="figure" target="#fig_14">3</ref>.5 shows the structure of nodes inside a single page node employed by FAST. Page nodes themselves form a tree and do have other page nodes as children, but these are only sketched at the bottom of Figure <ref type="figure" target="#fig_14">3</ref>.5. All page nodes have the same structure as the one displayed.</p><p>In the figure and the following explanation we decided to use the following parameters for the hierarchical blocking. These are not the optimal parameters from a run-time point of view -they are, however, the ones that make the principles underlying the hierarchical blocking easily comprehensible:</p><p>• SIMD nodes are composed of two levels of binary search key nodes.</p><p>Note that this results in only three keys per SIMD node, and only three comparisons at a time in k-ary SIMD search. Current CPU generations could actually perform four comparisons, however. SIMD nodes have a fanout of four SIMD child nodes. SIMD node size is 12 bytes<ref type="foot" target="#foot_7">foot_7</ref> . This is consistent with the parameters from Kim et al.<ref type="foot" target="#foot_8">foot_8</ref> </p><p>• Cache line nodes are composed of two levels of SIMD nodes. This results in a total of five SIMD nodes per cache line node, of which two are visited per search. There is a total of fifteen keys per cache line node. Cache line node size is 60 bytes 6 . The typical cache line size of current CPUs is 64 bytes. Cache line nodes have a fanout of sixteen cache line child nodes. This is consistent with the parameters from the paper.</p><p>• In this example, page nodes are composed of two levels of cache line nodes. This results in a total of 17 cache line nodes per page node, of which two are visited per search. There is a total of 85 SIMD nodes per page node, of which four are visited per search. This results in a total of 255 keys per page node, and a page node size of 1020 bytes 6 . Page nodes have a fanout of 256 page child nodes. These values are not optimal, but make it easier to explain hierarchical blocking. The original paper uses page node depths of 10, or 19 binary search key nodes<ref type="foot" target="#foot_9">foot_9</ref> . A typical value for page size in current operating systems is 4096 bytes. A page node depth of 10 binary search key nodes would result in a total page node size of 4092 bytes.</p><p>Keys are laid out from largest to smallest block units:</p><p>• First, the data is split into page nodes. Page nodes are processed level by level, starting from the top of the tree to the bottom of the tree.</p><p>• Inside each page node, data is split into cache line nodes. Cache line nodes inside of the current page node are again processed level by level, starting from the top of the page node's subtree to the bottom of the page node's subtree.</p><p>• Finally, cache line nodes are split into SIMD nodes. SIMD nodes inside of the current cache line node are processed level by level, starting from the top of the cache line node's subtree to the bottom of the subtree.</p><p>The resulting processing order is also visualized by the faded, dashed arrow in Figure <ref type="figure" target="#fig_14">3</ref>.5. In search the layout allows us to process data in block units, hierarchically proceeding from the largest to the smallest block unit: 1. At the beginning, we find a full page node at the start of the key array.</p><p>We process this page node.</p><p>(a) At the start of this page node, we find a full cache line node. We process this cache line node.</p><p>i. At the start of this cache line node, we find a full SIMD node. We process this SIMD node. We use k-ary search to find the branch index of the SIMD node child of the current SIMD node that we should next process.</p><p>ii. We process this SIMD node. We use k-ary search to find the index of the appropriate child branch.</p><p>By combining together the two SIMD child branch indices from steps 1(a)i and 1(a)ii, we find the branch index of the cache line node child of the current cache line node that we should next process.</p><p>(b) At the start of this cache line node, we find a full SIMD node... i. Process this SIMD node. Find the next SIMD node to process.</p><p>ii. Process this SIMD node. Find the next SIMD child branch.</p><p>By combining together the two SIMD child branch indices from steps 1(b)i and 1(b)ii, we find the next cache line branch index.</p><p>By combining together the two cache line branch indices from steps 1a and 1b, we find the branch index of the page node children of the current page node that we should next process. We have just processed the first page node.</p><p>2. We can use the same approach to process the next page node, and the cache line nodes inside that page node, and the SIMD nodes inside that cache line nodes, and so on until we reach the end of the page node hierarchy. We can then combine together the page branch indices, to find the index of the leaf node potentially containing the search key.</p><p>3. Inside that leaf node, we can then use regular SIMD search to find the position of the search key, if it exists.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chapter 4</head><p>The NitroGen Approach "In programming, we deal with two kinds of elements: Procedures and data. (Later we will discover that they are really not so distinct.)"<ref type="foot" target="#foot_10">foot_10</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>-Abelson &amp; Sussman [AS96]</head><p>All of the CPU-optimized index structures we have seen so far have dealt with optimizing the layout of the involved index structures in such a way that the CPU's caches are optimally utilized<ref type="foot" target="#foot_11">foot_11</ref> .</p><p>In achieving that goal they have focused solely on the data caches and the translation-lookaside buffer of modern CPUs. However, all modern CPUs also come with fast instruction caches for caching an application's code.</p><p>Table 4.1 shows the size of the code responsible for performing the index search operations in implementations of select index structures and search algorithms. These numbers ignore code that is not part of the index search itself, such as the code for bulk-loading data into an index etc. These numbers have been obtained by analyzing the executables produced by GNU's C compiler with the objdump tool for Linux and otool for Mac OS X. They take into account the concrete encoding of machine instructions. The executables Algorithm Tuned for Size Remaining Instruction Cache<ref type="foot" target="#foot_12">foot_12</ref> Binary Search Performance 193 byte 99.4% Code size 128 byte 99.6% CSS-tree Search Performance 686 byte 97.9% Code size 348 byte 98.9% FAST-tree Search Performance 1503 byte 95.4% Code size 1503 byte<ref type="foot" target="#foot_13">foot_13</ref> 95.4% Table 4.1: Code size for index search implementations: The instruction cache of modern CPUs is largely under-utilized in index search.</p><p>have been tuned with flags -Os for code size and -O3 for performance.</p><p>As can be seen in Table <ref type="table">4</ref>.1 the size of the code used in index lookup operations tends to be much smaller than the available instruction cache size.</p><p>Instruction cache remains largely under-utilized during index search.</p><p>In all of the approaches discussed so far, instruction cache has been completely ignored. Nobody has thought of ways for optimizing index structures to take into account instruction cache.</p><p>Instruction cache remains the only CPU cache resource that index structures have not been optimized for so far.</p><p>However, there is no way of directly loading data from main memory into or through the instruction cache. It has been designed to be used for caching code. The only way of getting code into the instruction cache is through executing the code.</p><p>So one question remains: Is there a way of utilizing the instruction cache for storing the actual data of our index structures when it has only been designed to be used for caching code?</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">The Fundamental Idea of NitroGen</head><p>The NitroGen framework aims to add utilization of instruction caches to the repertoire of existing index structures and algorithms. As it is only possible to store code in the instruction cache, and the only way of getting code there is by executing it, NitroGen achieves its goal by using code generation to transform data into code. It needs to create a copy of the functions used in index search and specialize those copies with the actual key data.</p><p>By transforming the top of an index structure into code specialized with concrete data, the top of the index can then be stored in the CPU's instruction cache. We can just execute the dynamically created code to search the top of the tree, and switch back to the generic non-specialized version of the algorithm to search through the remaining data. Traditional Approach 12 47 30 26 70 G A D J M Keys Values Code !"#$%&amp;'()$*+,-.&amp;/)*0&amp;1 &amp;&amp;&amp;&amp;23$&amp;+,-.&amp;,&amp;4&amp;56&amp;,&amp;7&amp;8,9)6&amp;,::0&amp;1 &amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;,2&amp;+/)*&amp;44&amp;/)*8;,&lt;0&amp;1 &amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;$).($-&amp;=#&gt;()8;,&lt;6 &amp;&amp;&amp;&amp;&amp;&amp;&amp;&amp;? &amp;&amp;&amp;&amp;? &amp;&amp;&amp;&amp;$).($-&amp;@ABB6 ? Data (a) (b) Index Compilation !"#$%&amp;'()$*+,-.&amp;/)*0&amp;1 &amp;&amp;&amp;&amp;,2&amp;+/)*&amp;33&amp;450&amp;&amp;$).($-&amp;6768 &amp;&amp;&amp;&amp;,2&amp;+/)*&amp;33&amp;9:0&amp;&amp;$).($-&amp;6;68 &amp;&amp;&amp;&amp;,2&amp;+/)*&amp;33&amp;&lt;=0&amp;&amp;$).($-&amp;6&gt;68 &amp;&amp;&amp;&amp;,2&amp;+/)*&amp;33&amp;5?0&amp;&amp;$).($-&amp;6@68 &amp;&amp;&amp;&amp;,2&amp;+/)*&amp;33&amp;:=0&amp;&amp;$).($-&amp;6A68 &amp;&amp;&amp;&amp;$).($-&amp;BCDD8 E Code fused with Data of key and value data. Update costs can further be decreased by using JIT run-time code generation libraries to directly generate machine instructions instead of generating C code at run time and invoking a compiler. Due to usage of jmp instructions, it is also possible to split the generated code into pieces allocated in separate memory, and only update the affected pieces. This can further reduce the cost of update operations.</p><p>In order to obtain the biggest possible performance gain from the available instruction cache, it is imperative to efficiently encode the data into code.</p><p>The better the encoding, the more data can be fit into the instruction cache.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Current Status</head><p>In the following, we briefly describe the current state of our implementation of NitroGen for different base index structures and algorithms. We will start with describing the implementation of NitroGen for binary search, which is reasonably simple.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Our current prototype implementations do not yet employ run-time code generation.</head><p>To ease initial development and experimental exploration, we decided to use a static upfront code generation scheme implemented in a high level programming language. This allowed us to quickly move through iterations of the implementation process, experimenting with different ways of implementing the conceptual ideas. It requires all of the data to be available at compile time. Our prototype implementations are evaluated in Chapter 5.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.1">NitroGen for Binary Search</head><p>For binary search it turned out to be viable to make our prototype directly emit C code, and use GCC to generate the resulting machine code instructions.</p><p>The prototype of the code generator could be implemented in only 270 lines of high level programming language code. !"#$%&amp;'(!)*+,-!",.*/0%12!"#$3*45$%1/066$7/)8$9 $$$$!"#$0*.:)#;$$$$$$$$$$$$&lt;6$=/"&gt;*$?@5$AB$CCCCCCCC$6&lt; $$$$!D$23*4$EF$G8$9$$$$$$$$$$$$&lt;6$=/"&gt;*$?@5$GB$CCCC$6&lt; $$$$$$$$!D$23*4$EF$H8$9$$$$$$$$$$&lt;6$=/"&gt;*$?@5$HB$CC$6&lt; $$$$$$$$$$$$!D$2@$FF$3*48$9$0*.:)#$F$IJI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$$$$$!D$2H$FF$3*48$9$0*.:)#$F$ILI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$K$*).*$9$$$$$$$$$$$$$$$$$&lt;6$=/"&gt;*$?M5$GB$CC$6&lt; $$$$$$$$$$$$!D$2M$FF$3*48$9$0*.:)#$F$INI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$$$$$!D$2G$FF$3*48$9$0*.:)#$F$IOI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$K $$$K$*).*$9$$$$$$$$$$$$$$$$$$$$&lt;6$=/"&gt;*$?P5$AB$CCCC$6&lt; $$$$$$$$!D$23*4$EF$Q8$9$$$$$$$$$$&lt;6$=/"&gt;*$?P5$QB$CC$6&lt; $$$$$$$$$$$$!D$2P$FF$3*48$9$0*.:)#$F$IRI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$$$$$!D$2Q$FF$3*48$9$0*.:)#$F$ISI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$K$*).*$9$$$$$$$$$$$$$$$$$&lt;6$=/"&gt;*$?T5$AB$CC$6&lt; $$$$$$$$$$$$!D$2T$FF$3*48$9$0*.:)#$F$IUI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$$$$$!D$2A$FF$3*48$9$0*.:)#$F$IVI;$&gt;&amp;#&amp;$+&amp;"*;$K $$$$$$$$K $$$$K $$$$0*#:0"$@; +&amp;"*W $$$$67/)$F$0*.:)#; $$$$0*#:0"$H; K (a) (b) 0 G 1 A 2 D 3 F 4 C 5 H 6 E 7 B Key Val Legend 2 B key value Figure 4.2: Sample run of NitroGen for binary search.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.2">NitroGen for CSS-Tree Search</head><p>Our initial prototype implementation for CSS-tree search also directly generated C code, and used GCC to generate the resulting machine code instructions. However, this soon turned out to be much too slow to carry out any serious experimental evaluation of the performance of the resulting code 5 .</p><p>So we replaced the prototype implementation emitting C code. Instead we decided to emit assembler code, and use the GNU assembler to turn that into machine code instructions. This allowed us to compile code that took GCC more than 20 hours to compile in less than half an hour.  For reasonably sized input data sizes (e.g. 128 MB), GCC took more than 20 hours of time to compile the code. For slightly bigger inputs (but still &lt; 1 GB), it was possible for GCC to run out of virtual memory while compiling, despite running on a machine with 10 GB of main memory, and despite turning off compiler optimizations with the -O0 flag.  Algorithm 3.1 described on page 24. The structure of the resulting code (Figure 4.3a) is very similar to that of the base CSS-tree (Figure 4.3b). To achieve good efficiency in encoding data to code, we use some interesting tricks. Assuming a leaf node size of 64 key-value-pairs, this results in roughly 14 bytes to store one single key-value pair as code. Assuming an internal node size of 32 keys, this results in roughly 10 bytes to store one key as code. There is still potential for optimizing the encoding, for example by introducing k-ary SIMD comparison.</p><formula xml:id="formula_0">!"#$%&amp;'()!"**!*(+,"-. !"#$%&amp;'! ()*%&amp;'!+%&amp;#! ,%()*-%.-/%0&amp;1"(-23%3)%-045 ,%6(!%&amp;-1%7-80"93#%3)%-04%:;%9-##%'/3-# ()*%-04+%-7&lt; ,%!-&amp;8)&amp;(%#-0&amp;6$ 6099%/01234 ,%&lt;8%.-/%2)3%8)"27+%&amp;-3"&amp;2%*09"-%=&lt;99%'-%&gt; ()*%-04+%&gt; ,%8901%&amp;-1&lt;#3-&amp;#%#3&lt;99%#-3%8&amp;)(%?@ABCD E2-%0567 ,%&lt;8%.-/%8)"27+%&amp;-3"&amp;2%*09"-%=&lt;99%'-%F ()*%-04+%F ,%027%2--7%3)%#3)&amp;-%*09"-%&lt;2%*09"-%!)&lt;23-&amp; ()*%G&amp;#&lt;H+%-64 0567. 9-0*- &amp;-3</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Future Work</head><p>NitroGen shows potential for improving existing index structures and algorithms. We next intend to implement a variant of it for FAST-tree search, making use of k-ary SIMD comparison, and adding optimizations for the page size employed by the operating system.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Experimental Setup</head><p>For our evaluation of index search algorithms, we used two differently configured hardware systems, whose most important properties are described in • Parameters of base approach in non-compiled levels Table <ref type="table" target="#tab_0">5</ref>.3: List of CPU-optimized search algorithms and their parameters.</p><p>Table <ref type="table" target="#tab_0">5</ref>.2 lists the parameters for the more complex CPU-optimized index search algorithms from Chapters 3 and 4. There is many parameters involved in optimally configuring these approaches.</p><p>To ensure a fair comparison of the approaches, we will tune the parameters of the algorithms for the hardware systems from Table <ref type="table" target="#tab_0">5</ref>.1. 0.00 200.00 400.00 600.00 800.00 1000.00 0 16 32 48 64 80 96 Run Time per Lookup (ns) Data Size (megabytes) Regular Binary Search Index Compiled Binary Search Regular CSS Search Index Compiled CSS Search 0.00 200.00 400.00 600.00 800.00 1000.00 0 16 32 48 64 80 96 Run Time per Lookup (ns) Data Size (megabytes) Regular Binary Search Index Compiled Binary Search Regular CSS Search Index Compiled CSS Search  We also report absolute cycle numbers. These absolute numbers are comparable to those of the original paper. The relative performance gains due to individual features differ. This could be due to a variety of reasons, for example due to different choice of implementation details, hardware architectural differences, or suboptimal algorithmic tuning. Without access to the reference implementation, it is impossible to tell with certainty.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Experimental Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.1">Binary Search, CSS-Tree Search, and NitroGen</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.3">Performance of FAST reimplementation</head><p>It will be interesting to see how performance is affected after incomplete nodes are handled in the same way in both of the implementations.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.1">Impact of Various Optimizations</head><p>Figure <ref type="figure" target="#fig_36">6</ref> shows the normalized search time, measured in cycles per query on CPUs and GPUs by applying optimization techniques one by one. We first show the default search when no optimization technique is applied and a simple binary search is used. Then, we incrementally apply page blocking, cache line blocking, SIMD blocking, and software pipelining with prefetch. The label of "+SW Pipelining" shows the final relative search time when all optimization techniques are applied. We report our timings on the two extreme cases -small trees (with 64K keys) and large trees (with 64M keys). The relative performance for intermediate tree sizes fall in between the two analyzed cases, and are not reported.</p><p>For CPU search, the benefit of each architecture technique is more noticeable for large trees than small trees because large trees are more latency bound. First, we observe that search gets 33% faster with page blocking, which translates to around 1.5X speedup in throughput. Adding cache line blocking on top of page blocking results in an overall speedup of 2.2X. This reduction of search time comes from reducing the average TLB misses and LLC misses significantly -especially when traversing the lower levels of the tree. However, page blocking and cache line blocking do not help small trees because there are no TLB and cache misses in the first place; in fact, cache line blocking results in a slight increase of instructions with extra address computations. Once the impact of latency Our final search performance is 4.8X faster for large trees and 2.5X faster for small trees than the best reported numbers <ref type="bibr">[28]</ref>. As shown in Figure <ref type="figure" target="#fig_36">6</ref>, our scalar performance with page and cache line blocking outperforms the best reported SIMD search by around 1.6X. This emphasizes the fact that SIMD is only beneficial once the search algorithm is compute bound, and not bound by various other architectural latencies. Applications that are latency bound do not exploit the additional compute resources provided by SIMD instructions. Also note that our comparison numbers are based on a single-thread execution (for fair comparison with the best reported CPU number). When we execute independent search queries on multiple cores, we achieve near-linear speedup (3.9X on 4-cores). The default GPU search (Fig. <ref type="figure" target="#fig_36">6</ref>) executes one independent binary search per SIMD lane, for a total of 32 searches for SIMD execution. Unlike CPU search, GPU search is less sensitive to blocking for latency. We do not report the number for cache line blocking since the cache line size is not disclosed. While the default GPU search suffers from gathering 32 tree elements, SIMD blocking allows reading data from contiguous memory locations thus removing the overhead of gather. Since the overhead of gather is more significant for large trees, our GPU search obtains 1.7X performance improvement for large trees, and 1.4X improvement for small trees with SIMD blocking. Our GPU implementation is compute bound.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.2">CPU search VS. GPU search</head><p>We compare the performance of search optimized for CPU and GPU architectures. Figure <ref type="figure" target="#fig_37">7</ref> shows the throughput of search with various tree sizes from 64K keys to 64M keys. When the tree fits in the LLC, CPUs outperform GPUs by around 2X. This result matches well with analytically computed performance difference. As described in the previous subsections, our optimized search requires 4 ops per level per query for both CPUs and GPUs. Since GPUs take 4 cycles per op, they consume 4X more cycles per op as compared to the CPU. On the other hand, GPUs have 3X more total frequency than CPUs (Table <ref type="table" target="#tab_1">1</ref>). On small trees, CPUs are not bound by memory latency and can operate on the maximum instruction throughput rate. Unlike GPUs, CPUs can issue multiple instructions per cycle and we observe an IPC of around 1.5. Therefore, the total throughout ratio evaluates to around (1.5*4/3) ∼2X in the favor of CPUs.</p><p>As the tree size grows, CPUs suffer from Table 1: Peak compute (GFlops), bandwidth (GB/sec), and total frequency (Cores * GHz) on the Core i7 and the GTX 280. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.1">Impact of Various Optimizations</head><p>Figure <ref type="figure" target="#fig_36">6</ref> shows the normalized search time, measured in cycles per query on CPUs and GPUs by applying optimization techniques one by one. We first show the default search when no optimization technique is applied and a simple binary search is used. Then, we incrementally apply page blocking, cache line blocking, SIMD blocking, and software pipelining with prefetch. The label of "+SW Pipelining" shows the final relative search time when all optimization techniques are applied. We report our timings on the two ex- </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.2">CPU search VS. GPU search</head><p>We compare the performance of search optimized for GPU architectures. Figure <ref type="figure" target="#fig_37">7</ref> shows the throughput of se various tree sizes from 64K keys to 64M keys. When th (a)</p><p>• Cache line depth is 2 * • Page depth is 5 * • Internal nodes have 4 keys, 5 children * • Leaf nodes have 64 keys * • Partial nodes are not yet avoided * Optimal values, obtained from parameter tuning • Cache line depth is 2 • Page depth is 5 (+ large page support in OS) • Internal nodes have 3 keys, 4 children • Unknown leaf node layout • Partial nodes are avoided Search Time [clock cycles] 1 0.8 0.6 0.4 0.2 0 250 306 298 363 Platform Peak GFlops Peak BW Total Frequency Core i7 103.0 30 12.8 GTX 280 933.3 141.7 39  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.1">Impact of Various Optimizations</head><p>Figure <ref type="figure" target="#fig_36">6</ref> shows the normalized search time, measured in cycles per query on CPUs and GPUs by applying optimization techniques one by one. We first show the default search when no optimization technique is applied and a simple binary search is used. Then, we incrementally apply page blocking, cache line blocking, SIMD blocking, and software pipelining with prefetch. The label of "+SW Pipelining" shows the final relative search time when all optimization techniques are applied. We report our timings on the two extreme cases -small trees (with 64K keys) and large trees (with 64M keys). The relative performance for intermediate tree sizes fall in between the two analyzed cases, and are not reported.</p><p>For CPU search, the benefit of each architecture technique is more noticeable for large trees than small trees because large trees are more latency bound. First, we observe that search gets 33% faster with page blocking, which translates to around 1.5X speedup in throughput. Adding cache line blocking on top of page blocking results in an overall speedup of 2.2X. This reduction of search time comes from reducing the average TLB misses and LLC misses significantly -especially when traversing the lower levels of the tree. However, page blocking and cache line blocking do not help small trees because there are no TLB and cache misses in the first place; in fact, cache line blocking results in a slight increase of instructions with extra address computations. Once the impact of latency is reduced, SIMD blocking exploits data-level parallelism and provides an additional 20% -30% gain for both small and large trees. Finally, the software pipelining technique with prefetch relaxes the impact of instruction dependency and further hides cache misses.</p><p>Our final search performance is 4.8X faster for large trees and 2.5X faster for small trees than the best reported numbers <ref type="bibr">[28]</ref>. As shown in Figure <ref type="figure" target="#fig_36">6</ref>, our scalar performance with page and cache line blocking outperforms the best reported SIMD search by around 1.6X. This emphasizes the fact that SIMD is only beneficial once the search algorithm is compute bound, and not bound by various other architectural latencies. Applications that are latency bound do not exploit the additional compute resources provided by SIMD instructions. Also note that our comparison numbers are based on a single-thread execution (for fair comparison with the best reported CPU number). When we execute independent search queries on multiple cores, we achieve near-linear speedup (3.9X on 4-cores). The default GPU search (Fig. <ref type="figure" target="#fig_36">6</ref>) executes one independent binary search per SIMD lane, for a total of 32 searches for SIMD execution. Unlike CPU search, GPU search is less sensitive to blocking for latency. We do not report the number for cache line blocking since the cache line size is not disclosed. While the default GPU search suffers from gathering 32 tree elements, SIMD blocking allows reading data from contiguous memory locations thus removing the overhead of gather. Since the overhead of gather is more significant for large trees, our GPU search obtains 1.7X performance improvement for large trees, and 1.4X improvement for small trees with SIMD blocking. Our GPU implementation is compute bound.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.2">CPU search VS. GPU search</head><p>We compare the performance of search optimized for CPU and GPU architectures. Figure <ref type="figure" target="#fig_37">7</ref> shows the throughput of search with various tree sizes from 64K keys to 64M keys. When the tree fits in the LLC, CPUs outperform GPUs by around 2X. This result matches well with analytically computed performance difference. As described in the previous subsections, our optimized search requires 4 ops per level per query for both CPUs and GPUs. Since GPUs take 4 cycles per op, they consume 4X more cycles per op as compared to the CPU. On the other hand, GPUs have 3X more total frequency than CPUs (Table <ref type="table" target="#tab_1">1</ref>). On small trees, CPUs are not bound by memory latency and can operate on the maximum instruction throughput rate. Unlike GPUs, CPUs can issue multiple instructions per cycle and we observe an IPC of around 1.5. Therefore, the total throughout ratio evaluates to around (1.5*4/3) ∼2X in the favor of CPUs.</p><p>As the tree size grows, CPUs suffer from TLB/LLC misses and get lower instruction throughput rate. The dotted line, labeled "CPU-BW" shows the throughput projection when CPU search becomes memory bandwidth bound. This projection shows that CPUs are compute bound on small trees and become closer to bandwidth Chapter 6 Conclusion 6.1 Statement of Results</p><p>We have discussed the backgrounds and advantages of a wide array of index structures and search algorithms. We have evaluated a representative subset against each other, and discussed the merits of a novel idea: The use of code generation to speed up index structures. We have engineered a prototype implementation, NitroGen, of index compilation for two widely-deployed index search algorithms, and obtained encouraging initial results.</p><p>There is ongoing work on a reimplementation of the state of the art index search algorithm, FAST, and ways of utilizing index compilation to make it utilize the instruction caches of modern CPUs, and, ideally, make it even faster.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Statement of Problems left unresolved</head><p>Due to the timing of the publication of FAST, we have only had very limited time to discuss some of the results we obtained. It would be interesting to come up with a model for predicting the performance impact of index compilation based on hardware events, such as cache misses. There is ongoing work on reimplementing a regular and an index-compiled version of FAST.</p><p>Additionally, there seems to be a wide array of opportunities for follow-up work in the area of index structures, such as the effects of fusing together multiple index structures to obtain best of both worlds hybrid index structures optimized for both OLAP and OLTP. Is it viable to use a read-optimized index structure to represent the root levels of an index, which are less likely to change, while using one supporting inexpensive update operations for the lower levels of the same index, which are more likely to change?</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>Statement in Lieu of an Oath Declaration of Consent I hereby confirm that I have written this thesis on my own and that I have not used any other media or materials than the ones referred to in this thesis. Ich erkläre an Eides Statt, dass ich die vorliegende Arbeit selbstständig verfasst und keine anderen als die angegebenen Quellen und Hilfsmittel verwendet habe. I agree to make both versions of my thesis (with a passing grade) accessible to the public by having them added to the library of the Computer Science Department. Ich bin damit einverstanden, dass meine (bestandene) Arbeit in beiden Versionen in die Bibliothek der Informatik aufgenommen und damit veröffentlicht wird. Iterative binary search algorithm . . . . . . . . . . . . . . . . . 2.2 B + -tree search algorithm . . . . . . . . . . . . . . . . . . . . . 3.1 CSS-tree search algorithm . . . . . . . . . . . . . . . . . . . . . 3.2 CSB + -tree search algorithm . . . . . . . . . . . . . . . . . . . . xiii xiv Chapter 1</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 1 .•</head><label>1</label><figDesc>Figure 1.1 illustrates one possible classification of search algorithms:</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 1 . 1 :</head><label>11</label><figDesc>Figure 1.1: Classes of search algorithms [SGL09]</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 1</head><label>1</label><figDesc>Figure 1.2. It can be seen that fetching data from the Level 1 and Level 2 caches carries a much lower latency than needing to read data from main memory. Level 1 Cache is split into separate data and code parts: The only way of getting things into the instruction cache is through executing code.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 1 . 2 :</head><label>12</label><figDesc>Figure 1.2: The cache hierarchy of modern CPUs: Storage at the top is faster, but smaller. Storage at the bottom is slower, but larger.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 1 . 3 :</head><label>13</label><figDesc>Figure 1.3: Utilization of CPU caches in traditional index search approaches. Blue parts are utilized by index search, gray parts are not utilized by index search. Instruction cache remains underutilized.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><figDesc>Unsurprisingly, a performance evaluation done eight years later by Stonebraker et al. shows that commercial database systems still employ diskoptimized techniques for a main memory market and can be beat by up to two orders of magnitude by specialized main memory systems even in the last of their remaining application areas [SMA + 07]. Manegold et al. note that a promising way of overcoming these limitations and cross the chasms between L1/L2 cache and RAM as well as utilize the processing speeds of multi-core systems is by improving the design of algorithms and data structures involved in database systems [MKB09].</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><figDesc>It achieves that goal by grouping multiple nodes of a binary search tree into bigger nodes. Whereas binary tree search executes just one comparison per tree node, B-trees can do multiple comparisons before moving onto the next node and imposing the cost of another hard disk seek. The same basic approach can be used for reducing the number of cache line misses in main memory. B + -trees [Com79] increase the efficiency of B-trees by only storing key and node pointers (no value data) inside the internal nodes. This effectively lets them store more keys per node with the same node size. Leaf nodes are linked into a list to efficiently support range scans.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><figDesc>In 1999 Intel extended the instruction set of their Pentium III processors by adding single-instruction multiple-data operations under the name of SSE. In the context of index search problems, CPUs with 128-bit registers can essentially compare four 32-bit integers in the same amount of time it would take to do a single comparison. Zhou and Ross [ZR02] propose taking advantage of this: Instead of only comparing the search key against a single separator element, they utilize SIMD to compare the search key against the separator and its neighbors. Schlegel et al. [SGL09] improve upon this: Instead of picking only one separator and splitting data into two partitions, they propose picking k -1 unconnected partitioning elements and splitting the elements into k partitions. Due to SIMD not supporting unconnected load operations, they reorder the key array to match the order of a linearized k-ary search tree. Fast architecture sensitive tree search [KCS + 10] combines together the ideas of CSS search trees [RR99] and k-ary SIMD search [SGL09]. By employing a hierarchical blocking where the data is first blocked into groups matching SIMD register width, secondly blocked into groups matching cache line size, and lastly, blocked into groups matching page size Kim et al. can utilize the speed-up of SIMD, reduce data cache misses with cache line blocking, and reduce TLB misses with page blocking which is a novelty. They also optimize their tree search algorithm for GPUs and employ compression and query pipelining to further increase throughput.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 2 .</head><label>2</label><figDesc>Figure 2.1 shows a sample run of binary search. When only considering the number of comparisons needed to find a key inside an index, binary search on a sorted array is the optimal search algorithm, provably requiring the minimal possible number of comparisons. Algorithm 2.1 shows one possible implementation of binary search.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><figDesc>Because of the large distance between search keys compared in step n of binary search and keys compared in step n + 1 of binary search, one full cache line is read in step n, but only one of its keys is accessed. In step n + 1 another full cache line is read, but again only one of its keys is accessed.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 2 .Figure 2 . 1 :</head><label>221</label><figDesc>Figure 2.2 shows that even for the simple sample run from Figure 2.1 where only four key comparisons are made in total, there are three cache</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><figDesc>Instead of only fetching and comparing a single index key per search step like in binary search, B-tree 2 search compares and fetches blocks of multiple index keys 3 per search step with the motivation of reducing hard disk seeks.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_13"><figDesc>Figure 2.3: Logical and physical layout of B-and B + -trees. (a) Logical layout: Binary nodes are grouped into pages (red triangles). (b) Physical layout of B + -tree Node 1: More than 50% of space is wasted. (c) Physical layout of B-tree Node 1: More than 66% of space is wasted.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_14"><head>Figure 3 .</head><label>3</label><figDesc>Figure3.1 shows the structure of an example CSS-tree. Dashed lines represent references to children that need not be physically stored as pointers.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_15"><figDesc>: 7 keys, no overhead</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_16"><head>Figure 3 . 1 :</head><label>31</label><figDesc>Figure 3.1: Logical and physical layout of CSS-trees. (a) Logical layout: Binary nodes are grouped into nodes (red triangles). References to child nodes are virtual: No pointer is stored. (b) Physical layout of CSS-tree Node 1: Only the keys are stored.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_17"><head>Figure 3 . 2 :</head><label>32</label><figDesc>Figure 3.2: Logical and physical layout of CSB + -trees. (a) Logical layout: Binary nodes are grouped into nodes (red triangles).References to all but the first child nodes are virtual: No pointer is stored. (b) Physical layout of Node 1: Only one pointer is stored per node.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_18"><head>Figure 3</head><label>3</label><figDesc>Figure 3.3: k-ary search with k = 4 decreases search area by 75% after each step until no keys remain to be compared or a matching value is found.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_19"><figDesc>k-ary search performs better than binary search. Binary search just reads and compares one key per step. k-ary search on a linearized tree representation reads and compares k consecutive keys per step. k-ary search shares one of binary search's problems: What happens when k is smaller than the number of keys that could fit into one cache line? 4 The CPU will fetch a full cache line, but we will only look at a part of it before requesting the next cache line and only using part of it again.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_20"><head>4</head><figDesc>This is already the case for modern CPUs. Current CPUs use cache line sizes of 128 bytes. k-ary search with k = 4 and 32-bit integer keys would only read 32 bytes at a time, wasting 75% of the data in a cache line.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_21"><head>Figure 3 . 4 :</head><label>34</label><figDesc>Figure 3.4: Reorganizing the key array allows us to use contiguous SIMD register loads, which are much faster than manual scatter-gather loading.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_22"><head>Figure 3 . 5 :</head><label>35</label><figDesc>Figure 3.5: Intra-page layout of FAST-trees with sketch of inter-page layout.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_23"><head>Figure 4 .</head><label>4</label><figDesc>Figure 4.1 shows one sample application of NitroGen. To illustrate the concepts by example we use NitroGen to add instruction cache utilization to the simplest possible search algorithm: Linear search on unsorted arrays</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_24"><head>Figure 4 . 1 :</head><label>41</label><figDesc>Figure 4.1: Sample run of NitroGen for linear search.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_25"><figDesc>Figure 4.1a shows the index search code and data for one sample instance of unmodified linear search.Figure 4.1b shows the result of using NitroGen to merge together the index search code with the concrete data for this sample instance of linear search. Just like CSS-and FAST-trees, NitroGen is heavily optimized for readintensive workloads, such as the ones commonly seen in OLAP environments. This is because every update triggers run-time code generation. Compared to OLTP index structures like B + -trees, updates are more expensive. NitroGen however only converts the top n levels of the index tree into code. The top of an index tree changes less frequently than the lower levels, due to the way node splits propagate up the tree.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_26"><head>Figure 4 .Figure 4 . 2 :</head><label>442</label><figDesc>Figure 4.2 shows the code resulting from using NitroGen to fuse a sample instance of binary search together with its data into code. The implementation of binary search that was used is based on Algorithm 2.1 described on page 17. The structure of the resulting code (Figure 4.2a) is very similar to that of the key-value data array (Figure 4.2b).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_27"><head>Figure 4 .</head><label>4</label><figDesc>Figure 4.3 shows the code resulting from using NitroGen to fuse a sample instance of CSS-tree search together with its data into code. The underlying implementation of CSS-tree which was used here is based on</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_28"><figDesc>5</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_29"><head>!Figure 4 . 3 :</head><label>43</label><figDesc>Figure 4.3: Sample run of NitroGen for CSS-tree search.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_30"><head>Figure 4 . 4 :</head><label>44</label><figDesc>Figure 4.4: Preamble of NitroGen CSS-tree search code: Careful setup allows for a more efficient encoding of the generated search code.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_31"><figDesc>Figure 4.4 shows the preamble, which is called for each lookup of a key in the NitroGen indexcompiled CSS-tree. It then calls the generated SEARCH code from Figure 4.3 which encodes the actual data. By intricate setup of the preamble, we can reduce the size of the generated search code. Let us examine some of the optimizations: 1. The preamble uses call to invoke the search code: This lets the SEARCH use ret (instead of jmp) in leaf nodes to end the search. A ret instruction can be encoded as 1 byte, a jmp needs 3 bytes if the target address is nearby. Otherwise it needs 5 bytes. In this case we would need to jump back to the very beginning of the preamble, which would not be nearby. We save four out of five bytes, or 80%. 2. The checks for whether the key was found or not, and the logic for handling those cases is entirely contained in the preamble. The search code in leaf nodes just keeps comparing keys until it reaches the end of the leaf node. In case it finds a key larger than or equal to the requested search key, it directly jumps to the end of the leaf node. On every comparison (done with cmp) the CPU updates the so called flag register which contains the result of the last comparison. The contents of the flag register are set to the result of the last comparison when returning from the search code back to the preamble. At the end of the leaf node, the last comparison will have been against the first key ≥ the search key. The preamble can then use the flag register to check whether the last compared key is equal to the search key, and do the right thing. This allows us to save more than 20 bytes per leaf node, equivalent to around two key-value pairs. 3. By storing the search key in register eax we can use a more efficient encoding for the cmp instructions, saving 1 byte per comparison. 4. The search code unconditionally moves the value into a CPU register, without checking whether it actually belongs to the search key. Wrong values just get overridden later on. At the very end, the preamble can check whether the last written value corresponds to the search key by checking the CPU flag register. This allows us to save one conditional jump per pair of key-value data, which is equivalent to 4 bytes.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_32"><head>Figure 5 .</head><label>5</label><figDesc>Figure 5.1 shows the performance of CSS-tree search, as well as binary search, both with and without NitroGen index compilation. There is two copies of the lines: The top group of lines represents uniformly random key references in index lookups. The bottom group obtains more realistic key access patterns, by using frequencies modeled after a Zipf distribution. The gain of index compilation on binary search can be a performance improvement of up to 33%. With this first prototype, we obtain a performance improvement of 6-10% for CSS-tree search, depending on input size and access pattern.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_33"><head>Figure 5 . 1 :</head><label>51</label><figDesc>Figure 5.1: The performance of CSS-tree search and binary search, both with and without NitroGen. The top four lines represent random key access patterns. The bottom four lines represent key access pattern with key frequencies modeled after Zipf distribution.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_34"><head>Figure 5 .</head><label>5</label><figDesc>Figure5.3 compares the performance of our reimplementation of FAST against the performance numbers reported in the original paper. The original graph reports the relative performance gain obtained by individual features.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_35"><head>Table 1 :</head><label>1</label><figDesc>large tree (512 MB of data) small tree (512 KB of data) Peak compute (GFlops), bandwidth (GB/sec), and total frequency (Cores * GHz) on the Core i7 and the GTX 280.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_36"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Normalized search time with various architectural optimization techniques (lower is faster). The fastest reported performance on CPUs [28] and GPUs [2] is also shown (for comparison). (core count • frequency) of the two platforms are shown in Table 1. We generate 32-bit (key, rid) tuples, with both keys and rids generated randomly. The tuples are sorted based on the key value and we vary the number of tuples from 64K to 64M 6 . The search keys are also 32-bit wide, and generated uniformly at random. Random search keys exercise the worst case for index tree search with no coherence between tree traversals of subsequent queries. We first show the impact of various architecture techniques on search performance for both CPUs and GPUs and compare search performance with the best reported number on each architecture. Then, we compare the throughput of CPU search and GPU search and analyze the performance bottlenecks for each architecture.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_37"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: Comparison between the CPU search and the GPU search. "CPU-BW" shows the throughput projection when CPU search becomes memory bandwidth bound Finally, the software pipelining technique with prefetch relaxes the impact of instruction dependency and further hides cache misses.Our final search performance is 4.8X faster for large trees and 2.5X faster for small trees than the best reported numbers[28]. As shown in Figure6, our scalar performance with page and cache line blocking outperforms the best reported SIMD search by around 1.6X. This emphasizes the fact that SIMD is only beneficial once the search algorithm is compute bound, and not bound by various other architectural latencies. Applications that are latency bound do not exploit the additional compute resources provided by SIMD instructions. Also note that our comparison numbers are based on a single-thread execution (for fair comparison with the best reported CPU number). When we execute independent search queries on multiple cores, we achieve near-linear speedup (3.9X on 4-cores). The default GPU search (Fig.6) executes one independent binary search per SIMD lane, for a total of 32 searches for SIMD execution. Unlike CPU search, GPU search is less sensitive to blocking for latency. We do not report the number for cache line blocking since the cache line size is not disclosed. While the default GPU search suffers from gathering 32 tree elements, SIMD blocking allows reading data from contiguous memory locations thus removing the overhead of gather. Since the overhead of gather is more significant for large trees, our GPU search obtains 1.7X performance improvement for large trees, and 1.4X improvement for small trees with SIMD blocking. Our GPU implementation is compute bound.</figDesc><graphic coords="64,365.92,504.36,51.93,51.93" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_38"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Normalized search time with various architectural optimization techniques (lower is faster). The fastest reported performance on CPUs [28] and GPUs [2] is also shown (for comparison).(core count • frequency) of the two platforms are shown in Table 1. We generate 32-bit (key, rid) tuples, with both keys and rids generated randomly. The tuples are sorted based on the key value and we vary the number of tuples from 64K to 64M 6 . The search keys are also 32-bit wide, and generated uniformly at random. Random search keys exercise the worst case for index tree search with no coherence between tree traversals of subsequent queries. We first show the impact of various architecture techniques on search performance for both CPUs and GPUs and compare search performance with the best reported number on each architecture. Then, we compare the throughput of CPU search and GPU search and analyze the performance bottlenecks for each architecture.</figDesc><graphic coords="64,350.47,503.24,53.05,53.05" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_39"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: Comparison between the CPU search and the GP "CPU-BW" shows the throughput projection when CPU s comes memory bandwidth boundFinally, the software pipelining technique with prefetch r impact of instruction dependency and further hides cacheOur final search performance is 4.8X faster for large 2.5X faster for small trees than the best reported numbers shown in Figure6, our scalar performance with page and c blocking outperforms the best reported SIMD search b 1.6X. This emphasizes the fact that SIMD is only benefi the search algorithm is compute bound, and not bound b other architectural latencies. Applications that are laten do not exploit the additional compute resources provided instructions. Also note that our comparison numbers are b single-thread execution (for fair comparison with the bes CPU number). When we execute independent search q multiple cores, we achieve near-linear speedup (3.9X on The default GPU search (Fig.6) executes one independe search per SIMD lane, for a total of 32 searches for SIM tion. Unlike CPU search, GPU search is less sensitive to for latency. We do not report the number for cache line since the cache line size is not disclosed. While the def search suffers from gathering 32 tree elements, SIMD blo lows reading data from contiguous memory locations thu ing the overhead of gather. Since the overhead of gather is nificant for large trees, our GPU search obtains 1.7X per improvement for large trees, and 1.4X improvement for s with SIMD blocking. Our GPU implementation is compu</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_40"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Normalized search time with various architectural optimization techniques (lower is faster). The fastest reported performance on CPUs [28] and GPUs [2] is also shown (for comparison).(core count • frequency) of the two platforms are shown in Table 1. We generate 32-bit (key, rid) tuples, with both keys and rids generated randomly. The tuples are sorted based on the key value and we vary the number of tuples from 64K to 64M 6 . The search keys are also 32-bit wide, and generated uniformly at random. Random search keys exercise the worst case for index tree search with no coherence between tree traversals of subsequent queries. We first show the impact of various architecture techniques on search performance for both CPUs and GPUs and compare search performance with the best reported number on each architecture. Then, we compare the throughput of CPU search and GPU search and analyze the performance bottlenecks for each architecture.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_41"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: Comparison between the CPU search and the GPU search. "CPU-BW" shows the throughput projection when CPU search becomes memory bandwidth bound</figDesc><graphic coords="64,381.16,504.74,51.55,51.55" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_42"><head>Figure 5 . 3 :</head><label>53</label><figDesc>Figure 5.3: Performance of FAST reimplementation: (a) Performance as measured in experiments by Kim et al. [KCS + 10] (b) Performance of our reimplementation</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 5 .</head><label>5</label><figDesc>1. System A is a Intel Xeon system utilizing the Xeon E5430 CPU, which was released at the end of 2007. System B is an AMD Opteron system with an Opteron 2378, released at the end of 2008. Both are running SUSE Linux with recent versions of the Linux kernel and GCC. System A has a slightly larger amount of main memory than System B (10 GB vs. 8 GB). System A has a slightly higher CPU clock than A (2.6 GHz vs. 2.4 GHz). It also has a larger amount of second and third level CPU cache (12 MB vs. 8 MB). In contrast, System B has more Level 1 cache than System A (128 KB vs. 64 KB in total). Both use the same cache line and SIMD register sizes. There is a large space of algorithms and parameters in index search.Table 5.1: Configuration of hardware systems used in experiments.Table 5.2: List of traditional search algorithms and their parameters. Table 5.2 lists the parameters for the index search algorithms which we have seen in Chapter 2. Even for a relatively simple algorithm such as B + -tree search we have to pick optimal values for internal node size, leaf node size, if and how to arrange keys in leaf nodes, and what binary search strategies to use in leaf and internal nodes. We are not going to evaluate B + -tree search, nor B-tree search.</figDesc><table><row><cell>Property</cell><cell>System A</cell><cell>System B</cell></row><row><cell>CPU Vendor &amp; Model:</cell><cell>Intel Xeon E5430</cell><cell>AMD Opteron 2378</cell></row><row><cell>CPU Architecture:</cell><cell>Harpertown (45 nm)</cell><cell>Shanghai (45 nm)</cell></row><row><cell>CPU Release Date:</cell><cell>November 11, 2007</cell><cell>November 13, 2008</cell></row><row><cell>CPU Frequency:</cell><cell>2.6 GHz</cell><cell>2.4 GHz</cell></row><row><cell>CPU Cores:</cell><cell>4 cores</cell><cell>4 cores</cell></row><row><cell>Main Memory:</cell><cell>10 GB</cell><cell>8 GB</cell></row><row><cell>L1 Data Cache:</cell><cell>32 KB</cell><cell>64 KB</cell></row><row><cell>L1 Instruction Cache:</cell><cell>32 KB</cell><cell>64 KB</cell></row><row><cell>L2 Unified Cache:</cell><cell>12 MB</cell><cell>2 MB</cell></row><row><cell>L3 Unified Cache:</cell><cell>None</cell><cell>6 MB</cell></row><row><cell>Cache Line Size:</cell><cell>64 byte</cell><cell>64 byte</cell></row><row><cell>TLB Size:</cell><cell>512 4 KB pages</cell><cell>1024 4 KB pages</cell></row><row><cell>SIMD Register Size:</cell><cell>128 bytes per register</cell><cell>128 bytes per register</cell></row><row><cell>Operating System:</cell><cell>SUSE Linux 2.6.34.7</cell><cell>SUSE Linux 2.6.34.12</cell></row><row><cell>Compiler:</cell><cell>GCC 4.5.0</cell><cell>GCC 4.5.0</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 1 : Peak compute (GFlops), bandwidth (GB/sec), and total fre- quency (Cores * GHz) on the Core i7 and the GTX 280.</head><label>1</label><figDesc>TLB/LLC misses and get lower instruction throughput rate. The dotted line, labeled "CPU-BW" shows the throughput projection when CPU search becomes</figDesc><table><row><cell>Platform</cell><cell cols="3">Peak GFlops Peak BW Total Frequency</cell></row><row><cell>Core i7</cell><cell>103.0</cell><cell>30</cell><cell>12.8</cell></row><row><cell>GTX 280</cell><cell>933.3</cell><cell>141.7</cell><cell>39</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>The first one is binary search and the other one is B + -tree search.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_1"><p>The etymology of the name seems to be unknown: B-trees were developed by Bayer et al. at Boeing. They are balanced, broader than binary trees, and bushy.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_2"><p>Bayer et al. call these blocks "pages" in their paper on B-trees<ref type="bibr" target="#b3">[BM72]</ref>.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_3"><p>This is a common operation in search trees, but it appears that it does not have a proper name so far.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_4"><p>Not possible in current CPU generations without doing one separate read per data item plus costs for recombination of the data items.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_5"><p>Note: If this is implemented in C and node.firstChild is appropriately typed then adding n to that automatically advances n full child items -the multiplication by childSize would need to be removed. It is just used in the algorithm pseudo-code because it is not C.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="5" xml:id="foot_6"><p>This was in fact the first cache that became part of CPUs.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="6" xml:id="foot_7"><p>Assuming 32-bit integer keys.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="7" xml:id="foot_8"><p>Our reimplementation actually supports the general case of an arbitrary number of SIMD keys. If we let the underlying key nodes have a fanout of three, we obtain SIMD nodes with four keys and five SIMD child nodes.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="8" xml:id="foot_9"><p>The depth of 19 is only used when the operating system offers support for huge memory pages. This results in even less TLB misses.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_10"><p>Or, more extremely: "Data is just dumb code, and code is just smart data."</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_11"><p>k-ary index search has focused on the orthogonal goal of utilizing non-cache CPU resources. Binary search is not optimized for modern CPUs.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_12"><p>Assuming an instruction cache size of 32 KB, which is the case for current generations of Intel CPUs. Current generations of AMD CPUs use 64 KB of instruction cache.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_13"><p>Telling GCC to tune this code for size actually results in bigger code than telling it to tune for speed, resulting in 2056 bytes of code. This is because the additional inlining it performs when tuning for speed allows it to throw away unused portions of code that it would otherwise have to keep around.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_14"><p>Such as the size of the input data, the number of queries, the key distribution in queries, other access pattern parameters of queries, and the input key distribution.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_15"><p>Especially page size, cache line size, SIMD register size, CPU clock, memory clock, and memory size, but see Table5.1 for a more complete list.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_16"><p>This includes questions such as these: Does the implementation use iteration or recursion? At what number of remaining elements do we switch over to linear search? Is the case of key equality handled for each comparison, or when the search range has been shrunk to one element? See<ref type="bibr" target="#b12">[Knu98]</ref> for a good overview of such details.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_17"><p>It makes sense for these to picked independently of the base approach parameters in non-compiled levels as the optimal values can be quite different.</p></note>
+		</body>
+		<back>
+
+			
+			<div type="acknowledgement">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Acknowledgments</head><p>This work would not have been completed without the help and support of the many individual people who have helped me along the way. Particularly:</p></div>
+			</div>
+
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chapter 5 Experimental Evaluation</head><p>This chapter is concerned with evaluating the performance of index structures and search algorithms on concrete modern hardware systems.</p><p>We will have an in-depth look at the configuration of the hardware used to run the experiments, examine the parameter space of index search algorithms, pick a subset of index search algorithms to evaluate in detail, pick experiments to run, and present the results of running them, all in the hope of answering some basic questions on index search algorithms:</p><p>• What are the optimal parameters of the index search approaches we discussed in Chapters 2 and 3? What is the difference between optimal parameters for different platforms?</p><p>• How do these index search approaches perform when parametrized with those optimal parameters on concrete instances of modern hardware?</p><p>• Is it possible to improve these base approaches with index compilation?</p><p>• How do we pick the parameters of index compilation?</p><p>• What can be gained by applying index compilation to these base approaches?</p><p>• What is the effect of the node size on index search approaches?</p><p>• What is the effect of key skew on index response times?</p><p>For the evaluation of CSS-trees we are using the implementation from the original paper by Rao et al. <ref type="bibr" target="#b19">[RR99]</ref>, which has been published as a part of their implementation of CSB + -trees <ref type="bibr" target="#b20">[RR00]</ref>. Out of those two approaches, we are only going to evaluate CSS-trees, due to our focus on OLAP and to the paper on CSB + -trees measuring the read performance of CSB + -trees to be quite similar to one of CSS-trees.</p><p>We decided not to evaluate the non-tree-based form of k-ary search. We consider the tree-based form to be more interesting as it does not require the use of SIMD register loading from discontiguous memory access which is quite slow in current CPU hardware generations <ref type="bibr" target="#b21">[SGL09]</ref>. We only evaluate  8 16 32 64 128 256 512 1327 1213 1229 1621 1788 2401 2436 1386 1273 1225 1291 1311 1364 1519 Keys per internal node Base CSS-Tree Search NitroGen CSS-Tree Search Search Time [clock cycles] </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.2">Effect of Internal Node Size in CSS-Trees</head></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_43"><figDesc>k-ary search as part of our reimplementation of FAST-tree search. We would have liked to use the original implementation of FAST-tree search as described by Kim et al. [KCS + 10], and have tried to obtain a copy of their implementation. Unfortunately, despite requests, the reference implementation is not available. We have implemented index-compilation as part of the NitroGen framework for binary search, and CSS-trees. We are currently working on also implementing index-compilation for FAST-tree search, and intend to make this available as a part of the NitroGen framework. To summarize, we are going to evaluate binary search, CSS-tree search, FAST-tree search, index-compiled binary search, and index-compiled CSStree search. For FAST-tree search we are going to use a custom reimplementation based on the ideas from the paper by Kim et al. [KCS + 10]. We use the original implementation of CSS-trees [RR99], and a tuned implementation of binary search as the base lines. We are going to run the following experiments: An experiment measuring the effect of NitroGen on the performance of CSS-tree and binary search with random and skewed access patterns, an experiment measuring the effect of the keys per internal node has on the performance of index search for 32 MB of input data, and an experiment measuring the performance of the first version our reimplementation of FAST.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_44"><head>Figure 5 .</head><label>5</label><figDesc>2 shows the effect of the keys per internal node parameter on performance in CSS-tree search for 32 MB of input data as measured on System A. Whereas the optimal value for CSS-tree search is 32 keys per internal node (equivalent to two cache lines), the optimal value for NitroGen CSS-tree search is 16 keys per internal node. This is consistent with the overhead of turning internal node key data into code. In this case NitroGen CSS search outperforms regular CSS search by 5% for 16 keys per node.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_46"><head>Figure 5 . 2 :</head><label>52</label><figDesc>The effect of the keys per internal node parameter on performance in CSS-tree search for 32 MB of input data as measured on System A.</figDesc></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">DBMSs on a modern processor: Where does time go</title>
+		<author>
+			<persName><forename type="first">Anastassia</forename><surname>Ailamaki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">J</forename><surname>Dewitt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><forename type="middle">D</forename><surname>Hill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">A</forename><surname>Wood</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB</title>
+		<imprint>
+			<date type="published" when="1999">1999</date>
+			<biblScope unit="page" from="266" to="277" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Structure and Interpretation of Computer Programs</title>
+		<author>
+			<persName><forename type="first">Harold</forename><surname>Abelson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gerald</forename><surname>Jay Sussman</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1996">1996</date>
+			<publisher>MIT Press</publisher>
+			<pubPlace>Cambridge</pubPlace>
+		</imprint>
+	</monogr>
+	<note>second edition</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Index compression is good, especially for random access</title>
+		<author>
+			<persName><forename type="first">Stefan</forename><surname>Büttcher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">A</forename><surname>Charles</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Clarke</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CIKM</title>
+		<imprint>
+			<biblScope unit="page" from="761" to="770" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Organization and maintenance of large ordered indexes</title>
+		<author>
+			<persName><forename type="first">Rudolf</forename><surname>Bayer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">M</forename><surname>Mccreight</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Acta Informatica</title>
+		<imprint>
+			<biblScope unit="page" from="245" to="262" />
+			<date type="published" when="1972">1972</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Context threading: A flexible and efficient dispatch technique for virtual machine interpreters</title>
+		<author>
+			<persName><forename type="first">Marc</forename><surname>Berndl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Vitale</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mathew</forename><surname>Zaleski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Angela</forename><forename type="middle">Demke</forename><surname>Brown</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CGO</title>
+		<imprint>
+			<publisher>IEEE Computer Society</publisher>
+			<date type="published" when="2005">2005</date>
+			<biblScope unit="page" from="15" to="26" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">A relational model of data for large shared data banks</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Edgar</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Codd</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">CACM</title>
+		<imprint>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page">387</biblScope>
+			<date type="published" when="1970">1970</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Ubiquitous B-tree</title>
+		<author>
+			<persName><forename type="first">Douglas</forename><surname>Comer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Computing Surveys</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="121" to="137" />
+			<date type="published" when="1979">1979</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">Gustavo</forename><surname>Duarte</surname></persName>
+		</author>
+		<ptr target="http://duartes.org/gustavo/blog/post/what-your-computer" />
+		<title level="m">What your computer does while you wait</title>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">OLTP through the looking glass, and what we found there</title>
+		<author>
+			<persName><forename type="first">Stavros</forename><surname>Harizopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">J</forename><surname>Abadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Madden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Stonebraker</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2008">2008</date>
+			<biblScope unit="page" from="981" to="992" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Effect of node size on the performance of cache-conscious B+-trees</title>
+		<author>
+			<persName><forename type="first">Richard</forename><forename type="middle">A</forename><surname>Hankins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jignesh</forename><forename type="middle">M</forename><surname>Patel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMETRICS</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2003">2003</date>
+			<biblScope unit="page">294</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Intel 64 and IA-32 Architectures Software Developer&apos;s Manual</title>
+		<imprint>
+			<date type="published" when="2010">2010</date>
+		</imprint>
+		<respStmt>
+			<orgName>Intel Corporation</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">FAST: fast architecture sensitive tree search on modern CPUs and GPUs</title>
+		<author>
+			<persName><forename type="first">Poul-Henning</forename><surname>Kamp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">; Changkyu</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jatin</forename><surname>Chhugani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nadathur</forename><surname>Satish</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Sedlar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anthony</forename><forename type="middle">D</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Kaldewey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Victor</forename><forename type="middle">W</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Scott</forename><forename type="middle">A</forename><surname>Brandt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pradeep</forename><surname>Dubey</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2010">2010. 2010</date>
+			<biblScope unit="volume">53</biblScope>
+			<biblScope unit="page" from="339" to="350" />
+		</imprint>
+	</monogr>
+	<note>KCS + 10 re doing it wrong</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">The Art of Computer Programming</title>
+		<author>
+			<persName><forename type="first">Donald</forename><forename type="middle">E</forename><surname>Knuth</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Sorting and Searching</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<date type="published" when="1998">1998</date>
+			<publisher>Addison Wesley</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Theory and techniques for the design of electronic digital computers</title>
+		<author>
+			<persName><forename type="first">John</forename><surname>Mauchly</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1946">1946</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Optimizing database architecture for the new bottleneck: memory access</title>
+		<author>
+			<persName><forename type="first">Stefan</forename><surname>Manegold</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">A</forename><surname>Boncz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><forename type="middle">L</forename><surname>Kersten</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2000">2000</date>
+			<biblScope unit="page" from="231" to="246" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">C</forename><surname>Mccallum</surname></persName>
+		</author>
+		<ptr target="http://www.jcmit.com/memoryprice.htm" />
+		<title level="m">Memory Prices from 1957 to 2010</title>
+		<imprint>
+			<date type="published" when="2009-07">July 2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Database architecture evolution: mammals flourished long before dinosaurs became extinct</title>
+		<author>
+			<persName><forename type="first">Stefan</forename><surname>Manegold</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><forename type="middle">L</forename><surname>Kersten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Boncz</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">VLDB</title>
+		<imprint>
+			<biblScope unit="page" from="1648" to="1653" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Efficient hash probes on modern processors</title>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">A</forename><surname>Ross</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Data Engineering, 2007. ICDE 2007. IEEE 23rd International Conference on</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2007">2007</date>
+			<biblScope unit="page" from="1297" to="1301" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Compiled query execution engine using JVM</title>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Rao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hamid</forename><surname>Pirahesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Mohan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guy</forename><surname>Lohman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICDE</title>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+			<biblScope unit="page" from="23" to="35" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Cache Conscious Indexing for Decision-Support in Main Memory</title>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Rao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kenneth</forename><forename type="middle">A</forename><surname>Ross</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB</title>
+		<imprint>
+			<date type="published" when="1999">1999</date>
+			<biblScope unit="page" from="78" to="89" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Making B+-trees cache conscious in main memory</title>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Rao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kenneth</forename><forename type="middle">A</forename><surname>Ross</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2000">2000</date>
+			<biblScope unit="page" from="475" to="486" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">k-ary search on modern processors</title>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Schlegel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rainer</forename><surname>Gemulla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wolfgang</forename><surname>Lehner</surname></persName>
+		</author>
+		<editor>DaMoN</editor>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+			<publisher>ACM</publisher>
+			<biblScope unit="page" from="52" to="60" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Differential files: their application to the maintenance of large databases</title>
+		<author>
+			<persName><forename type="first">Dennis</forename><forename type="middle">G</forename><surname>Severance</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guy</forename><forename type="middle">M</forename><surname>Lohman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Database Systems</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="256" to="267" />
+			<date type="published" when="1976">1976</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">The end of an architectural era (it&apos;s time for a complete rewrite)</title>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Stonebraker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Madden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">J</forename><surname>Abadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stavros</forename><surname>Harizopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nabil</forename><surname>Hachem</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pat</forename><surname>Helland</surname></persName>
+		</author>
+		<idno>SMA + 07</idno>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB</title>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+			<biblScope unit="page" from="1150" to="1160" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">Use the index, luke! -a guide to database performance</title>
+		<author>
+			<persName><forename type="first">Markus</forename><surname>Winand</surname></persName>
+		</author>
+		<ptr target="http://use-the-index-luke.com/" />
+		<imprint>
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Implementing database operations using SIMD instructions</title>
+		<author>
+			<persName><forename type="first">Jingren</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kenneth</forename><forename type="middle">A</forename><surname>Ross</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD</title>
+		<meeting><address><addrLine>New York, NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2002">2002</date>
+			<biblScope unit="page" from="145" to="156" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Buffering database operations for enhanced instruction cache performance</title>
+		<author>
+			<persName><forename type="first">Jingren</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kenneth</forename><forename type="middle">A</forename><surname>Ross</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2004">2004</date>
+			<biblScope unit="page" from="191" to="202" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

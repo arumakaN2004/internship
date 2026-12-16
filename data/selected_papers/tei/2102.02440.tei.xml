@@ -1,0 +1,1839 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Online Sketch-based Query Optimization</title>
+				<funder ref="#_VfVuvt9">
+					<orgName type="full">National Science Foundation</orgName>
+					<orgName type="abbreviated">NSF</orgName>
+				</funder>
+				<funder ref="#_JFt2NKT">
+					<orgName type="full">U.S. Department of Energy</orgName>
+				</funder>
+				<funder ref="#_nzKxbZB">
+					<orgName type="full">unknown</orgName>
+				</funder>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2021-02">February 2021</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Yesdaulet</forename><surname>Izenov</surname></persName>
+							<email>yizenov@ucmerced.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of California Merced</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Asoke</forename><surname>Datta</surname></persName>
+							<email>adatta2@ucmerced.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of California Merced</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Florin</forename><surname>Rusu</surname></persName>
+							<email>frusu@ucmerced.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of California Merced</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Jun</forename><forename type="middle">Hyung</forename><surname>Shin</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of California Merced</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Online Sketch-based Query Optimization</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2021-02">February 2021</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">1CB13C768CC4BD2B93DDD29C9DDFB162</idno>
+					<idno type="arXiv">arXiv:2102.02440v1[cs.DB]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:56+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Cost-based query optimization remains a critical task in relational databases even after decades of research and industrial development. Query optimizers rely on a large range of statistical synopses -including attribute-level histograms and table-level samples -for accurate cardinality estimation. As the complexity of selection predicates and the number of join predicates increase, two problems arise. First, statistics cannot be incrementally composed to effectively estimate the cost of the sub-plans generated in plan enumeration. Second, small errors are propagated exponentially through join operators, which can lead to severely sub-optimal plans.</p><p>In this paper, we introduce COMPASS, a novel query optimization paradigm for in-memory databases based on a single type of statistics-Fast-AGMS sketches. In COMPASS, query optimization and execution are intertwined. Selection predicates and sketch updates are pushed-down and evaluated online during query optimization. This allows Fast-AGMS sketches to be computed only over the relevant tuples-which enhances cardinality estimation accuracy. Plan enumeration is performed over the query join graph by incrementally composing attribute-level sketches-not by building a separate sketch for every sub-plan.</p><p>We prototype COMPASS in MapD -an open-source parallel database -and perform extensive experiments over the complete JOB benchmark. The results prove that COMPASS generates better execution plans -both in terms of cardinality and runtime -compared to four other database systems. Overall, COMPASS achieves a speedup ranging from 1.35X to 11.28X in cumulative query execution time over the considered competitors.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Consider query 6a from the JOB benchmark <ref type="bibr" target="#b29">[30]</ref>: SELECT MIN(k.keyword), MIN(n.name), MIN(t.title) FROM cast info ci, keyword k, movie keyword mk, name n, title t WHERE selection predicates k.keyword = 'marvel-cinematic-universe' AND n.name LIKE '%Downey%Robert%' AND t.production year &gt; 2010 AND join predicates k.id = mk.keyword id AND t.id = mk.movie id AND t.id = ci.movie id AND ci.movie id = mk.movie id AND n.id = ci.person id</p><p>The query has 3 selection predicates -point, subset, and range -and joins 5 tables with 5 join predicates-there is a triangle subquery between tables t, mk, and ci. The corresponding join graph is depicted in Figure <ref type="figure" target="#fig_0">1</ref>. For each join, the graph contains a named edge e1-e5 that connects the tables involved in the join predicate. For example, edge e1 represents the join predicate k.id = mk.keyword id. Figure <ref type="figure" target="#fig_0">1</ref> also includes the execution plans together with their cost -the total cardinality of the intermediate results -for COMPASS and the four other databases considered in the paper. Although all the plans are left-deep trees, their cost ranges from 1, 249 to 215 millions tuples. This is entirely due to the statistics used for cardinality estimation. MapD <ref type="bibr">[76]</ref> does not use any statistics, thus its cost is orders of magnitude higher. The plan is determined by sorting the tables in decreasing order of their size-number of tuples. MonetDB <ref type="bibr" target="#b75">[77]</ref> has a rule-based optimizer with minimum support for statistics <ref type="bibr" target="#b18">[19]</ref> which generates a better plan. The reason why both of these systems have primitive optimizers is because they are relatively "young" and are targeted at modern architectures. They try to compensate bad plans with highly-optimized execution engines that make use of extensive in-memory processing supported by massive multithread parallelism and vectorized instructions. However, this approach is clearly limited.</p><p>PostgreSQL <ref type="bibr" target="#b76">[78]</ref> and the industrial-grade DBMS A -name anonymized for legal reasons -are "mature" databases with advanced query optimizers. In order to find the much better plan, they use a large variety of statistics. Histograms, most frequent values, and number of distincts are used to estimate the selectivity of the point predicate on attribute k.keyword and of the range predicate on t.production year. The subset LIKE predicate on n.name is estimated with table-level samples. Estimating join cardinality requires correlated statistics on the join attributes. While such statistics exist, e.g., correlated samples <ref type="bibr" target="#b21">[22,</ref><ref type="bibr" target="#b61">62,</ref><ref type="bibr" target="#b28">29]</ref>, they require the existence of indexes on every join attribute combination, which severely limits their applicability in the case of multi-way joins. As a result, even advanced optimizers rely on crude formulas that assume uniformity, inclusion, and independence-which are likely to produce highly sub-optimal execution plans <ref type="bibr" target="#b27">[28]</ref>. Since implementing and maintaining these many statistics requires considerable effort, it is completely understandable that only mature systems implement them.</p><p>Problem. We investigate how to design a lightweight -yet effective -query optimizer for modern in-memory databases. We have two design principles. First, we aim to capitalize on the highly-parallel execution engine in the query optimization process. Since query execution is already fast, it is challenging to minimize the overhead incurred by the additional optimization. Second, the type and number of synopses included in the optimizer has to be minimal. Our goal is to employ a single type of synopsis built exclusively for single-attributes and without the requirement of additional data structures such as indexes. The challenge is to design a composable -and consistent -synopsis that provides incremental cardinality estimates for the sub-plans generated in plan enumeration.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>COMPASS query optimizer.</head><p>We introduce the online sketch-based COMPASS query optimizer. Fast-AGMS sketches <ref type="bibr" target="#b6">[7]</ref> are the only statistics present in COMPASS. These sketches are a type of correlated synopses for join cardinality estimation <ref type="bibr" target="#b46">[47,</ref><ref type="bibr" target="#b48">49]</ref> that use small space, can be computed efficiently in a single scan over the data, are linearly composable, and -more importantly -have statistically high accuracy. These properties allow for Fast-AGMS sketches to be computed online in COMPASS by leveraging the optimized parallel execution engine in modern databases. This is realized by decomposing query processing into two stages performed before and after the optimization. In the first stage, selection predicates are pushed-down and Fast-AGMS sketches are built concurrently only over the relevant tuples. Sketches are built for each two-way join independently-not for every combination of tables. In the query optimization stage, plan enumeration is performed over the join graph by incrementally composing the corresponding two-way join sketches in order to estimate the cardinality of multi-way joins. The optimal join ordering is finally passed to the execution engine to finalize the query. As shown in Figure <ref type="figure" target="#fig_0">1</ref>, COMPASS identifies a plan as good as PostgreSQL and DBMS A, while relying exclusively on a single synopsis-Fast-AGMS sketches. In addition to the novel query optimization paradigm, we make the following technical contributions: • We present a systematic approach of using sketches for join cardinality estimation in a query optimizer. This includes two-way and multi-way joins. We do this for two types of sketches-AGMS <ref type="bibr" target="#b0">[1]</ref> and Fast-AGMS <ref type="bibr" target="#b6">[7]</ref>.</p><p>Parallel in-memory databases. Database systems for modern computing architectures rely on extensive in-memory processing supported by massive multithread parallelism and vectorized instructions. GPUs represent the pinnacle of such architectures, harboring thousands of SMT threads which execute tens of vectorized SIMD instructions simultaneously. MapD, Ocelot <ref type="bibr" target="#b69">[70]</ref>, CoGaDB <ref type="bibr" target="#b73">[74]</ref>, Kinetica <ref type="bibr" target="#b74">[75]</ref>, and Brytlyt <ref type="bibr" target="#b71">[72]</ref> are a few examples of modern in-memory databases with GPU support. They provide relational algebra operators and pipelines for GPU architectures <ref type="bibr" target="#b15">[16,</ref><ref type="bibr" target="#b3">4,</ref><ref type="bibr" target="#b12">13]</ref> that optimize memory access and bandwidth. This results in considerable performance improvement for certain classes of queries. However, these databases provide only primitive rule-based query optimization-if at all. This limits drastically their applicability to general workloads. In COMPASS, we leverage the optimized execution engine of MapD to build a lightweight -yet accurate and general -query optimizer based on a single type of synopsis.</p><p>Sketches. Sketch synopses <ref type="bibr" target="#b7">[8]</ref> summarize the tuples of a relation as a set of random values. This is accomplished by projecting the domain of the relation on a significantly smaller domain using random functions or seeds. In the case of join attributes, correlation between attributes is maintained by using the same random function. While sketches compute only approximate results with probabilistic guarantees, they satisfy several major requirements of a query optimizer for in-memory databases-single-pass computation, small space, fast update and query time, and linearity:</p><p>• A sketch is built by streaming over the input data and considers each tuple at most once.</p><p>• A basic sketch is composed of a single counter and one or more random seeds-a few bytes. In order to improve accuracy, a standard method is to use multiple independent basic sketch instances. The number of instances is derived from the desired accuracy and confidence levels. In practice, very good accuracy can be achieved with sketches having size in kilobytes.</p><p>• The update of a sketch with a new tuple consists in generating one or more random numbers and adding them to the sketch counter. The answer to a query involves simple arithmetic operations on the sketch. In the case of multiple sketches, both the update and query are applied to all the instances. Overall, update and query time are linearly proportional with the sketch size.</p><p>• A sketch can be computed by partitioning the input relation into multiple parts, building a sketch for every part, and then merging the partial sketches. This mergeable property makes sketches amenable for parallel processing on modern hardware and can result in linear speedups in update and query time <ref type="bibr" target="#b43">[44,</ref><ref type="bibr" target="#b52">53]</ref>. While previous work addresses how to apply sketches to certain cardinality estimation problems that occur in query optimization, COMPASS is a complete query optimizer based exclusively on sketches. In addition to cardinality estimation, we show how to integrate the sketch estimations in plan enumeration. We are not aware of any work that integrates sketches effectively with plan enumeration. This is the main reason why sketches have not been integrated in a query optimizer before. COMPASS solves this problem.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">COMPASS: ONLINE SKETCH-BASED QUERY OPTIMIZATION</head><p>In this section, we provide a high-level description of the COMPASS query optimization paradigm, while the technical details of cardinality estimation, join ordering, and plan enumeration are presented in Section 4, 5, and 6, respectively.</p><p>Workflow. The workflow performed by the COMPASS query optimizer is depicted in Figure <ref type="figure">2</ref>. It consists of a twostep process that requires interaction with the query processor. First, the optimizer extracts the selection predicates and join attributes for every table. A sketch is built for every join attribute while performing the selection query on the base table, and only over the tuples that satisfy the predicate. Figure <ref type="figure">2</ref> shows the procedure for table title which has a range predicate and two join conditions-although both join predicates involve the same attribute t.id, two independent sketches have to be built. COMPASS leverages the high-parallelism of in-memory databases and the mergeable property of sketches to execute this process with minimal overhead. Two additional optimizations can be applied to further reduce the overhead. Sketches for join attributes from tables without selection predicates can be built offline and plugged-in directly. Sketches can be built only over a sample <ref type="bibr" target="#b45">[46]</ref>, which, however, incurs a decrease in accuracy. In the second step of the workflow, plan enumeration is performed by estimating the cardinality of all the sub-plans using the sketches built in the first step. This is possible only because the attribute-level sketches we design are incrementally composable. Otherwise, separate sketches have to be built for every enumerated sub-plan. In our example, there are two sketches on attribute t.id, one for join e2 and one for join e3 in the join graph (Figure <ref type="figure" target="#fig_0">1</ref>). The sketch for e2 is included in all the sub-plans that contain this join attribute-similar for e3. In a sub-plan that includes both e2 and e3, these two sketches are first merged and then used in estimation as before. This process is performed incrementally during plan enumeration. Finally, the optimal plan is submitted for execution together with any materialized intermediates from step one.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Partitioned query execution.</head><p>As shown in Figure <ref type="figure">2</ref>, COMPASS intertwines query optimization and evaluation by partitioning execution into push-down selection (step 1) and join computation (step 3). Query optimization, i.e., join ordering plan enumeration, is performed in-between these two stages. Since plan enumeration and join computation are standard, we focus on push-down selection, where online sketch building is performed. Push-down selection</p><p>SELECT COUNT(*) FROM title AS t WHERE t.production_year &gt; 2010 𝐏𝐮𝐬𝐡-𝐃𝐨𝐰𝐧 𝐒𝐞𝐥𝐞𝐜𝐭𝐢𝐨𝐧 MIN(k.keyword), MIN(n.name), MIN(t.title) cast_info AS , keyword AS , movie_keyword AS , name AS , title AS k.keyword = 'marvel-cinematic-universe' n.name LIKE '%Downey%Robert%' t.production_year &gt; 2010 k.id = mk.keyword_id t.id = mk.movie_id t.id = ci.movie_id ci.movie_id = mk.movie_id n.id = ci.person_id 𝐒𝐄𝐋𝐄𝐂𝐓 𝐅𝐑𝐎𝐌 𝐜𝐢 𝐤 𝐦𝐤 𝐧 𝐭 𝐖𝐇𝐄𝐑𝐄 𝐀𝐍𝐃 𝐀𝐍𝐃 𝐀𝐍𝐃 𝐀𝐍𝐃 𝐀𝐍𝐃 𝐀𝐍𝐃 𝐀𝐍𝐃 Sketch Build t.id (e2) t.id (e3) exact cardinalities sketches materialized intermediates Queries on base tables Optimal plan 𝐏𝐥𝐚𝐧 𝐄𝐧𝐮𝐦𝐞𝐫𝐚𝐭𝐢𝐨𝐧 𝑛 ⋈ 𝑚𝑘 𝑐𝑖 ⋈ ⋈ ⋈ 𝑘 𝑡 QUERY PROCESSOR 𝐜𝐢 𝐭 𝐧 𝐤 𝐦𝐤 𝐂𝐚𝐫𝐝𝐢𝐧𝐚𝐥𝐢𝐭𝐲 𝐄𝐬𝐭𝐢𝐦𝐚𝐭𝐢𝐨𝐧 computes the exact selectivity cardinalities for all the base tables that have selections. This is similar to the ESC approach introduced in <ref type="bibr" target="#b50">[51]</ref>. However, in addition to predicate evaluation, COMPASS also builds sketches for every join attribute in the table by piggybacking on the same traversal-sketch building is performed during the selection. Notice that this works both for sequential and index scans. It is important to emphasize that only the tuples that satisfy the predicate are included in the sketch, which increases their accuracy significantly. Moreover, the sketch update overhead is kept to the minimum necessary. While the exact cardinalities and sketches are always materialized due to their reduced size and role in optimization, the decision to materialize the selection output -the intermediate result -depends on its size. COMPASS follows the same approach as in <ref type="bibr" target="#b50">[51]</ref>. If the intermediate size is smaller than a threshold, it is materialized. Otherwise, it is not, since the space reduction does not compensate for the access time reduction. Notice, though, that, even when intermediates are not materialized, sketches still contain only the relevant tuples for join cardinality estimation.</p><p>While the idea of partitioned query execution for XML processing is introduced in ROX <ref type="bibr" target="#b21">[22]</ref>, the COMPASS approach is different in several aspects. First, similar to adaptive query processing <ref type="bibr" target="#b8">[9]</ref>, COMPASS works for relational data and operators. However, COMPASS does not change the plan while the query is executing. This is not necessary because the sketch-based optimization strategy finds better plans in the first place. ROX can decompose a join graph into an arbitrary number of stages, each of which requiring materialization. COMPASS, on the other hand, splits execution in exactly two stages and intermediate result materialization is only optional. The reason ROX requires materialization is because it uses chain sampling to estimate cardinalities. In order to provide acceptable accuracy, samples have to be extracted from the most recent intermediate results-not the base tables. Moreover, ROX chain sampling requires indexes on all the join attributes to guarantee a minimum sample size. This is a stringent constraint hardly satisfied in most real-world databases. Sketches, on the other hand, do not impose any constraints. Lastly, due to its incremental greedy exploration of the join order space, ROX considers only a limited number of plans-possibly sub-optimal. In COMPASS, plan enumeration is performed at once after push-down selection and can cover any portion of the join space. This can be achieved with the base table sketches which can be composed without the risk to become empty-the case for chain sampling.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Plan enumeration.</head><p>The join attribute-level sketches computed during push-down selection can be composed to estimate the cardinality of any valid join order -excluding cross products -generated during plan enumeration. In most cases, cross products are ignored by join enumeration algorithms anyway <ref type="bibr" target="#b28">[29]</ref>. As shown in Section 5, sketch composition consists of two stages. First, the sketches of all the relevant join attributes in a table are merged together. An attribute is relevant for a partial join order if its join is part of the order. Second, the sketches across tables are combined to estimate the cardinality of the join order. Since the overall composition consists only of arithmetic operations, sketches can be integrated into any enumeration algorithm-exhaustive, bushy, or left-deep. Essentially, sketches can readily replace the standard join cardinality estimation formula based on table and join attribute distinct cardinality <ref type="bibr" target="#b13">[14]</ref>. However, since sketches capture the correlation between join attributes and do not make the independence and containment assumptions, their accuracy is expected to be better.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Sketches vs. other synopses.</head><p>The decision to exclusively use sketches in COMPASS may seem questionable given that sketches are designed for specific stream processing tasks, while traditional databases support generic batchoriented execution. To put it differently, there is a specific sketch for every streaming query, while synopses are for the entire database. To achieve generality, COMPASS has to build a set of sketches for every query-except base tables without predicates. However, this is done concurrently with push-down selection and is highly-parallel, resulting in low overhead (Section 7). As a result, sketches do not require any maintenance under modification operations since they are built on the current data. This is not possible for any of the other database synopses. The benefit of having query-specific synopses is also exploited in <ref type="bibr" target="#b28">[29]</ref>, where index-based join sampling -a variation of ROX chain sampling <ref type="bibr" target="#b21">[22]</ref> -is introduced. Index-based join sampling is performed during the plan enumeration of every query under the corresponding selection predicates. Since the sample size -both minimum and maximum -is carefully controlled, index-based join sampling has improved memory usage and accuracy because it avoids empty results. Compared to sketches, though, this sampling strategy has two serious shortcomings. First, it requires the existence of an index and complete frequency distribution on every join attribute. Sketches require nothing beyond the data. Second, the estimation of every join cardinality requires separate sampling from each of the involved tables. Since this process is time-consuming, plan enumeration is performed bottom-up -or breadth-first -in a limited time budget. Sketches can be composed incrementally in any order, without the need to access the data.</p><p>The other types of synopses -histograms and distinct cardinality -are not query-specific. Thus, they do not incur any creation overhead during optimization. To estimate join cardinality, the attribute-level instances of these synopses are composed by simple arithmetic operations <ref type="bibr" target="#b49">[50,</ref><ref type="bibr" target="#b13">14]</ref>. However, due to the strong assumptions -uniformity, independence, inclusion, ad-hoc constants -made by these operations, the estimates can be highly-inaccurate. Sketches do not make any of these assumptions because they capture correlations by design. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">SKETCH CARDINALITY ESTIMATION</head><p>In this section, we present how the class of AGMS sketches are applied for estimating the cardinality of complex queries involving selection predicates and multi-way joins. We organize the presentation around the original AGMS sketches <ref type="bibr" target="#b0">[1]</ref> which have known solutions to these problems. However, AGMS sketches are too inefficient to be accurate and cannot be integrated in query plan enumeration. This leads us to the Fast-AGMS sketches <ref type="bibr" target="#b6">[7]</ref> which are asymptotically more efficient and have been shown to be statistically more accurate <ref type="bibr" target="#b46">[47,</ref><ref type="bibr" target="#b48">49]</ref>. However, Fast-AGMS sketches are limited to estimating two-way join cardinality. Our main contributions are to extend Fast-AGMS sketches to multi-way joins and to effectively integrate them in query plan enumeration.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">AGMS Sketches</head><p>The basic AGMS sketch of an attribute from a relation consists of a single random value sk that summarizes the values of the attribute across all the tuples in the relation. For example, all the values of attribute id from table keyword can be summarized by a sketch sk(k.id) computed as sk(k.id) = t∈k ξ (t.id), where ξ is a family of {+1, -1} random variables that are 4-wise independent. Essentially, a random value of either +1 or -1 is associated to each point in the domain of attribute k.id. Then, the corresponding random value is added to the sketch sk(k.id) -initialized to 0 -for each tuple t in table keyword. Intuitively, the more frequent a value is, the more is "pulling" the sketch to its frequency. Since all the tuples are combined in the same sketch sk(k.id), they are conflicting and the output can be far away from the frequency of each single tuple. This is where the 4-wise independence property of ξ is important. It guarantees that for any group of at most 4 different values of attribute k.id, the product of their corresponding ξ values is 0 on expectation-they cancel out. This, in turn, allows for each individual attribute value frequency to be unbiasedly estimated by multiplying the sketch with the corresponding ξ random value. For example, the frequency of k.id = 5 is estimated by the product sk(k.id) • ξ(5).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.1">Two-Way Join Cardinality Estimation</head><p>Consider the join e1 between tables keyword and movie keyword with predicate k.id = mk.keyword id (Figure <ref type="figure" target="#fig_0">1</ref>). The cardinality of this join operator can be estimated with two AGMS sketches sk(k.id) and sk(mk.keyword id) built on the join attributes. The requirement is that these sketches share the same family ξ of random variables-ξ e1 is associated with edge e1. ξ e1 guarantees that join keys with the same value are assigned the same {+1, -1} random value-they are correlated. The basic AGMS estimator is the product of sk(k.id) and sk(mk.keyword id):</p><formula xml:id="formula_0">Est (|e1|) = sk(k.id) • sk(mk.keyword id) = x∈k y∈mk ξ e1 (x.id) • ξ e1 (y.keyword id)</formula><p>Due to the 4-wise independence property of ξ e1 , this estimator is unbiased-its expectation equals the true |e1| cardinality. However, its variance is high-it has poor accuracy. This is expected since a full table with any number of tuples is summarized as a single number. The standard technique to improve accuracy is to build multiple independent basic sketch estimators. This is achieved by using independent families of random variables ξ e1 . It is theoretically proven that, in order to obtain an estimator with relative error at most with confidence δ, O 1/ 2 log (1/δ) basic sketches are necessary. As shown in Figure <ref type="figure" target="#fig_2">3</ref>, they are grouped into a matrix of r rows and b columns. Then, the final AGMS estimator is obtained by averaging the b instances in each row and taking the median over the resulting r averages. In summary, an AGMS sketch has Ω(r • b) update and query time, and its space usage is also Ω(r • b). This assumes that the random number generators ξ have small seeds and produce their values fast-aspects that require careful implementation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.2">Multi-Way Join Cardinality Estimation</head><p>We show how to extend AGMS sketches to multi-way join cardinality estimation. For this we add the join e2 between movie keyword and title to e1 and aim to estimate the cardinality of this 3-table query. Following the approach for two-way joins, a family of sketches is built for edge e2 on attributes mk.movie id and t.id, respectively. These sketches share their own family ξ e2 of random variables. Since two attributes from mkkeyword id and movie idparticipate in join operators with other tables, we have to preserve their tuple connection. This is achieved by creating a single composed sketch sk(mk.k id, mk.m id) instead of separate sketches for each attribute <ref type="bibr" target="#b10">[11]</ref>. The value of sk(mk.k id, mk.m id) is computed as: sk(mk.k id,mk.m id) = t∈mk ξ e1 (t.k id) • ξ e2 (t.m id)</p><p>where the product of the two random variables is added to the sketch. The cardinality estimator is defined as the product of three sketches in this case:</p><formula xml:id="formula_1">Est (|e1 ∪ e2|) = sk(k.id)•sk(mk.k id,mk.m id)•sk(t.id) = x∈k y∈mk z∈t ξ e1 (x.id) • ξ e1 (y.k id) • ξ e2 (y.m id) • ξ e2 (z.id)</formula><p>As long as the families ξ e1 and ξ e2 are independent, this estimator is unbiased. However, its variance can be exponentially worse than that of the two-way join estimator-which makes sense, given the additional degree of randomness. Thus, to achieve the same accuracy, a considerably larger number of basic sketches are required.</p><p>This strategy can be generalized to complex queries involving any number of tables and join predicates. A sketch is built for every table. Independent random families ξ are used for every join predicate. The sketch corresponding to a table is updated with the product of all the ξ families incident to it, applied to the corresponding join attribute. In the case of our example query JOB 6a with 5 tables and 5 join predicates (Figure <ref type="figure" target="#fig_2">3</ref>), there are 5 sketches and 5 families ξ. The sketch sk mk for table mk is updated with the product ξ e1 (k id) • ξ e2 (m id) • ξ e4 (m id) which includes a factor for each of the three join predicates. The unbiased cardinality estimator is the product of the 5 sketches sk k • sk mk • sk t • sk ci • sk n . For the same number of basic sketches r • b as in the case of the |e1| join, the accuracy of the |e1 ∪ e2 ∪ e3 ∪ e4 ∪ e5| join can be exponentially worse.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.3">Selection Cardinality Estimation</head><p>Query JOB 6a contains 3 selection predicates-point on k, subset on n, and range on t. These have to be accounted for when estimating the overall query cardinality. AGMS sketches can handle selection predicates as long as the domain of the attribute is discrete-which is the case for the fixed-size data types in databases. The idea is to express the selection as a join predicate between the table and the domain of the selection attribute <ref type="bibr" target="#b44">[45,</ref><ref type="bibr" target="#b47">48]</ref>. Following the twoway join approach, a sketch is built on the selection attribute over all the tuples in the table. The sketch over the domain -which shares the same random family ξ -summarizes the values in the domain which satisfy the predicate by adding an entry for each of them to the sketch-for a point predicate, the sketch includes only the ξ value corresponding to the constant in the predicate; for a range, the ξ values for all points in the range; for a subset, the ξ values for the points in the subset. As long as the number of points is small, these sketches can be computed fast. Moreover, even for ranges, there is a specific fast range-summable random family ξ for which the sketch can be computed in constant time, independent of the range size <ref type="bibr" target="#b44">[45,</ref><ref type="bibr" target="#b47">48]</ref>. In the JOB 6a query depicted in Figure <ref type="figure" target="#fig_2">3</ref>, the sketch update procedure for tables with predicates includes an additional factor corresponding to the selection attribute. For example, the sketch sk k for table keyword is updated with the product ξ e1 (id) • ξ p1 (keyword). Overall, 8 families ξ and 8 sketches are required-the sketches over the domain of the selection attributes are not included in Figure <ref type="figure" target="#fig_2">3</ref>. The final estimator is the product of these 8 sketches. Since this estimator is a multi-way join with a larger number of sketches, its accuracy becomes worse than that of the join sketches only.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.4">Why AGMS Sketches Are Not Practical for Query Optimization?</head><p>As shown, AGMS sketches can be theoretically used to estimate the cardinality of arbitrary complex queries with join and selection predicates. While all the sketches for a table can be built in a single scan, since the update time per AGMS sketch is linear in the sketch size, updating an exponential number of sketches becomes dominant. Moreover, the space requirement for all the sketches is also a problem. These scalability issues hinder the application of AGMS sketches to join order enumeration. However, AGMS sketches suffer from a more serious problem in query optimization-they cannot be incrementally composed. What this means is that a sketch used to estimate a two-way join between two relations cannot be used to estimate a three-way join that includes another relation. The addition of join e2 to e1 in our example illustrates this well. It is not possible to compute the sketch sk(mk.k id, mk.m id) from sketch sk(mk.keyword id). It is not even possible to compute sk(mk.k id, mk.m id) from sk(mk.keyword id) and sk(mk.movie id). The reason is the order of multiplication and addition. The other direction -use sk(mk.k id, mk.m id) instead of sk(mk.keyword id) or sk(mk.movie id) -is also not possible. Thus, in order to support plan enumeration, a separate sketch has to be built for every combination of the join attributes-which is an exponential number. For example, 7 sketches have to be built for both tables mk and ci which participate in 3 join predicates. If we include the attributes that can appear in selection predicates, the number of sketches that has to be built for a table can become exponential in the number of attributes in the table. While workload information can be used to reduce this number, there is little that can be done for tables that join with several other tables on different attributes. Practically, AGMS sketches cannot achieve the goal of having synopses only for single attributes. </p><formula xml:id="formula_2">𝜎(𝑡. year) t.id 𝑤 1 𝑤 2 𝑤 𝑡 k.id k.keyword 𝑥 1 xk 1 𝑥 2 xk 2 … … 𝑥 𝑘 xk 𝑘 mk.keyword_id mk.movie_id 𝑦 1 𝑧 1 𝑦 2 𝑧 2 … … 𝑦 𝑚 𝑧 𝑚 𝜎(𝑘. keyword) ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ ℎ 𝑒1 1 ℎ 𝑒1 2 ⋮ ℎ 𝑒1 𝑟 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×1 ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ ℎ 𝑒2 1 ℎ 𝑒2 2 ⋮ ℎ 𝑒2 𝑟 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×1 k.id 𝑥 2 𝑥 𝑘 ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ 𝜉 𝑒1 1 𝜉 𝑒1 2 ⋮ 𝜉 𝑒1 𝑟 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×1 ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ 𝜉 𝑒2 1 𝜉 𝑒2 2 ⋮ 𝜉 𝑒2 𝑟 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×1 t.id t.year 𝑤 1 𝑤𝑦 1 𝑤 2 𝑤𝑦 2 … … 𝑤 𝑡 𝑤𝑦 𝑡 ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ 𝑎 1,1 + (𝑥) 𝑎 2, (𝑥) ℎ 𝑒1 2 𝜉 𝑒1 2 ⋮ 𝑎 𝑟,1 𝑎 1,2 𝑎 2,2 ⋮ 𝑎 𝑟,2 ⋯ ⋯ ⋱ ⋯ + (𝑥) 𝑎 1, (𝑥) ℎ 𝑒1 1 𝜉 𝑒1 1 𝑎 2,𝑏 ⋮ + (𝑥) 𝑎 𝑟, (𝑥) ℎ 𝑒1 𝑟 𝜉 𝑒1 𝑟 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×𝑏 𝐬𝐤 𝐤.𝐢𝐝 ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ 𝑎 1,1 + (𝑦) 𝑎 2, (𝑦) ℎ 𝑒1 2 𝜉 𝑒1 2 ⋮ 𝑎 𝑟,1 + (𝑦) 𝑎 1, (𝑦) ℎ 𝑒1 1 𝜉 𝑒1 1 𝑎 2,2 ⋮ + (𝑦) 𝑎 𝑟, (𝑦) ℎ 𝑒1 𝑟 𝜉 𝑒1 𝑟 ⋯ ⋯ ⋱ ⋯ 𝑎 1,𝑏 𝑎 2,𝑏 ⋮ 𝑎 𝑟,𝑏 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×𝑏 𝐬𝐤 𝐦𝐤.𝐤𝐞𝐲𝐰𝐨𝐫𝐝_𝐢𝐝 ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ 𝑎 1,1 + (𝑧) 𝑎 2, (𝑧) ℎ 𝑒2 2 𝜉 𝑒2 2 ⋮ 𝑎 𝑟,1 𝑎 1,2 𝑎 2,2 ⋮ 𝑎 𝑟,2 ⋯ ⋯ ⋱ ⋯ + (𝑧) 𝑎 1, (𝑧) ℎ 𝑒2 1 𝜉 𝑒2 1 𝑎 2,𝑏 ⋮ + (𝑧) 𝑎 𝑟, (𝑧) ℎ 𝑒2 𝑟 𝜉 𝑒2 𝑟 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×𝑏 𝐬𝐤 𝐦𝐤.𝐦𝐨𝐯𝐢𝐞_𝐢𝐝 ⊕ ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ 𝑎 1,1 + (𝑤) 𝑎 2, (𝑤) ℎ 𝑒2 2 𝜉 𝑒2 2 ⋮ 𝑎 𝑟,1 + (𝑤) 𝑎 1, (𝑤) ℎ 𝑒2 1 𝜉 𝑒2 1 𝑎 2,2 ⋮ + (𝑤) 𝑎 𝑟, (𝑤) ℎ 𝑒2 𝑟 𝜉 𝑒2 𝑟 ⋯ ⋯ ⋱ ⋯ 𝑎 1,𝑏 𝑎 2,𝑏 ⋮ 𝑎 𝑟,𝑏 ⎞ ⎠ ⎟ ⎟ ⎟ ⎟ ⎟ 𝑟×𝑏 𝐬𝐤 𝐭.𝐢𝐝 ⊕ ⊕ Push-Down Selection Fast-AGMS Sketch ⎛ ⎝ ⎜ ⎜ ⎜ ⎜ ⎜ 𝑠 ⋅ (𝑠 ⊗ 𝑠 ) ⋅ 𝑠 ∑ 𝑏 𝑖=1 𝑘 𝑘.𝑖𝑑 1,𝑖 𝑘 𝑚𝑘.𝑘_𝑖𝑑 1,𝑖 𝑘 𝑚𝑘.𝑚_𝑖𝑑 1,𝑖 𝑘 𝑡 1,𝑖 𝑠 ⋅ (𝑠 ⊗ 𝑠 ) ⋅ 𝑠 ∑ 𝑏 𝑖=1 𝑘 𝑘.𝑖𝑑</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Fast-AGMS Sketches</head><p>Fast-AGMS sketches preserve the (r × b) matrix structure of AGMS sketches. However, they define a complete row of b counters as a basic sketch element (Figure <ref type="figure" target="#fig_3">4</ref>). Only one of these counters is updated for every tuple, thus, a factor b reduction in update time is obtained. The updated counter is chosen by a random hash function h associated with the row. The purpose of h is to spread tuples with different values as evenly as possible-tuples with the same key still end up in the same bucket. On average, a factor b less tuples collide on the same counter, which preserves the frequency of each of them better. Since a full row is a sketch element, a single ξ family of random variables is associated with every row. Thus, a Fast-AGMS sketch with r rows requires only r hash and ξ random functions. The value of a counter j is sk(k.id) j = t∈k,h(t.id)=j ξ (t.id).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.1">Two-Way Join Cardinality Estimation</head><p>In order to estimate join cardinality, the same principle applies-Fast-AGMS sketches are built over the join attributes using the same random functions h and ξ. The hash function h lands identical keys to the same bucket, while ξ gives the same sign. The unbiased estimator for a basic sketch sums up the product of the corresponding buckets:</p><formula xml:id="formula_3">Est (|e1|) = b j=1 sk(k.id) j • sk(mk.keyword id) j</formula><p>Summation is necessary because h partitions the tuples. As for AGMS sketches, the final estimate is obtained by taking the median of the r independent basic sketches. Although the accuracy of Fast-AGMS sketches is asymptotically equal to that of AGMS sketches <ref type="bibr" target="#b6">[7]</ref> in the worst case, it has been shown statistically that Fast-AGMS sketches have considerably better accuracy than any other sketching technique on average <ref type="bibr" target="#b46">[47]</ref>. The combined accuracy and fast update time make Fast-AGMS sketches suitable for query optimization.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.2">Why Fast-AGMS Sketches Are Not Applicable to Query Optimization?</head><p>As far as we know, there is no work that extends Fast-AGMS sketches to multi-way join estimation. The main problem is the requirement to have independent hash functions h e1 and h e2 for the two join attributes. These functions allocate the attributes to different buckets, which means that the tuple is added to the sketch twice. Moreover, the relationship between attributes is lost. Since sketch-based selectivity estimation is also reduced to a join between the selection attribute and its domain, this implies that Fast-AGMS sketches cannot be used to estimate the cardinality of two-way joins with predicates. In fact, computing optimally the Fast-AGMS sketch of the domain of a range predicate does not have a solution. This is because there is no order relationship between the hash values of adjacent points in the domain. Due to these limitations, Fast-AGMS sketches have not been used in query optimization before. COMPASS introduces Fast-AGMS extensions for multi-way joins and solves the selectivity issue by pushing-down predicates during query optimization, and adding only the relevant tuples to the sketch.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">FAST-AGMS SKETCH MULTI-WAY JOIN ESTIMATION</head><p>We present two strategies to extend Fast-AGMS sketches to multi-way join cardinality estimation. The first strategy -sketch partitioning -is a theoretically sound estimator for a given multi-way join. Its limitation is that it cannot be composed/decomposed, thus, it is not scalable for plan enumeration. The second strategy -sketch merging -addresses the scalability issue by incrementally creating multi-way sketches from two-way sketches. Although this is done heuristically for a certain multi-way join taken separately, all the multi-way joins with a given size are equally impacted. We show empirically that this property is a good surrogate for accuracy -which is much harder to consistently achieve -in join order enumeration.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Sketch Partitioning</head><p>The idea of sketch partitioning is to reorganize the b buckets of the elementary sketch into a (b 1 × b 2 ) 2-D matrixas done in <ref type="bibr" target="#b4">[5]</ref> for frequency sketches. h e1 hashes a tuple mk(k id, m id) to one of the b 1 rows, while h e2 hashes to one of the b 2 columns. Then, only the counter at indices h e1 (k id), h e2 (m id) is updated with the product ξ e1 (k id) • ξ e2 (m id). This process is depicted in Figure <ref type="figure" target="#fig_4">5</ref>. For example, tuple (6,3) in mk adds 1 to the counter <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b0">1]</ref>. h e1 guarantees that all the tuples with k id = 6 are hashed to row 2, while h e2 sends tuples with m id = 3 to column 1. Conflicts happen only when the output of both hash functions is identical. Given the quadratic number of buckets compared to the sketch for a single attribute -while the number of tuples is the same -conflicts are less frequent. The cardinality estimate for the 3-table join k mk t is obtained by summing up all the entries in the matrix resulted after the scalar multiplication between sk(k.id) and every row in sk part (mk), followed by the scalar multiplication between the transpose of sk(t.id) and every column in sk part (mk). This can be written as: <ref type="formula">1 1 1 4 4 8 9 2 6 2   1 2 7 5 7 6 9 1 3</ref>9 0 1 3 4 5 8 9 13 1 2 3 4 5 6 k.id t.id (k.id) (t.id) (mk.keyword_id) (mk.movie_id)</p><formula xml:id="formula_4">Est (|e1 ∪ e2|) = 0≤i&lt;b1 0≤j&lt;b2 sk k [i] • sk part (mk)[i, j] • sk t [j] 0 1 2 3 1 2 0 -1 mk.keyword_id mk.movie_id 0 1 2 3 -2 1 1 0 1 0 1 2 3 3 2 -1 0 0 1 2 3 -2 3 0 -1 2</formula><p>( ⊕ ) 1 2 ( ) = %4 ℎ 1 ( ) = ( + 2)%4 ℎ 2 0 1 2 3 0 -1 1 0 -1 1 -1 1 0 2 2 0 1 0 0 3 0 0 0 0 mk.keyword_id mk.movie_id ({1, 4, 5, 6, 8, 13}) = +1 1 ({0, 2, 3, 9}) = -1 1 ({1, 3, 4, 7}) = +1 2 ({2, 5, 6, 9}) = -1 2 Sketch Partitioning Sketch Merging ( ) 0 1 2 3 0 -2 3 0 -1 1 2 2 0 -1 2 -1 -1 0 -1 3 0 0 0 0 mk.keyword_id mk.movie_id It can be shown theoretically that this estimator is unbiased following the same proof as for AGMS sketches in <ref type="bibr" target="#b10">[11]</ref>. Moreover, given the larger size of sketch sk part (mk), its accuracy is expected to be better. This procedure can be generalized to any number of join attributes by partitioning -or replicating -b into the corresponding number of dimensions. For example, a table with 3 joins has a 3-D tensor as its sketch, with one dimension for every join attribute. Thus, there is a polynomial factor increase in the size of the sketch and the estimate computation. This has to be carefully accounted for in the overall memory budget since the likelihood of conflicts varies with the dimensionality of the sketch tensor. The constraint to have the same number of buckets for a join predicate, e.g., sk(k.id) has as many buckets as the number of rows in sk part (mk), makes memory allocation among sketches more complicated than for the 1-D AGMS sketch vectors. Partitioned Fast-AGMS sketches are not scalable for join order enumeration. This is because separate sketches are required for every join. For example, in Figure <ref type="figure" target="#fig_4">5</ref>, the 2-D sketch sk part (mk) is used for the 3-way join k mk t, while the 1-D sketches sk mk1 and sk mk2 are used for the 2-way joins k mk and t mk, respectively. Building and storing these many sketches is impractical in query optimization. One alternative is to build only the sketches for up to k-way joins and use other methods to estimate higher-order join cardinality. This strategy is applied for run-time join samples in <ref type="bibr" target="#b28">[29]</ref>. The drawback is that other statistics are required for the higher-order joins and the interaction between the estimates produced by these statistics and the sketch estimates has to be carefully controlled.</p><p>Our goal is to exclusively use sketches. Intuitively, we want to be able to either generate the 2-D sketch from the 1-D sketches or extract the 1-D sketches from the 2-D sketch. Unfortunately, none of these have a clear solution for Fast-AGMS sketches. The composition of sk mk1 and sk mk2 requires to determine how to combine all the pairs of buckets in the 1-D sketches in order to compute the quadratic number of entries in the 2-D sketch. Since the identity of tuples is lost when they are inserted in the 1-D sketch, it is not possible to recreate the tuple and determine its corresponding 2-D bucket. Moreover, due to conflicts in the ξ random functions, we do not even know how many tuples belong to a 1-D bucket. For example, bucket 1 in sk mk1 is 2 even though 4 tuples are hashed to it. The extraction of a 1-D sketch from the 2-D sketch also does not work because of the ξ variables. Specifically, the update by the product ξ e1 • ξ e2 makes it impossible to retrieve the value of a 1-D bucket by summing up the corresponding 2-D buckets. For example, the value of bucket 0 in sk mk1 is not the sum of the buckets in row 0 of sketch sk part (mk). This property is true only for hash-based sketches <ref type="bibr" target="#b4">[5]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Sketch Merging</head><p>We introduce the sketch merging heuristic as a lightweight method to compose two-way join Fast-AGMS sketches in order to estimate the cardinality of multi-way joins. The procedure works as follows. We build sketches for every two-way join predicate independently, as shown in Figure <ref type="figure" target="#fig_4">5</ref>. The number of sketches corresponding to a table is equal to the number of joins it participates in. For example, tables k and t have one sketch, while mk has two sketches. We estimate any join combination generated during plan enumeration using only these sketches. The two-way joins k mk and t mk are estimated optimally with the sketch pairs (sk k , sk mk1 ) and (sk t , sk mk2 ), respectively. These are the most accurate sketch estimates we can get. For the 3-way join k mk t, we create a merged sketch sk merge (mk) = sk mk1 ⊕ sk mk2 from the two 2-way join sketches on demand during plan enumeration. This merged sketch approximates the partitioned sketch sk part (mk) computed with the same random functions, without accessing the tuples. A bucket [i, j] in sk merge is set to the value having the minimum absolute magnitude among the corresponding [i] and [j] buckets in the two basic sketches:</p><formula xml:id="formula_5">sk merge [i, j] = sk mk1 [i], if |sk mk1 [i]| ≤ |sk mk2 [j]| sk mk2 [j], if |sk mk1 [i]| &gt; |sk mk2 [j]|</formula><p>For the example in Figure <ref type="figure" target="#fig_4">5</ref>, bucket [0, 0] is set to -2 because |3| &gt; |-2|, while bucket [0, 2] to 0 because |0| &lt; |3|. The reason for this merge procedure is multifolded. The interaction between the random functions ξ is considered -albeit not through a direct multiplication -by preserving the sign of the value in the basic sketch. The absolute magnitude corresponds to the maximum number of tuples with a given join key that are hashed to the bucket-assuming no conflicts. These tuples are partitioned across the buckets of the other join key. The minimum is chosen because this is the maximum number of tuples that can have identical values for both join keys when considered together. However, this is an overestimate because the exact tuple pairing is lost. This can be seen when comparing the magnitude of the values in the two 2-D sketches in Figure <ref type="figure" target="#fig_4">5</ref>. In fact, sketch merging is likely to always overestimate join cardinality.</p><p>The only caveat is the interaction between the ξ functions. Sketch merging can be generalized to any number of joins by applying the procedure iteratively. Moreover, (n+1)-D sketches can be derived incrementally from n-D sketches in a single step-without the need to always start from the basic sketches. This property can be exploited to speed up the computation and reduce memory usage in bottom-up plan enumeration since only the highest dimensional sketches have to be maintained. An even more important property of sketch merging is that it is consistent in how it handles the multi-way joins with the same number of predicates. Specifically, all these joins rely on the same basic sketches and the same assumptions for merging. Thus, it is likely that these estimates exhibit similar accuracy behavior-same type of errors for equal join size. In order to verify this claim, we depict the accuracy of sketch merging for the JOB queries in Figure <ref type="figure" target="#fig_5">6</ref>. We use two measures to quantify accuracy. The first is the ratio between the sketch estimate and the true cardinality for all the enumerated sub-plans having at most ten joins (Figure <ref type="figure" target="#fig_5">6a</ref>). We observe that the median ratio is within a factor of 10 for up to six joins, which is better than any previous practical results <ref type="bibr" target="#b28">[29]</ref>. For a larger number of joins, sketch merging generates underestimates systematically. In previous results <ref type="bibr" target="#b29">[30]</ref>, this behavior occurs starting from 3-way joins. The second measure is the normalized L1 distance <ref type="bibr" target="#b70">[71]</ref> between the permutation generated by sketch merging and the correct join order. Given n sub-plans of the same size, the correct order C is obtained by sorting them in increasing order of their cardinality. The permutation corresponding to sketch merging S is obtained by sorting the sub-plans based on the sketch estimates. The L1 distance is defined as n i=1 |S i -C i |, the sum of the differences between the position in the permutation and the correct order. For example, the L1 distance for the 4-way joins in query JOB 6a (Table <ref type="table" target="#tab_0">1</ref>) is 0 + 1 + 1 = 2. The normalized L1 distance -we divide the distance by the number of sub-plans in the query -is depicted in Figure <ref type="figure" target="#fig_5">6b</ref>. The closer the distance is to zero, the more similar is the permutation to the correct order. For reference, we plot the line corresponding to the maximum L1 distance. The join orders generated by sketch merging have an L1 distance that is significantly below the maximum. In particular, for 2-way join sub-plans, the distance is almost zero, while for sub-plans with more joins, the distance is constantly below 10. This confirms that sketch merging selects orders that are close to optimal most of the time.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">FAST-AGMS SKETCH JOIN ORDER ENUMERATION</head><p>In this section, we present how merged Fast-AGMS sketches are integrated into a novel plan enumeration algorithm we introduce in this work. It is important to emphasize that -due to the proposed generalization to multi-way joins -Fast-AGMS sketches can be embedded into any enumeration algorithm. According to the investigation of different join order enumeration algorithms performed in <ref type="bibr" target="#b29">[30,</ref><ref type="bibr" target="#b27">28]</ref>, plan enumeration is not the most critical component of a query optimizer-it has a relatively small impact on plan quality compared to cardinality estimation accuracy. This confirms the approach taken by many query optimizers <ref type="bibr" target="#b76">[78,</ref><ref type="bibr" target="#b75">77]</ref> that consider only a plan subset -left-or right-deep plans, which are a permutation of the query tables. We follow a similar approach and introduce an heuristic plan enumeration algorithm that allows us to explore the overall impact of merged Fast-AGMS sketches. Although this algorithm borrows ideas from previous work <ref type="bibr" target="#b51">[52]</ref>, we argue that it is original in the presented form.</p><p>COMPASS uses the join graph (Figure <ref type="figure" target="#fig_0">1</ref>) in plan enumeration. This guarantees that only valid join order plans are considered and cross products are ignored. Plan enumeration becomes a graph traversal problem. We design a depth-first search (DFS) traversal algorithm (Algorithm 1) that enumerates left-deep plans following the edges in the join graph. This is achieved by considering all the vertices as the source of DFS and backtracking whenever a complete plan is reached (line 26). The number of plans explored from a source vertex is controlled by a user-defined parameter max plans (line 25) that plays a similar role to the timeout used to confine the plan search space in <ref type="bibr" target="#b28">[29]</ref>. However, our algorithm does not require bottom-up plan enumeration since sketches can be merged and combined in any order. The max plans parameter also allows the plan search to restart from other sources in the presence of high-degree vertices and cycles-instead of getting locked on the initial selections. On a continuum spectrum that Algorithm 1 Fast-AGMS Sketch Join Order Enumeration 1: Let G = (V, E) be the join graph 2: Let C be the join order set, initially ∅ 3: Let p be the number of complete plans, initially 0 4: Let min cost be the minimum cost, initially ∞ 5: Let max plans be the maximum threshold of plans enumerated from a source vertex 6: procedure PLAN ENUMERATION(G) 7:</p><p>Let S be the set of vertices V sorted in increasing order of function f that combines table cardinality with the degree of v in G:</p><formula xml:id="formula_6">f (v) = α • cardinality(v) max{cardinality(u),∀u∈V } + β • deg(v)</formula><p>max{deg(u),∀u∈V } , where α and β are user-defined constants 8:</p><p>for each vertex v ∈ S do Recursive enumeration in increasing order of the join cardinality estimates 29:</p><p>Let L be the set of vertices v / ∈ C that are adjacent to a vertex u ∈ C 30:</p><p>for each vertex v ∈ L do  end for 37: end procedure has left-deep greedy search at one extreme and exhaustive enumeration at the other <ref type="bibr" target="#b13">[14]</ref>, the proposed algorithm can be configured anywhere in-between by controlling the value of parameter max plans. When a single plan is enumerated from every vertex, we obtain left-deep ordering. This is achieved by selecting the vertex v that has the smallest cardinality when appended to the current plan in line 35. When all the plans are enumerated from every vertex -set max plans = ∞ -we obtain exhaustive enumeration. The tradeoff between these two alternatives is evident-number of explored plans vs. enumeration overhead. Since sketch merging and estimation are fast operations amenable to parallelization, the overhead is small-see the experiments in Section 7. Thus, max plans values larger than 1 are amenable-max plans is set by default to 10. This allows for a more comprehensive exploration of the join order space compared to alternative synopses that incur higher overhead <ref type="bibr" target="#b21">[22,</ref><ref type="bibr" target="#b28">29]</ref>.</p><p>We design two heuristics that control the order in which the plan space is explored and the depth of exploring sub-optimal plans. First, we sort the vertices according to a normalized cost function f (v) that combines vertex cardinality and the number of join predicates the vertex participates in (line 7). The configurable weights α and β control the relative importance of these factors. They are set by default to 0.5, which assigns equal weight to each factor. DFS Traversal is invoked from the source vertices in increasing order of cost f (v). The intuition is to generate sub-plans with small cardinalities and limited orders as early as possible in the enumeration-get the left-deep plan corresponding to max plans = 1 first. The second heuristic is early pruning of sub-optimal plans (line 17). Whenever the cost of a sub-plan exceeds the minimum cost, we backtrack to a sub-plan that can still become optimal.</p><p>Fast-AGMS sketch cardinality estimation is invoked for every enumerated sub-plan (line 14) and to decide the order in which vertices are explored (line 31)-while the call on line 14 can be eliminated, we keep it for clarity. The Fast-AGMS Estimate function performs sketch merging and estimation only for the joins included in the subplan. In order to avoid recomputation, the estimates are cached. Alternatively, the merged sketches corresponding to join subsets a table is involved in and the product of the basic sketches corresponding to a sub-plan can also be cached. They provide different levels of reuse and computation to generate the estimate. Caching the estimate provides the least reuse, while caching merged sketches and products allows for incremental estimate evaluation. In our implementation, we settle for a combined solution in which all the estimates, and merged sketches and products of up to three sketches are cached. This insures that the estimate corresponding to any sub-plan is computed only once and allows for incremental extension of the core sub-plans. It is important to emphasize that the input to Fast-AGMS Estimate is always represented only by the sketches corresponding to the two-way joins.</p><p>We illustrate how the plan enumeration algorithm works for query JOB 6a based on the join graph in Figure <ref type="figure" target="#fig_0">1</ref> and the join cardinality estimates in Table <ref type="table" target="#tab_0">1</ref>. The five vertices are sorted in the order n -k -t -mk -ci based on function f (v) applied on the tables resulted after selection push-down. mk and ci are the last two because they have the largest degree and cardinality-and have no selection predicates. k and n come before t because they have a smaller degree. Although n has an order of magnitude more tuples than k, the predicate on n is very selective and outputs a smaller cardinality. The degree being the same, n is first in the order. Thus, DFS Traversal is performed with n as the first source. The first enumerated plan is n -ci -t -mk -k and its estimated cost is ≈ 18M . While a left-deep plan search finishes the enumeration at this point, our algorithm backtracks and explores alternative planswe set max plans = 2 in this case. The other plan enumerated from n is n -ci -mk -k -t which has an estimated cost of ≈ 1.5M . This is the optimal plan from n. Since the number p of explored plans from n reaches the value of max plans, in the next step, DFS Traversal is performed from k. The first plan enumerated from k is k -mk -t -ci which is pruned early because its partial cost of ≈ 6.5M is larger than the complete minimum cost of ≈ 1.5M . The next plan k -mk -ci -n -t has an estimated cost of only ≈ 0.7M and becomes the optimal plan up to this point-in fact, it is the optimal plan identified by COMPASS (Figure <ref type="figure" target="#fig_0">1</ref>). The third -and final -plan considered from k is k -mk -ci -t. This plan is pruned early. Notice that the enumeration terminates without reaching the maximum number of allowed plans. The enumeration starting from t does not proceed beyond its immediate neighbors because of the large cardinality estimates. The only complete plan enumerated from mk is mk -k -ci -n -t which has the same cost as the minimal cost plan-they are equivalent. All the plans starting from ci are pruned early. The left-deep plan identified by PostgreSQL and DBMS A is k -mk -t -ci -n (Figure <ref type="figure" target="#fig_0">1</ref>). Although this plan has a slightly lower cost, it is not enumerated by our algorithm. The reason is the large sketch estimate for the join k mk t ci which stops the enumeration early. While this estimate is inaccurate, the more thorough plan space exploration allows our algorithm to identify an alternative plan with a cost almost identical. We point out that if we apply the same greedy strategy as in left-deep plan search using the sketch estimates in Table <ref type="table" target="#tab_0">1</ref>, we would get the same optimal plan as PostgreSQL and DBMS A. This is because, once we reach the sub-plan k -mk -t, the only alternative is to choose ci-there is no backtracking. Thus, left-deep search identifies the plan k -mk -t -ci -n by chance rather than by considering estimates for four-way joins-known to be unreliable for any type of synopses, not only sketches.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">EMPIRICAL EVALUATION</head><p>We perform an extensive experimental study over the complete JOB benchmark <ref type="bibr" target="#b29">[30]</ref> in order to evaluate the performance of COMPASS and compare it against four other database query optimizers (Figure <ref type="figure" target="#fig_0">1</ref>). While our main goal is to determine whether COMPASS is a complete optimizer -which requires an effective integration of cardinality estimation in plan enumeration -we also perform a detailed comparison between Fast-AGMS sketches and several state-of-the-art methods for multi-way join cardinality estimation. Moreover, we assess the impact of the proposed plan enumeration algorithm. To this end, our evaluation investigates the following questions: • What is the quality of the query execution plans generated by COMPASS? We measure plan quality as the total cardinality of the intermediate results since this is independent from specific execution engine optimizations. Moreover, logical optimizers use cardinality information as the main criterion to rank plans.</p><p>• What is the execution time -or runtime -for the COMPASS plans? Since this is highly dependent on the underlying query processing engine, we execute the plans in MapD, PostgreSQL and DBMS A. This allows us to identify the correlation -if there is one -between plan quality and execution time.</p><p>• What is the overall JOB workload runtime? While individual queries allow for localized analysis, the workload execution time measures the reliability of COMPASS. However, due to the high variance in JOB query complexity, this measure alone is not an absolute indicator of the quality of an optimizer.</p><p>• How does COMPASS compare against the pessimistic optimizers that minimize upper bound cardinality, i.e., overestimates? Since the highly-optimized pessimistic plans are shown to be considerably faster than the default Post-greSQL plans <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b17">18]</ref>, we are interested where COMPASS stands on this scale.</p><p>• What is the optimization overhead incurred by sketch merging in plan enumeration? While significantly improving upon sketch partitioning, it is not clear if online sketch merging during push-down selection is fast enough to be practical. We deem COMPASS to be a practical optimizer if it manages to consistently outperform the other databases and also incurs a reduced overhead.</p><p>• How does the accuracy of Fast-AGMS sketch merging compare against state-of-the-art methods for multi-way join cardinality estimation? Previous studies <ref type="bibr" target="#b55">[56,</ref><ref type="bibr" target="#b22">23]</ref> include only AGMS sketches, which are known to be considerably worse than Fast-AGMS for two-way join estimation <ref type="bibr" target="#b46">[47,</ref><ref type="bibr" target="#b48">49]</ref>.</p><p>• How does the plan enumeration algorithm driven by sketch merging compare against standard algorithms? Does the larger search space improve the plan quality compared to the greedy left-deep enumeration? Alternatively, how close (far) is the proposed algorithm to exhaustive enumeration?</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.1">Experimental Setup</head><p>Implementation. We implement COMPASS in MapD (version 3.6.1) <ref type="bibr">[76]</ref>. The source code is publicly available in Github <ref type="bibr" target="#b64">[65]</ref>. MapD has a highly-parallel GPU-accelerated query execution engine. Relational operators are compiled into CUDA kernels that are executed concurrently across the SIMD GPU architecture. In order to reduce data movement, MapD coalesces multiple relational operators into a single CUDA kernel. For joins, this corresponds to a worst-case optimal join algorithm <ref type="bibr" target="#b40">[41]</ref>. The MapD query optimizer, however, is not as sophisticated as its execution engine. It relies on the Calcite SQL compiler <ref type="bibr" target="#b72">[73]</ref> to get a lexicographic -in the order in which the query is written -query execution plan. The join order is computed based on a primitive heuristic that sorts the tables in decreasing order of their cardinality. Moreover, selection predicates are not considered in the optimization. COMPASS brings a principled cost-based optimization procedure to the MapD query optimizer. The COMPASS implementation consists of two modules-a scan operator that integrates Fast-AGMS sketch construction with push-down selection and a lightweight join order enumeration algorithm. For sketch construction, we adapt a publicly available two-way join Fast-AGMS sketch implementation <ref type="bibr" target="#b68">[69]</ref> to the MapD CUDA kernel API. This requires parallelizing both the update and the estimation functions. The scan operator filters only the relevant tuples to be passed to the sketch update. Since separate sketch instances are created for every GPU block warp, this requires an additional merge stage-currently performed on the CPU. The sketches used throughout the experiments have 11 rows of 1023 buckets, for a total of roughly ≈ 11K integers. Assuming 4-byte integers, the memory usage of a sketch is ≈ 45KB. The largest query has 28 joins. With two sketches per join, the maximum memory usage for a query is ≈ 2.5MB (2 • 28 • 45), which is quite small. Depending on the parallelization approach, there can be a sketch instance on every GPU block warp. In our case, the NVIDIA Tesla K80 has 26 block warps, resulting in a total of ≈ 65MB memory usage for the most complex JOB query. The COMPASS plan enumeration algorithm depicted in Algorithm 1 replaces the primitive sorting heuristic from MapD. It determines the optimal plan based on the sketches computed by the scan operator and the configurable enumeration logic. Greedy join enumeration is the default algorithm used throughout experiments.</p><p>Database systems &amp; hardware. The other three databases we use in addition to MapD are PostgreSQL (v.11.5), MonetDB (v.11.33.11), and the commercial DBMS A. PostgreSQL and DBMS A are used as the common ground in all the experiments because of their extensibility. Both of them allow us to inject and execute the join orders computed by the other databases-the CROSS JOIN statement in PostgreSQL and the hints in DBMS A, respectively. We configure PostgreSQL with 2GB memory per operator, 32GB buffer cache size, and we force the optimizer to use dynamic programming in plan enumeration for queries with no more than 18 join predicates. These settings follow prior art <ref type="bibr" target="#b29">[30]</ref>. We use an optimized docker image publicly available for DBMS A, while for MonetDB we keep the default configuration. All the systems run on a Ubuntu 16.04 LTS machine with 56 CPU cores (Intel Xeon E5-2660), 256GB RAM, HDD storage, and an NVIDIA Tesla K80 GPU.</p><p>Dataset and query workload. We perform the experiments on the IMDB dataset <ref type="bibr" target="#b62">[63]</ref> which has been used extensively to evaluate query optimizers <ref type="bibr" target="#b27">[28]</ref> and has become a de-facto standard. The JOB benchmark <ref type="bibr" target="#b67">[68]</ref> defines 113 queries -grouped into 33 families -over the IMDB dataset. These queries vary significantly in their complexity, with the simplest one having 4 joins and the most complex one having 28 joins. This variability manifests itself in</p><p>0.01 0.1 1 10 100 1,000 10,000 0.01 0.1 1 10 100 1,000 10,000 0.01 0.1 1 10 100 1,000 10,000 0.01 0.1 1 10 100 1,000 10,000 MapD MonetDB PgSQL DBMS A 4-9 10-19 20-28 Number of join predicates Cardinality [log] execution times that are highly-different. To compensate for this, we split the queries into three groups and examine each group separately. These groups are based on the number of joins in the query: group1 contains queries with 4-9 joins; group2, 10-19 joins; and group3, 20-28 joins. We organize the results according to these groups.</p><p>Methodology. To quantitatively assess the quality of a join order plan, we use two metrics-intermediate result cardinality and query execution time. The total cardinality of the intermediate results quantifies how many tuples are produced by all the joins in the plan. The lower this number is, the better the plan. This is the primary metric used in logical query optimization to estimate the cost of a plan. However, the actual execution time depends on specific query processing optimizations. Thus, the execution time is not entirely correlated with the cardinality.</p><p>In order to fairly evaluate the join orders produced by every database, we use both PostgreSQL and DBMS A as common ground. First, we run the queries in each database and collect their join plans. Then, we inject these plans into PostgreSQL and DBMS A, respectively, and measure their runtime. Moreover, we execute all the subqueries in the plans to compute the intermediate cardinality. Notice that every system generates its plan independently based on its own algorithm and statistics. PostgreSQL and DBMS A serve as common execution engines for all the plans. This procedure allows for a holistic comparison of the query optimizers-independent of the execution engine.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2">Results</head><p>We present the results of our extensive experimental evaluation, organized based on the investigation questions defined at the beginning of this section. The answers to the questions are summarized after the presentation of the results.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.1">Query-level Analysis</head><p>In this experiment, we compare COMPASS against every other system for each query in the JOB benchmark. We measure both the intermediate result cardinality, as well as the execution time-taken as the median value over 9 runs. The execution plans are obtained by performing the query in each system. These are subsequently injected in PostgreSQL and DBMS A, and executed on the same execution engine. The cardinalities are generated by executing all the subqueries in the plan in the corresponding order-which is done in PostgreSQL. This information is extracted from the individual plans. Figure <ref type="figure" target="#fig_9">7</ref> and 8 depict the results normalized to COMPASS. All the values are divided by the COMPASS results-represented as a horizontal dotted line at position 1 on the y-axis. A point below this line means that the other system has a better result, otherwise, COMPASS performs better. The results are grouped by the number of joins in the JOB queries (x-axis) and separated by two dotted vertical lines.</p><p>MapD. MapD consistently produces execution plans that have cardinality two orders of magnitude or larger than COMPASS. With a few exceptions, all MapD plans are worse. There is one such query -the discontinuity going to zero in the figure -that indeed has cardinality zero and MapD correctly detects it. However, this is only a matter of chance because the first join in the plan -between the largest tables in the query -does not produce any results. The reason for this poor plan quality is the lack of statistics in the MapD query optimizer. Decisions are taken solely based on the full table cardinality-the number of tuples before any selection predicate. Therefore, the resulting plans are highly sub-optimal. While runtime follows cardinality -with many results 100X slower than COMPASS -the correlation between the two is not complete. There are several queries for which the MapD cardinality is considerably worse, while the execution time is similar or better than COMPASS. This is the case for some of the complex queries with 20 or more joins executed in PostgreSQL. In this situation, MapD chooses a large well-connected table early in the plan. This allows it to check many join predicates at the beginning and prune a large number of tuples. On the other hand, COMPASS -and the other systems -start from small tables on the periphery of the join graph and make their way to the highly-connected tables in the center. This strategy produces many staged intermediate results that increase the runtime. While the runtime trend across PgSQL and DBMS A is similar, we observe that queries with 20 or more joins are handled better by DBMS A, while queries with less than 20 joins are faster in PgSQL. This is an indication that DBMS A is better optimized for complex queries. MonetDB. The trend of the cardinality results in MonetDB follows the one in MapD. While the majority of the results are worse than COMPASS, the ratio is smaller than for MapD. This improvement is due to the more advanced rule-based MonetDB query optimizer with limited statistics support. However, compared to the full sketch-based COMPASS, the MonetDB cardinalities are considerably worse-many times an order of magnitude or more. Interestingly enough, though, the corresponding query runtimes fare much better than predicted by the cardinality. With few exceptions, they are always within a factor of 10 -more often less -off of COMPASS. Moreover, they are independent of query complexity and do not exhibit spikes. Overall, the MonetDB runtimes are the most consistent with COM-PASS across both PgSQL and DBMS A. This is because the MonetDB query optimizer finds plans that are executed similarly to COMPASS-albeit they have higher cardinality.</p><p>PostgreSQL. The cardinality results for PostgreSQL -PgSQL in the figure -are the closest to COMPASS among all the systems. This is entirely due to the advanced statistics the PostgreSQL optimizer employs. While mildly better than COMPASS for several queries, PostgreSQL still exhibits spikes that go beyond a factor of 1000X. The reason is the failure to detect correlations between join attributes. Since the plans are optimized for the PostgreSQL execution engine in this case, we expect the runtimes to be optimal. This is indeed the case for queries with less than 20 joins. However, for 20 or more joins, the PostgreSQL runtime is considerably worse compared to COMPASS. This is where the PostgreSQL optimizer drops dynamic programming in plan search. With a few exceptions where there are dramatic spikes that go beyond 100X, the PgSQL plans executed in DBMS A perform as well as or better than in PostgreSQL itself. This is especially true for the complex queries having 20 or more joins. Overall, COMPASS generates more stable plans than PostgreSQL. Although not specifically optimized for it, PostgreSQL executes them as fast -or faster -than its own plans.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>DBMS A.</head><p>The commercial DBMS A produces plans that have consistently higher cardinality than COMPASS across all the JOB queries. This clearly shows that the employed statistics do a poor job at estimating the join cardinality. However, when executed in PostgreSQL, these plans have unexpectedly good runtimes-except for queries with more than 20 joins. This is likely due to the more complex cost function that considers other parameters beyond cardinality in determining the optimal plan. Interestingly enough, when executing its own plans, DBMS A does not fare better than PostgreSQL, except for the complex queries with more than 20 joins. In fact, DBMS A has worse runtime for queries with 10 to 20 joins. The runtimes of DBMS A and COMPASS are close to each other and always within a factor of 10X. This confirms that the COMPASS plans are also optimal for DBMS A. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>MapD</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.2">Aggregated Workload Statistics</head><p>We aggregate the query-level results (Figure <ref type="figure" target="#fig_9">7</ref> and <ref type="figure" target="#fig_10">8</ref>) in order to obtain an overall view of the relative performance of the compared systems. These aggregated results are depicted in Figure <ref type="figure" target="#fig_11">9</ref> and 10, respectively. They give the total number of queries for which a database performs the best, as well as the distribution as a function of the number of joins in the query. In the case of cardinality, a database is counted if it achieves the minimum cardinality among all the databases. For runtime, a database is counted if it comes within 10% of the fastest runtime-computed as the median of 9 runs. This bound compensates for variations in the environment. Based on Figure <ref type="figure" target="#fig_11">9a</ref>, COMPASS achieves the plan with the minimum cardinality for 63 out of the 113 JOB queries. This represents approximately 56% of the workload. PostgreSQL (PgSQL) comes in second place with 39 queries. The other three databases obtain the best cardinality in less than 20% of the queries each, with MapD winning only 7 queries. The careful reader notices that the sum of the winning queries is larger than 113. This is because there are queries for which two or more systems achieve the same best cardinality-case in which we count each of them. The distribution of the winning queries in terms of the number of joins is depicted in Figure <ref type="figure" target="#fig_11">9b</ref>. While for the simpler queries with less than 10 joins all the systems perform similarly, COMPASS clearly dominates the others when the complexity increases. PostgreSQL is the only other database that performs sufficiently well, however, only for queries with a moderate number of joins. These results prove the benefit of using statistics in query optimization, especially for complicated queries. While the PostgreSQL statistics perform well for simple to moderate queries, COMPASS sketches are less sensitive to the number of joins in the query-they provide more consistent estimates. Moreover, COMPASS is not heavily impacted by the greedy join enumeration algorithm. When PostgreSQL switches from dynamic programming -more than 18 joins -it fails to find any best plan.</p><p>The aggregated runtime results in PgSQL and DBMS A are depicted in Figure <ref type="figure" target="#fig_12">10a</ref> and 10b. They follow closely the corresponding cardinality results-with one exception. The runtime for the commercial DBMS A is much better than its cardinalities anticipate-DBMS A has the best runtime for 63 and 74 queries, while its cardinality is best only for 21 queries. The reasons are outlined when the individual query results are discussed. Additionally, DBMS A benefits from the bound on runtime since it often comes within the fastest system. Overall, COMPASS achieves the fastest runtime for 82 (PgSQL) and 81 (DBMS A) out of the 113 JOB queries -72% of the workload -which is more than any other database. This proves the superiority of the identified plans and confirms the correlation between cardinality and runtime. The correlation manifests more clearly for queries with a larger number of joins because of the higher runtime, which makes ties more unlikely. Moreover, the correlation is stronger for PgSQL than for DBMS A since the number of winning queries is higher in DBMS A for all systems except COMPASS. A careful reader observes that the runtime results are higher than the cardinality results for all the systems-and larger than 113 when summed up. This is because it is more common to have close-enough runtimes than it is to have the same cardinalitymultiple counting is more frequent. Based on these results, we conclude that COMPASS is the optimizer with the most consistent and resilient plans on the JOB benchmark.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.3">Total Workload Runtime</head><p>The runtimes for the complete JOB workload execution in PostgreSQL and DBMS A using the plans generated by each database are included in Table <ref type="table" target="#tab_1">2</ref>. Given the high variance among queries, these numbers have to be taken with a grain of salt since they may be dominated by a few complex queries with a large number of joins. Nonetheless, we follow prior art <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b53">54]</ref> and include them together with the aggregated workload statistics. As expected, COMPASS has the overall fastest runtime. Somewhat unexpectedly, MonetDB comes in second for the PgSQL execution with a runtime that is almost twice as large as that of COMPASS. The reason is because MonetDB does not fail dramatically for any of the JOB queries. While it performs consistently slower, it never derails on heavily sub-optimal plans. The runtime for PgSQL and DBMS A in PgSQL is dominated by the long-running queries with 20 or more joins, which pull the total time to more than 8X and 5X that of COMPASS. These outliers are sufficient to skew the overall runtime. In the case of MapD, there are 30 queries that do not finish execution even after a timeout of 20 minutes per query. Thus, the very large runtime. When the workload is executed in DBMS A, all systems except DBMS A incur an increase in runtime. The increase is most significant for COMPASS as it stands at 50% more than in PgSQL. On the other hand, DBMS A has a reduction of more than 50% of its PgSQL runtime. Nonetheless, COMPASS still has the overall fastest runtime, which is 35% faster than DBMS A.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Database</head><p>Runtime </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.4">Comparison with Pessimistic Plans</head><p>We compare the plans produced by COMPASS against the pessimistic plans generated in <ref type="bibr" target="#b17">[18]</ref>. The pessimistic plans are determined by minimizing the worst case cardinality estimates. Thus, they always produce over-estimates of the true cardinality. This is in contrast to COMPASS, which generates both over-and under-estimates. The pessimistic plans for all the JOB queries in PostgreSQL are available at <ref type="bibr" target="#b63">[64]</ref>. They are generated by rewriting the SQL statements such that selection predicates and one-to-many -key/foreign-key -joins are evaluated before the many-to-many joins. Moreover, ordering is performed separately for one-to-many and many-to-many joins. This partitioning of the search space results in a massive reduction of the number of considered join orders. A similar idea is employed in <ref type="bibr" target="#b4">[5]</ref>, where only at most 2-D partitioned sketches are built. The comparison between the runtime of the COMPASS plans and that of the pessimistic plans executed in Post-greSQL is depicted in Figure <ref type="figure" target="#fig_13">11</ref>. The results are normalized to the runtime of the COMPASS plans. We observe that the difference between these plans is smaller than for the other systems-an indication that the plans have closer runtime. There are queries for which COMPASS generates faster plans and queries for which the pessimistic plans are better. Overall, there is a slight advantage for COMPASS since the curve is above the horizontal 1-axis more often. Moreover, the gap is higher for COMPASS, reaching a factor of almost 10X for certain queries. In terms of number of joins, the best plans are almost evenly distributed among the two methods. Table <ref type="table" target="#tab_2">3</ref> summarizes the individual query results from Figure <ref type="figure" target="#fig_13">11</ref>. The timing results are higher than previously published <ref type="bibr" target="#b17">[18]</ref> because no indexes are defined over the key attributes. COMPASS achieves a slightly better performance both in the number of queries won -88 vs. 83 -as well as in the cumulative runtime-COMPASS is faster by approximately 25 seconds. The main reason for the better performance of pessimistic plans -compared to other systems -is the separate optimization of the joins. The partition of the join graph based on the many-to-many joins and their independent ordering reduces the multi-way join estimation error significantly. The separate evaluation of the one-to-many joins in every partition reduces the error further. Moreover, the estimation for these simpler joins is more accurate. While partitioning the join order space reduces estimation complexity, it also ignores orderings that can result in better plans. For example, the cardinality of a many-to-many join can be smaller than that of a one-to-many join. Pessimistic plans ignore these interleaved orders. Given the holistic approach that considers the complete join graph, the COMPASS results are quite impressive given the size of the multi-way joins. This is possible because of the good accuracy -and consistency -of the merged Fast-AGMS sketches. We conjecture that COMPASS can be improved by adopting a similar tiered approach to join ordering. We plan to explore this idea in future work.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Query plans</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.5">Runtime in MapD</head><p>In this experiment, we evaluate the impact COMPASS has on the MapD database. For this, we replace the default MapD query optimizer with COMPASS and execute the JOB benchmark in both scenarios. We measure the end-to-end   query runtime, as well as only the query execution time without optimization-these are the same in MapD. We report the median over 9 runs. Figure <ref type="figure" target="#fig_14">12</ref> depicts the results for every query. We observe that MapD outperforms COMPASS for simple and some moderate queries. However, the differences are not significant, as opposed to the difference for more complex queries. This may be surprising given the primitive MapD query optimizer. However, its execution engine is quite different from PostgreSQL. It is highly-optimized for parallel in-memory processing. This alleviates the need for careful optimization on simple queries. For more complicated queries, though, sketch-based optimization pays off as COMPASS finds considerably better plans. In fact, MapD fails on 8 queries and times out after 30 minutes on 8 other queries. COMPASS finishes all the queries and is faster than MapD for 74 of them, which represents 65% of the workload. The total runtime for the 97 queries MapD successfully runs is included in Table <ref type="table">4</ref>. COMPASS has a runtime of 6.21 minutes to MapD's 47.64-which is a net speedup of 7.67X. This proves both that sketches can be effectively computed at runtime, as well as their benefit to generate better query plans, which result in faster execution. The last point is clear when we compare only the execution time, without optimization overhead-less than ten COMPASS plans have execution time larger than MapD.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Database</head><p>Queries won Runtime (minutes) Ratio to COMPASS MapD 42 47.64 7.67 COMPASS 74 6.21 1.00 Table <ref type="table">4</ref>: JOB benchmark execution in MapD.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.6">COMPASS Overhead</head><p>We measure the optimization overhead of building Fast-AGMS sketches, as well as that of sketch-based plan enumeration, for the COMPASS MapD implementation. Sketch building can be performed either on GPU or CPU, while merging and plan enumeration are performed on CPU. The results are depicted in Figure <ref type="figure" target="#fig_17">13</ref>. Figure <ref type="figure" target="#fig_17">13a</ref> and 13b show the absolute and relative overhead, respectively, for the GPU execution. The overhead in queries with up to 9 joins is at most 15%-or at most 420 ms. At a first glance, the overhead may seem significant. However, this time is not spent in vain since the plans selected by COMPASS are quite fast even with the overhead included. For these simpler queries, there is not significant difference between plans. Thus, a primitive optimizer as in MapD is sufficient. The overhead for the rest of the workload is at most 17%-or 500 ms. This overhead becomes negligible in the overall execution time. As a result, COMPASS largely outperforms the other four databases. Figure <ref type="figure" target="#fig_17">13c</ref> shows that -as expected -sketch building is more efficient on GPU than on CPU due to the higher degree of parallelism. In both cases, the optimization overhead increases with the number of joins in the query. For GPU, the overhead is in the order of hundreds of milliseconds (ms), with a maximum of around 500 ms for certain complex queries. For CPU, the overhead is always below 5 seconds, which is relatively small for queries that take minutes to run. Given that this is only a prototype, we believe that the sketch overhead can be further reduced with more optimized code.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.7">Comparison with State-of-the-art Synopses for Join Cardinality Estimation</head><p>We compare COMPASS against seven methods for join cardinality estimation following the study presented in <ref type="bibr" target="#b22">[23]</ref>. These methods are PostgreSQL, AGMS sketches [2, 1], random table samples (TS), correlated samples <ref type="bibr" target="#b55">[56]</ref>, join samples (JS), KDE with table samples (TS+KDE), and KDE with join samples (JS+KDE) <ref type="bibr" target="#b22">[23]</ref>. We perform all the experiments for join cardinality estimation on three types of JOB queries over at most five tables -the simplest in the benchmark -as presented in <ref type="bibr" target="#b22">[23]</ref>. We use the publicly available code, workload, and data from <ref type="bibr" target="#b65">[66]</ref>. The results are depicted in Figure <ref type="figure" target="#fig_18">14</ref>. We observe that the COMPASS accuracy matches that of the best estimators closely for all the queries. The only two estimators that always outperform COMPASS are based on join samples (Join Sample and JS+KDE). This type of estimators require indexes on all possible join attribute combinations, thus, they have a high set-up and maintenance cost. Moreover, the KDE models are trained on query samples with the same set of selection and join predicates, i.e., same type of training queries with different constant values. In addition, JS+KDE requires training for every join size. Thus, it is not clear what is the behavior of the KDE estimators on different types of queries-the sub-queries enumerated by the optimizer, in particular. Notice that the results also include sketches (AGMS). However, these are the AGMS sketches, not the Fast-AGMS sketches on which COMPASS is built upon. Given the detailed sketch comparison in <ref type="bibr" target="#b46">[47,</ref><ref type="bibr" target="#b48">49]</ref>, the difference between the two is expected. Since we perform a thorough query plan evaluation with PostgreSQL (Postgres), the comparison in terms of accuracy is interesting. While COMPASS and Postgres have very similar accuracy -with an advantage for COMPASS -our holistic results prove that COMPASS generates better query plans both in terms of quality and execution time. This proves that other factors beyond single query accuracy -such as sub-plan enumeration and estimator composition -have to be considered by the optimizer. Overall, the comparison in terms of accuracy is limited to a series of relatively simple hand-picked queries with at most four joins-nothing close to the full JOB benchmark. While useful, it fails to confirm the practicality of the considered approaches in a complete query optimizer, which COMPASS does.</p><p>IMDB Q1 Uniform </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.8">Plan Enumeration Analysis</head><p>We assess the performance of the join order enumeration algorithm by varying the search space. We set four different dimensions in the left-deep search space-greedy, full-greedy, limit-10, and exhaustive. The greedy solution traverses the join graph from a single source and greedily adds nodes relying on the sketch estimations. The source node is chosen as the smallest table from the two-way join that has the smallest cardinality estimation. full-greedy executes the greedy traversal from every node in the join graph. The join order with the smallest overall estimation is selected. limit-10 enhances full-greedy with backtracking. Rather than stopping after the first greedy plan is generated, limit-10 traverses additional paths in the join graph until the first 10 join orders are generated, i.e., max plans is set to 10 in Algorithm 1. Lastly, exhaustive traverses the entire search space to find the optimal plan, i.e., max plans is set to ∞ in Algorithm 1. Sketch merging and estimation are arithmetic operations amenable to parallelization. Thus, the traversal algorithm quickly explores even the large spaces enumerated by exhaustive. To further speed up the enumeration phase, two practical heuristics are applied in Algorithm 1 (see Section 6).</p><p>We collect the join order corresponding to every approach for all the JOB queries and compare their intermediate cardinality and runtime. The results are depicted in Figure <ref type="figure" target="#fig_4">15</ref>. Intuitively, we expect that the larger the search space is, the higher the odds to find a better join order plan. However, as discussed in <ref type="bibr" target="#b29">[30,</ref><ref type="bibr" target="#b27">28]</ref>, the plan enumeration algorithm has a relatively small impact on plan quality. Our results confirm this hypothesis. We observe that no particular approach is significantly better for the proposed sketch-driven traversal algorithm. In larger search spaces, sub-optimal plans are pruned by the early stopping criteria since the overall cardinality estimates exceed the current minimum cost. The plan search space is not only limited by the join graph. The search space may shrink because of the early stopping criteria that compare the overall cardinality estimates for the sub-queries. For example, it is possible the execution plans for greedy and full-greedy are the same, although full-greedy searches from each node separately. The reason is that all the other execution plans selected by full-greedy may have larger overall cost. In fact, even the sub-queries may have already larger cost than the plan selected by greedy solution-thus the enumeration algorithm backtracks. As a result, there is no particular preference for the search space size since the cardinality differences are not significant in Figure <ref type="figure" target="#fig_4">15</ref> (upper part of the figure). Although there are some outliers -spikes in the figure -they are mostly selected by full-greedy, limit-10, and exhaustive. This behavior is caused by the over-and under-estimates. Also, there is no particular trend when comparing the runtime corresponding to the different plans-except for a few outliers in exhaustive. Moreover, there is no correlation between cardinality and runtime results for the outliers. We believe the plan differences chosen by these four different solutions are not significantly different in order to notice changes in terms of the runtime. The results confirm that the plan chosen by greedy is not necessarily slow and, thus, we conclude that COMPASSS is not heavily impacted by the join enumeration algorithm. In fact, COMPASS outperforms the other systems, especially for complex queries with a large number of joins.</p><p>0.1 1 10 Runtime [log] 0.01 0.1 1 10 100 1000 greedy full-greedy limit-10 exhaustive Cardinality [log]</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>4-9 10-19 20-28 Number of join predicates</head><p>Figure <ref type="figure" target="#fig_4">15</ref>: The effect of plan enumeration algorithms on the cardinality and runtime of the selected plan. Values are normalized with respect to the cardinality and runtime of the plan determined by the greedy algorithm. Values above the "1" horizontal line are worse while values below are better.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.3">Summary</head><p>Based on the presented results, we can answer the questions raised at the beginning of the experimental section: • COMPASS generates query plans with the lowest cardinality among all the considered systems for 56% of the queries in the workload. This percentage increases to 65% for complicated queries with 10 or more joins.</p><p>• The better plans identified by COMPASS translate into faster query runtimes in PostgreSQL, DBMS A, and MapD.</p><p>Out of the 113 JOB queries, COMPASS achieves the fastest runtime for more than 80 in PostgreSQL and DBMS A, and 74 in MapD. This confirms the correlation between cardinality and runtime. DBMS A is the only database that does not satisfy this correlation, which can be problematic for a user.</p><p>• COMPASS and MonetDB are the only databases that perform all the JOB queries without serious hiccups both in PostgreSQL and DBMS A. The other systems have several queries for which the runtime "explodes". This results in significantly higher workload runtime. On the PostgreSQL engine, COMPASS outperforms MonetDB by a factor of 2.19X, while on DBMS A by 1.65X. DBMS A optimizes queries specifically for its engine, resulting in a significant reduction in runtime compared to PostgreSQL. However, COMPASS is faster by a factor of 1.35X. Moreover, COMPASS is at least 7.67X faster than MapD.</p><p>• Even though COMPASS treats the complete join graph in ordering -which results in a much larger search spaceit manages to outperform the pessimistic optimizers-which perform join ordering in a tiered approach. While only 3% reduction in the workload runtime, this improvement is significant because COMPASS achieves a faster runtime and higher speedup for more queries.</p><p>• The overhead incurred by the COMPASS optimizer in MapD is less than 500 milliseconds on GPU and less than 5 seconds on CPU. While this may be too large for simple queries, it results in faster execution for more than 91% of the queries. We plan to optimize our implementation in the future.</p><p>• The accuracy achieved by COMPASS matches -and often surpasses -that of most of the state-of-the-art methods for join cardinality estimation. The only methods that have better accuracy are based on join samples, which have never been fully-integrated in a query optimizer because of their complexity. If we consider only methods implemented in existent query optimizers, COMPASS has better overall accuracy.</p><p>• The COMPASS plan enumeration algorithm can be customized to perform the search for the optimal join order from a limited greedy to an exhaustive left-deep tree. However, the difference between these alternatives is not significant enough to compensate for their gap in overhead. Thus, the fast greedy join order enumeration is sufficient to achieve the optimal COMPASS plans.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">RELATED WORK</head><p>Cardinality estimation. While exhaustive surveys on query optimization <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b66">67]</ref> argue that each component is important in finding the optimal plan, Leis et al. <ref type="bibr" target="#b27">[28,</ref><ref type="bibr" target="#b29">30]</ref> show experimentally that cardinality estimation is the most dominant component in query optimization. However, consistency in estimations is more important than high accuracy only for a limited number of instances. There are four mainstream cardinality estimation approaches in the literature-histograms, sampling techniques, sketches, and, more recently, machine learning models. While histograms can provide accurate selectivity estimation for a single attribute in a relation <ref type="bibr" target="#b19">[20]</ref>, it is difficult for them to capture correlations between cross-join attributes <ref type="bibr" target="#b42">[43]</ref>, thus reducing their applicability to joins. Unlike histograms, sampling techniques <ref type="bibr" target="#b28">[29,</ref><ref type="bibr" target="#b39">40]</ref> can detect arbitrary correlations for common values. However, samples are sensitive to skewed and sparse data when few tuples are selected by a query <ref type="bibr" target="#b57">[58]</ref>. As the query optimizer estimates a large number of joins, the cardinality drops quickly, causing wrong estimates for intermediate results. Estimating the cardinality of multi-way joins with AGMS sketches is introduced in <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b10">11]</ref>, while a statistical analysis of two-way join sketch-based techniques is performed by Rusu and Dobra <ref type="bibr" target="#b46">[47,</ref><ref type="bibr" target="#b48">49]</ref>. Their results show that Fast-AGMS sketches are clearly superior to other sketches. In this work, we extend Fast-AGMS sketches to capture all the join attributes involved in a given query within a single sketch and efficiently estimate multi-way joins. Vengerov et al. <ref type="bibr" target="#b55">[56]</ref> present an extension to AGMS sketches that captures selection predicates, while Cai et al. <ref type="bibr" target="#b4">[5]</ref> introduce bound sketches that provide theoretical upper bounds for cardinality estimation. The problem with these approaches is that the online sketch building process is not scalable. Hertzschuch et al. <ref type="bibr" target="#b17">[18]</ref> maintain the pessimistic property for cardinality estimation, while replacing sketches with a simple formula based on statistics already available to the PostgreSQL query optimizer. This eliminates the sketch overhead, while preserving the quality of the pessimistic plans-as long as the optimizer statistics estimate predicate selectivity accurately. Kernel density models for cardinality estimation (KDE) are introduced in <ref type="bibr" target="#b16">[17,</ref><ref type="bibr" target="#b22">23]</ref>. They are built on samples extracted either from the base tables or the join. While their accuracy is shown to be superior to any other method on JOB queries over at most five tables -the simplest in the benchmark -it is not clear how to generalize and fully integrate KDE models in plan enumeration. Specifically, the KDE implementation <ref type="bibr" target="#b65">[66]</ref> builds a separate estimator for every query. No details are provided on how to apply the estimator to query sub-plans derived from the main query, which is the centerpiece of plan enumeration.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Query reoptimization.</head><p>In order to overcome the inherent mis-estimations in the query optimizer, Adaptive Query Processing <ref type="bibr" target="#b8">[9]</ref> allows the query processor to modify the optimal query plan computed by the optimizer in case of large deviations from the true cardinality values detected at runtime. The Mid-Query Re-Optimizer <ref type="bibr" target="#b20">[21]</ref>, ROX <ref type="bibr" target="#b21">[22]</ref>, and SkinnerDB <ref type="bibr" target="#b53">[54]</ref> re-run the query optimizer at runtime in the case of large differences between estimations and the true cardinalities. Wu et al. <ref type="bibr" target="#b58">[59]</ref> apply online sampling to correct the errors in the plans generated by the query optimizer. These approaches use the output of the query executor and sampling techniques to re-estimate the cardinalities based on already computed intermediate join outputs and change the query plan whenever the estimated values deviate significantly. In the self-adaptable LEO optimizer <ref type="bibr" target="#b35">[36]</ref>, the query engine monitors and uses the feedback from the execution engine in order to adjust the histogram-based synopses for better performance in subsequent queries. Eddies <ref type="bibr" target="#b2">[3]</ref> process batches of tuples by following dynamic routing policies during query execution. Unlike these systems, COMPASS performs query optimization as a single stage, while query execution is partitioned into two phases-before and after the optimization. As in query reoptimization, COMPASS uses the intermediates -sketches -produced by the first phase of execution. However, this process is performed only once, thus its overhead is smaller compared to continuous reoptimization.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Machine learning for query optimization.</head><p>Using machine learning techniques and deep neural networks is a recent trend in query optimization. Join order enumeration <ref type="bibr" target="#b33">[34,</ref><ref type="bibr" target="#b26">27,</ref><ref type="bibr" target="#b32">33]</ref>, cardinality estimation <ref type="bibr" target="#b31">[32,</ref><ref type="bibr" target="#b30">31,</ref><ref type="bibr" target="#b23">24,</ref><ref type="bibr" target="#b24">25,</ref><ref type="bibr" target="#b56">57,</ref><ref type="bibr" target="#b41">42]</ref>, selectivity estimation <ref type="bibr" target="#b60">[61,</ref><ref type="bibr" target="#b14">15,</ref><ref type="bibr" target="#b11">12]</ref>, and index structures <ref type="bibr" target="#b25">[26]</ref> have been active research directions. Regarding the cardinality estimation problem, Malik et al. <ref type="bibr" target="#b31">[32]</ref> propose to train neural network models based on cardinality distributions for a separate class of similar queries and estimate overall query cardinalities. Yang et al. <ref type="bibr" target="#b59">[60]</ref> utilize neural networks to learn a function to estimate cardinalities of queries with range selection predicates. Kipf et al. <ref type="bibr" target="#b23">[24]</ref> use multi-set convolutional neural networks in order to model join and selection predicates, and capture join correlations. Woltmann et al. <ref type="bibr" target="#b56">[57]</ref> propose to train neural network models to estimate cardinalities in equi-joins. Marcus et al. <ref type="bibr" target="#b33">[34]</ref> use reinforcement learning in order to efficiently explore the search space and find optimal join order plans. Different from these approaches, COMPASS uses traditional randomized algorithms to estimate cardinality. Moreover, COMPASS is fully-integrated into a database engine, which is often not the case for these machine learning solutions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Plan enumeration.</head><p>In plan enumeration, multiple semantically equivalent plans are explored in order to identify the optimal execution plan. Different exhaustive <ref type="bibr" target="#b54">[55,</ref><ref type="bibr" target="#b38">39]</ref> and heuristic-based <ref type="bibr" target="#b51">[52]</ref> algorithms have been proposed. They consider different tree shapes -such as left-deep and bushy trees -in the search space. Leis et al. <ref type="bibr" target="#b27">[28,</ref><ref type="bibr" target="#b29">30]</ref> evaluate the influence of several plan enumeration algorithms and the impact of considering bushy trees. Several recent approaches have been proposed to optimize the plan enumeration phase by using GPUs <ref type="bibr" target="#b36">[37,</ref><ref type="bibr" target="#b37">38]</ref> and deep reinforcement learning models <ref type="bibr" target="#b33">[34,</ref><ref type="bibr" target="#b34">35]</ref>. In this work, we propose an adaptive graph traversal algorithm that efficiently explores the search space. This algorithm can be configured to cover plan enumeration from greedy to exhaustive search.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="9">CONCLUSIONS</head><p>We introduce the online sketch-based COMPASS query optimizer, which uses exclusively Fast-AGMS sketches for cardinality estimation and plan enumeration. Fast-AGMS sketches are computed online by leveraging the optimized parallel execution engine in modern databases. Selection predicates and sketch updates are pushed-down and evaluated online during query optimization. Plan enumeration is performed over the query join graph by incrementally composing the corresponding sketches. We prototype COMPASS in MapD and perform extensive experiments over the complete JOB benchmark. The results prove the reduced overhead COMPASS incurs, while generating better execution plans than four other database systems-COMPASS outperforms four other databases on all the considered metrics over the JOB benchmark. In future work, we plan to investigate alternative merging strategies for Fast-AGMS sketches in order to support multi-way joins. SIMD-optimized sketch algorithms -for CPU and GPU -with lower overhead and alternative plan enumeration strategies are other directions we plan to pursue.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Join graph and corresponding execution plans for query JOB 6a. The numbers represent cardinality.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>2 Figure 2 :</head><label>22</label><figDesc>Figure 2: COMPASS workflow: online sketch-based query optimization for in-memory databases.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: Cardinality estimation for query JOB 6a with AGMS sketches.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Cardinality estimation for query JOB 6a with Fast-AGMS sketches.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 :</head><label>5</label><figDesc>Figure5: Fast-AGMS sketches for multi-way join cardinality estimation on query JOB 6a.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Accuracy ratio (a) and L1-distance between the estimated sketch permutation and the correct join order (b).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><figDesc>TRAVERSAL(G, {v}, 0) 11: end for 12: end procedure 13: procedure DFS TRAVERSAL(G, C, cost) 14: curr est ← FAST-AGMS ESTIMATE(C)</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><figDesc>31: e[v] ← FAST-AGMS ESTIMATE(C ∪ {v})L be set L sorted in increasing order of e[v]    </figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>34 :</head><label>34</label><figDesc>for each vertex v ∈ L do 35: DFS TRAVERSAL(G, C ∪ {v}, cost) 36:</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: Cardinality (in PostgreSQL) as a normalized ratio to COMPASS.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>Figure 8 :</head><label>8</label><figDesc>Figure 8: Runtime (in PosgreSQL and DBMS A) as a normalized ratio to COMPASS.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 9 :</head><label>9</label><figDesc>Figure9: Distribution of winning queries across the databases in terms of intermediate cardinality. The databases with the lowest cardinality are the winners. The total (149) is larger than 113 -the number of queries in JOB -because there are multiple queries for which more than one database is the winner.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><head>Figure 10 :</head><label>10</label><figDesc>Figure10: Distribution of winning queries across the databases in terms of execution time when the optimal plans are plugged-in and executed in PostgreSQL and DBMS A. We obtain the optimal plan for every database from its query optimizer and execute it in PostgreSQL and DBMS A. All the databases within 10% of the fastest execution time are considered as winners. Thus, the total (250) is larger than 113-the number of queries in JOB.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_13"><head>Figure 11 :</head><label>11</label><figDesc>Figure 11: Runtime of pessimistic plans (in PosgreSQL) as a normalized ratio to COMPASS.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_14"><head>Figure 12 :</head><label>12</label><figDesc>Figure 12: Query runtime in MapD with the COMPASS query optimizer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_15"><figDesc>Optimization overhead on GPU as a percentage from the total runtime.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_16"><figDesc>Optimization overhead on GPU and CPU.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_17"><head>Figure 13 :</head><label>13</label><figDesc>Figure 13: The overhead of the COMPASS optimizer implemented in MapD.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_18"><head>Figure 14 :</head><label>14</label><figDesc>Figure 14: Comparison with state-of-the-art techniques for cardinality estimation.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>2-, 3-, and 4-way join L1 permutation distance for JOB 6a.</figDesc><table><row><cell cols="2">2-join</cell><cell cols="5">mk k ci n mk t ci t mk ci</cell></row><row><cell cols="2">True cardinality</cell><cell>14</cell><cell>486</cell><cell>0.3M</cell><cell>6M</cell><cell>215M</cell></row><row><cell cols="2">Sketch merging</cell><cell>3K</cell><cell>7.5K</cell><cell>6.4M</cell><cell>14M</cell><cell>397M</cell></row><row><cell>3-join</cell><cell cols="6">mk k t t ci n mk ci k mk ci n mk ci t</cell></row><row><cell>True cardinality</cell><cell>11</cell><cell>61</cell><cell></cell><cell>1242</cell><cell>10K</cell><cell>17M</cell></row><row><cell>Sketch merging</cell><cell>6.7K</cell><cell>35K</cell><cell></cell><cell>0.7M</cell><cell cols="2">1.5M</cell><cell>8.7B</cell></row><row><cell>4-join</cell><cell cols="6">mk ci n k mk ci n t mk ci k t</cell></row><row><cell cols="2">True cardinality</cell><cell>6</cell><cell></cell><cell>1194</cell><cell></cell><cell>1224</cell></row><row><cell cols="2">Sketch merging</cell><cell>198</cell><cell></cell><cell>18M</cell><cell></cell><cell>6.5M</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>JOB benchmark runtime in PgSQL and DBMS A.</figDesc><table><row><cell></cell><cell></cell><cell cols="3">(minutes) Ratio to COMPASS</cell></row><row><cell></cell><cell cols="3">PgSQL DBMS A PgSQL</cell><cell>DBMS A</cell></row><row><cell>MapD</cell><cell>&gt;300</cell><cell>&gt;300</cell><cell>&gt;23</cell><cell>&gt;13</cell></row><row><cell>MonetDB</cell><cell>27.52</cell><cell>35.71</cell><cell>2.19</cell><cell>1.65</cell></row><row><cell>PgSQL</cell><cell>103.00</cell><cell>244.31</cell><cell>8.20</cell><cell>11.28</cell></row><row><cell>DBMS A</cell><cell>70.72</cell><cell>29.22</cell><cell>5.63</cell><cell>1.35</cell></row><row><cell>COMPASS</cell><cell>12.56</cell><cell>21.66</cell><cell>1.00</cell><cell>1.00</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Queries won Runtime (seconds) Ratio to COMPASSJOB benchmark execution for pessimistic<ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b17">18]</ref> and COMPASS plans in PostgreSQL.</figDesc><table><row><cell></cell><cell></cell><cell>Pessimistic</cell><cell>83</cell><cell>777.10</cell><cell>1.03</cell></row><row><cell></cell><cell></cell><cell>COMPASS</cell><cell>88</cell><cell>753.86</cell><cell>1.00</cell></row><row><cell></cell><cell>1E+5</cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell></cell><cell>MapD</cell><cell></cell><cell></cell></row><row><cell>Runtime (ms) [log]</cell><cell>1E+2 1E+3 1E+4</cell><cell>Query execution COMPASS</cell><cell></cell><cell></cell></row><row><cell></cell><cell>1E+1</cell><cell>4-9</cell><cell cols="2">Number of join predicates</cell><cell>10-19</cell><cell>20-28</cell></row></table></figure>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><p>Acknowledgments. This work is supported by <rs type="funder">NSF</rs> award number <rs type="grantNumber">2008815</rs> and by a <rs type="funder">U.S. Department of Energy</rs> <rs type="grantName">Early Career Award</rs> (<rs type="grantName">DOE Career</rs>). The authors want to thank <rs type="person">Alex Suhan</rs> -one of the MapD architects -for explaining the internals of the MapD execution engine, as well as <rs type="person">Hung Ngo</rs> and <rs type="person">Mahmoud Abo Khamis</rs> from relationalAI for the discussions on query optimization. Lastly, the authors acknowledge the insightful comments made by the SIGMOD 2021 anonymous reviewers that helped improve the quality of the paper.</p></div>
+			</div>
+			<listOrg type="funding">
+				<org type="funding" xml:id="_VfVuvt9">
+					<idno type="grant-number">2008815</idno>
+				</org>
+				<org type="funding" xml:id="_JFt2NKT">
+					<orgName type="grant-name">Early Career Award</orgName>
+				</org>
+				<org type="funding" xml:id="_nzKxbZB">
+					<orgName type="grant-name">DOE Career</orgName>
+				</org>
+			</listOrg>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Tracking Join and Self-Join Sizes in Limited Storage</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Alon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">B</forename><surname>Gibbons</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Matias</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Szegedy</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">PODS 1999</title>
+		<imprint>
+			<biblScope unit="page" from="10" to="20" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">The Space Complexity of Approximating the Frequency Moments</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Alon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Matias</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Szegedy</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">STOC 1996</title>
+		<imprint>
+			<biblScope unit="page" from="20" to="29" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Eddies: Continuously Adaptive Query Processing</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Avnur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">M</forename><surname>Hellerstein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2000</title>
+		<imprint>
+			<biblScope unit="page" from="261" to="272" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">GPU-accelerated Database Systems: Survey and Open Challenges</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Breß</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Heimel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Siegmund</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Bellatreche</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Saake</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">TLKDS</title>
+		<imprint>
+			<biblScope unit="page" from="1" to="35" />
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Pessimistic Cardinality Estimation: Tighter Upper Bounds for Intermediate Join Cardinalities</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Balazinska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Suciu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2019</title>
+		<imprint>
+			<biblScope unit="page" from="18" to="35" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">An Overview of Query Optimization in Relational Systems</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chaudhuri</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">PODS 1998</title>
+		<imprint>
+			<biblScope unit="page" from="34" to="43" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Sketching Streams Through the Net: Distributed Approximate Query Tracking</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Cormode</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Garofalakis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB 2005</title>
+		<imprint>
+			<biblScope unit="page" from="13" to="24" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">G</forename><surname>Cormode</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Garofalakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">J</forename><surname>Haas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Jermaine</surname></persName>
+		</author>
+		<title level="m">Synopses for Massive Data: Samples, Histograms, Wavelets, Sketches. Foundation and Trends in Databases</title>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page" from="1" to="294" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Adaptive Query Processing</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Deshpande</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Ives</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Raman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Foundations and Trends in Databases</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="1" to="140" />
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Processing Complex Aggregate Queries over Data Streams</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dobra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Garofalakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gehrke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rastogi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2002</title>
+		<imprint>
+			<biblScope unit="page" from="61" to="72" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Sketch-Based Multi-query Processing over Data Streams</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dobra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Garofalakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gehrke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rastogi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">EDBT 2004</title>
+		<imprint>
+			<biblScope unit="page" from="551" to="568" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Selectivity Estimation for Range Predicates Using Lightweight Models</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dutt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nazi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kandula</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Narasayya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chaudhuri</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">PVLDB</title>
+		<imprint>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="issue">9</biblScope>
+			<biblScope unit="page" from="1044" to="1057" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Pipelined Query Processing in Coprocessor Environments</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Funke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Breß</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Noll</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Markl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Teubner</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2018</title>
+		<imprint>
+			<biblScope unit="page" from="1603" to="1618" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Garcia-Molina</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">D</forename><surname>Ullman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Widom</surname></persName>
+		</author>
+		<title level="m">Database Systems: The Complete Book</title>
+		<imprint>
+			<publisher>Prentice Hall</publisher>
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Multi-Attribute Selectivity Estimation Using Deep Learning</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Hasan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Thirumuruganathan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Augustine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Koudas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Das</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1903.09999v2</idno>
+	</analytic>
+	<monogr>
+		<title level="j">CoRR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title/>
+		<author>
+			<persName><forename type="first">B</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">K</forename><surname>Govindaraju</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">V</forename><surname>Sander</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Relational Query Coprocessing on Graphics Processors. TODS</title>
+		<imprint>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="1" to="39" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Self-Tuning, GPU-Accelerated Kernel Density Models for Multidimensional Selectivity Estimation</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Heimel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kiefer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Markl</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2015</title>
+		<imprint>
+			<biblScope unit="page" from="1477" to="1492" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Simplicity Done Right for Join Ordering</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hertzschuch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hartmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Habich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Lehner</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CIDR 2021</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">MonetDB: Two Decades of Research in Column-oriented Database Architectures</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Idreos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Groffen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Nes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Manegold</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Mullender</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kersten</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Data Engineering Bulletin</title>
+		<imprint>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="40" to="45" />
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">On the Propagation of Errors in the Size of Join Results</title>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">E</forename><surname>Ioannidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Christodoulakis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">SIGMOD Record</title>
+		<imprint>
+			<biblScope unit="volume">20</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="268" to="277" />
+			<date type="published" when="1991">1991</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Efficient Mid-query Re-optimization of Sub-optimal Query Execution Plans</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kabra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">J</forename><surname>Dewitt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 1998</title>
+		<imprint>
+			<biblScope unit="page" from="106" to="117" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">ROX: Run-time Optimization of XQueries</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">R</forename><surname>Kader</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Boncz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Manegold</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Van Keulen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2009</title>
+		<imprint>
+			<biblScope unit="page" from="615" to="626" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kiefer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Heimel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Breß</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Markl</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Estimating Join Selectivities using Bandwidth-Optimized Kernel Density Models</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">10</biblScope>
+			<biblScope unit="page" from="2085" to="2096" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Learned Cardinalities: Estimating Correlated Joins with Deep Learning</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kipf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kipf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Radke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Leis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Boncz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kemper</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CIDR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kipf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Vorona</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Muller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kipf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Radke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Leis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Boncz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Neumann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kemper</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1904.08223v1</idno>
+		<title level="m">Estimating Cardinalities with Deep Sketches. CoRR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">The Case for Learned Index Structures</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kraska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Beutel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">H</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dean</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Polyzotis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2018</title>
+		<imprint>
+			<biblScope unit="page" from="489" to="504" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Learning to Optimize Join Queries With Deep Reinforcement Learning</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Krishnan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Goldberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hellerstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Stoica</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1808.03196v2</idno>
+	</analytic>
+	<monogr>
+		<title level="j">CoRR</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">How Good Are Query Optimizers</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Leis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gubichev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mirchev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Boncz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kemper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Neumann</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Really? PVLDB</title>
+		<imprint>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="204" to="215" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">Cardinality Estimation Done Right: Index-Based Join Sampling</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Leis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Radke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gubichev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kemper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Neumann</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Query Optimization Through the Looking Glass, and What We Found Running the Join Order Benchmark</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Leis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Radke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gubichev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mirchev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Boncz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kemper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Neumann</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">VLDB Journal</title>
+		<imprint>
+			<biblScope unit="volume">27</biblScope>
+			<biblScope unit="page" from="643" to="668" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Cardinality Estimation Using Neural Networks</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Corvinelli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zuzarte</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CASCON 2015</title>
+		<imprint>
+			<biblScope unit="page" from="53" to="59" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">A Black-Box Approach to Query Cardinality Estimation</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Malik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">C</forename><surname>Burns</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">V</forename><surname>Chawla</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CIDR</title>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Neo: A Learned Query Optimizer</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Negi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Alizadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kraska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Papaemmanouil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Tatbul</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">VLDB Journal</title>
+		<imprint>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">Deep Reinforcement Learning for Join Order Enumeration</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Papaemmanouil</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Towards a Hands-Free Query Optimizer through Deep Learning</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Papaemmanouil</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1809.10212v2</idno>
+	</analytic>
+	<monogr>
+		<title level="j">CoRR</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">LEO: An Autonomic Query Optimizer for DB2</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Markl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">M</forename><surname>Lohman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Raman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IBM Systems Journal</title>
+		<imprint>
+			<biblScope unit="volume">42</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="98" to="106" />
+			<date type="published" when="2003">2003</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">GPU-Accelerated Join-Order Optimization</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Meister</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">PhD Workshop @ VLDB</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<monogr>
+		<title level="m" type="main">Challenges for a GPU-Accelerated Dynamic Programming Approach for Join-Order Optimization</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Meister</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Saake</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Analysis of Two Existing and One New Dynamic Programming Algorithm for the Generation of Optimal Bushy Join Trees Without Cross Products</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Moerkotte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Neumann</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB 2006</title>
+		<imprint>
+			<biblScope unit="page" from="930" to="941" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Improved Selectivity Estimation by Combining Knowledge from Sampling and Synopses</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Muller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Moerkotte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kolb</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">PVLDB</title>
+		<imprint>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<biblScope unit="page" from="1016" to="1028" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Worst-Case Optimal Join Algorithms</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">Q</forename><surname>Ngo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Porat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rudra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">PODS 2012</title>
+		<imprint>
+			<biblScope unit="page" from="37" to="48" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">An Empirical Analysis of Deep Learning for Cardinality Estimation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ortiz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Balazinska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gehrke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">Sathiya</forename><surname>Keerthi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1905.06425v2</idno>
+	</analytic>
+	<monogr>
+		<title level="j">CoRR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Selectivity Estimation Without the Attribute Value Independence Assumption</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Poosala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">E</forename><surname>Ioannidis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB 1997</title>
+		<imprint>
+			<biblScope unit="page" from="486" to="495" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Augmented Sketch: Faster and More Accurate Stream Processing</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Roy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Khan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Alonso</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2016</title>
+		<imprint>
+			<biblScope unit="page" from="1449" to="1463" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Fast Range-Summable Random Variables for Efficient Aggregate Estimation</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dobra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2006</title>
+		<imprint>
+			<biblScope unit="page" from="193" to="204" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Sketching Sampled Data Streams</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dobra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICDE 2009</title>
+		<imprint>
+			<biblScope unit="page" from="381" to="392" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Statistical Analysis of Sketch Estimators</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dobra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2007</title>
+		<imprint>
+			<biblScope unit="page" from="187" to="198" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Pseudo-Random Number Generation for Sketch-Based Estimations</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dobra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">TODS</title>
+		<imprint>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Sketches for Size of Join Estimation</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dobra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">TODS</title>
+		<imprint>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="issue">15</biblScope>
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<analytic>
+		<title level="a" type="main">Access Path Selection in a Relational Database Management System</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">G</forename><surname>Selinger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">M</forename><surname>Astrahan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">D</forename><surname>Chamberlain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">A</forename><surname>Lorie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">G</forename><surname>Price</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 1979</title>
+		<imprint>
+			<biblScope unit="page" from="23" to="34" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">Exact Selectivity Computation for Modern</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">H</forename><surname>Shin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Suhan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1901.01488v1</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Memory Database Query Optimization. CoRR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<analytic>
+		<title level="a" type="main">Heuristic and Randomized Optimization for the Join Ordering Problem</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Steinbrunn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Moerkotte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kemper</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">VLDB Journal</title>
+		<imprint>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="191" to="208" />
+			<date type="published" when="1997">1997</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<monogr>
+		<title level="m" type="main">Delegation Sketch: A Parallel Design with Support for Fast and Accurate Concurrent Operations</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Stylianopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Walulya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Almgren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Landsiedel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Papatriantafilou</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<analytic>
+		<title level="a" type="main">SkinnerDB: Regret-Bounded Query Evaluation via Reinforcement Learning</title>
+		<author>
+			<persName><forename type="first">I</forename><surname>Trummer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Maram</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Moseley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Jo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Antonakakis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2019</title>
+		<imprint>
+			<biblScope unit="page" from="1153" to="1170" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<analytic>
+		<title level="a" type="main">Rapid Bushy Join-order Optimization with Cartesian Products</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Vance</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Maier</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">SIGMOD Record</title>
+		<imprint>
+			<biblScope unit="volume">25</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="35" to="46" />
+			<date type="published" when="1996">1996</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<analytic>
+		<title level="a" type="main">Join Size Estimation Subject to Filter Condition</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Vengerov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">C</forename><surname>Menck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zait</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">P</forename><surname>Chakkappen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">PVLDB</title>
+		<imprint>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="issue">12</biblScope>
+			<biblScope unit="page" from="1530" to="1541" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<monogr>
+		<title level="m" type="main">Cardinality Estimation with Local Deep Learning Models</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Woltmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hartmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Thiele</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Habich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Lehner</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1" to="8" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<monogr>
+		<title level="m" type="main">Sampling-Based Cardinality Estimation Algorithms: A Survey and An Empirical Evaluation</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Wu</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b58">
+	<analytic>
+		<title level="a" type="main">Sampling-Based Query Re-Optimization</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">F</forename><surname>Naughton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Singh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD 2016</title>
+		<imprint>
+			<biblScope unit="page" from="1721" to="1736" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b59">
+	<monogr>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Shahzad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Xie</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1701.04148v3</idno>
+		<title level="m">SF-sketch: A Two-stage Sketch for Data Streams. CoRR</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b60">
+	<monogr>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kamsetty</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Duan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Abbeel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">M</forename><surname>Hellerstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Krishnan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Stoica</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1905.04278v2</idno>
+		<title level="m">Selectivity Estimation with Deep Likelihood Models. CoRR</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b61">
+	<analytic>
+		<title level="a" type="main">CS2: A New Database Synopsis for Query Estimation</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Che</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zhu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGMOD</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b62">
+	<monogr>
+		<author>
+			<persName><forename type="first">P</forename><surname>Boncz</surname></persName>
+		</author>
+		<ptr target="http://homepages.cwi.nl/˜boncz/job/imdb.tgz" />
+		<title level="m">The IMDB Dataset</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b63">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hertzschuch</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Simplicitydoneright</surname></persName>
+		</author>
+		<ptr target="https://github.com/axhertz/SimplicityDoneRight" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b64">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Izenov</surname></persName>
+		</author>
+		<ptr target="https://github.com/yizenov/compass_query_optimizer" />
+		<title level="m">The COMPASS Query Optimizer</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b65">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kiefer</surname></persName>
+		</author>
+		<ptr target="https://github.com/martinkiefer/join-kde" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b66">
+	<monogr>
+		<title level="m" type="main">Is Query Optimization a Solved Problem?</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Lohman</surname></persName>
+		</author>
+		<ptr target="https://wp.sigmod.org/?p=1075" />
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b67">
+	<monogr>
+		<title level="m" type="main">Join Order Benchmark (JOB)</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Rahn</surname></persName>
+		</author>
+		<ptr target="https://github.com/gregrahn/join-order-benchmark" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b68">
+	<monogr>
+		<author>
+			<persName><forename type="first">F</forename><surname>Rusu</surname></persName>
+		</author>
+		<ptr target="https://faculty.ucmerced.edu/frusu/Projects/Sketches" />
+		<title level="m">Sketches for Size of Join Estimation</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b69">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">M</forename><surname>Saecker</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Monetdb Ocelot</surname></persName>
+		</author>
+		<ptr target="https://bitbucket.org/msaecker/monetdb-opencl/src/simple_mem_manager/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b70">
+	<monogr>
+		<title level="m" type="main">Distance Between Two Permutations?</title>
+		<author>
+			<persName><surname>Stackexchange</surname></persName>
+		</author>
+		<ptr target="https://math.stackexchange.com/questions/2492954/distance-between-two-permutations" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b71">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Brytlyt</surname></persName>
+		</author>
+		<ptr target="https://www.brytlyt.com/gpu-accelerated-database/#" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b72">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Apache</forename><surname>Calcite</surname></persName>
+		</author>
+		<ptr target="https://calcite.apache.org" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b73">
+	<monogr>
+		<ptr target="http://cogadb.cs.tu-dortmund.de/wordpress/download/" />
+		<title level="m">CoGaDB</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b74">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Kinetica</surname></persName>
+		</author>
+		<ptr target="https://www.kinetica.com/products/gpu-accelerated-database/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b75">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Monetdb</surname></persName>
+		</author>
+		<ptr target="www.monetdb.org" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b76">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Postgresql</surname></persName>
+		</author>
+		<ptr target="www.postgresql.org" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

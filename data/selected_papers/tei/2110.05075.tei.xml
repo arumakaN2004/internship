@@ -1,0 +1,1203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">DANIEL: A Fast and Robust Consensus Maximization Method for Point Cloud Registration with High Outlier Ratios</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2021-10-12">12 Oct 2021</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Lei</forename><surname>Sun</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">School of Mechanical and Power Engineering</orgName>
+								<orgName type="institution">East China University of Science and Technology</orgName>
+								<address>
+									<postCode>200237</postCode>
+									<settlement>Shanghai</settlement>
+									<country key="CN">China</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">DANIEL: A Fast and Robust Consensus Maximization Method for Point Cloud Registration with High Outlier Ratios</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2021-10-12">12 Oct 2021</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">41C966FB581A557D818453BE4F796CE7</idno>
+					<idno type="arXiv">arXiv:2110.05075v2[cs.CV]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T00:21+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Point cloud registration</term>
+					<term>robust estimation</term>
+					<term>consensus maximization</term>
+					<term>RANSAC</term>
+					<term>compatibility</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Correspondence-based point cloud registration is a cornerstone in geometric computer vision, robotics perception, photogrammetry and remote sensing, which seeks to estimate the best rigid transformation between two point clouds from the correspondences established over 3D keypoints. However, due to limited robustness and accuracy, current 3D keypoint matching techniques are very prone to yield outliers, probably even in very large numbers, making robust estimation for point cloud registration of great importance. Unfortunately, existing robust methods may suffer from high computational cost or insufficient robustness when encountering high (or even extreme) outlier ratios, hardly ideal enough for practical use. In this paper, we present a novel time-efficient RANSAC-type consensus maximization solver, named DANIEL (Double-layered sAmpliNg with consensus maximization based on stratIfied Element-wise compatibiLity), for robust registration. DANIEL is designed with two layers of random sampling, in order to find inlier subsets with the lowest computational cost possible. Specifically, we: (i) apply the rigidity constraint to prune raw outliers in the first layer of one-point sampling, (ii) introduce a series of stratified elementwise compatibility tests to conduct rapid compatibility checking between minimal models so as to realize more efficient consensus maximization in the second layer of two-point sampling, and (iii) probabilistic termination conditions are employed to ensure the timely return of the final inlier set. Based on a variety of experiments over multiple real datasets, we show that DANIEL is robust against over 99% outliers and also significantly faster than existing state-of-the-art robust solvers (e.g. RANSAC, FGR, GORE). To be specific, with 1000 correspondences and as many as 99% outliers, DANILE can render accurate results within 3 seconds, over 10000 times faster than RANSAC.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>I. INTRODUCTION</head><p>Point cloud registration is a fundamental task in the fields of 3D computer vision, robotics, photogrammetry and remote sensing. It aims to align two point clouds by estimating the optimal rigid transformation (including the rotation and translation) between them, and has been broadly applied in 3D reconstruction <ref type="bibr" target="#b0">[1]</ref>- <ref type="bibr" target="#b2">[3]</ref>, object recognition and localization <ref type="bibr" target="#b3">[4]</ref>- <ref type="bibr" target="#b6">[7]</ref>, SLAM <ref type="bibr" target="#b7">[8]</ref>, medical imaging <ref type="bibr" target="#b8">[9]</ref>, archaeology <ref type="bibr" target="#b9">[10]</ref>, etc.</p><p>Though Iterative Closet Point (ICP) <ref type="bibr" target="#b10">[11]</ref> is a popular registration method, its performance is still limited since it highly relies on the initial guess provided by users and is prone to converge to the local minima when the initialization is not good enough. To circumvent the need of initial guess, people tend to use 3D keypoint detecting and matching techniques (e.g. FPFH <ref type="bibr" target="#b11">[12]</ref>, ISS <ref type="bibr" target="#b12">[13]</ref>, 3DSmoothNet <ref type="bibr" target="#b13">[14]</ref>) to establish correspondences between the point clouds, and then estimate the transformation based on these correspondences. However, 3D keypoint matching is much less robust and accurate than 2D keypoint matching (e.g. SIFT <ref type="bibr" target="#b14">[15]</ref>, SURF <ref type="bibr" target="#b15">[16]</ref>), so it may easily generate a huge number of false matches, usually called outliers, among the putative correspondences. Consequently, robust estimation methods must be adopted to solve the correct transformation from the potentially abundant outliers.</p><p>Unfortunately, many existing robust methods have their own nonnegligible limitations. RANSAC <ref type="bibr" target="#b16">[17]</ref> is a well-known hypothesis-and-test consensus maximization paradigm for robust estimation, but it has exponentially growing computational cost w.r.t. the outlier ratio, thus unsuitable for handling high-outlier situations. Note that an outlier ratio of over 95% is common after 3D keypoint matching in real scenes <ref type="bibr" target="#b17">[18]</ref>, so RANSAC is not a generally practical option. Branch-and-Bound (BnB) <ref type="bibr" target="#b18">[19]</ref>, <ref type="bibr" target="#b19">[20]</ref>, as another famous robust estimator, can yield the globally optimal solution, but it also suffers from the worst-case exponential runtime w.r.t. the problem size. Other robust methods include the non-minimal global solvers such as FGR <ref type="bibr" target="#b20">[21]</ref>, GNC <ref type="bibr" target="#b21">[22]</ref> and ADAPT <ref type="bibr" target="#b22">[23]</ref> which are limited in robustness and generally cannot tolerate outlier ratios higher than 90%, the guaranteed outlier removal method GORE <ref type="bibr" target="#b17">[18]</ref> which may also be too slow for use due to its probable internal use of BnB, and the certifiably optimal solver TEASER <ref type="bibr" target="#b23">[24]</ref>, <ref type="bibr" target="#b24">[25]</ref> which is also slow without using parallelism programming. Hence, we can see that almost all of these methods have limited performance in some ways.</p><p>Therefore, our goal in this paper is to propose a new robust estimation approach, which can handle registration problems with high or extreme outliers in a time-efficient way.</p><p>Our Contributions. We present a specialized consensus maximization method to realize rapid robust estimation for point cloud registration with even extremely high outliers (e.g. up to 99%).</p><p>First, we abandon the traditional time-consuming singlelayered three-point sampling framework used in RANSAC, and present a more efficient strategy by smartly decomposing the three-point layer into: (i) a one-point sampling layer that serves as a raw outlier 'filter' on the basis of the 3D-geometric rigidity constraint to diminish the correspondence size, and (ii) a two-point sampling layer that performs random sampling and minimal model estimating. This strategy can significantly reduce the computational cost for obtaining an all-inlier subset from the random samples.</p><p>Moreover, for faster consensus maximization, we propose a compatibility-based consensus building strategy by introducing a novel stratified element-wise compatibility checking technique that is merely made up of very simple calculations and boolean conditions, in order to effectively cut down the time cost for the repetitive construction of consensus set as in RANSAC.</p><p>These two contributions lead to our robust solver DANIEL (Double-layered sAmpliNg with consensus maximization based on stratIfied Element-wise compatibiLity). Comprehensive experimental evaluation on various real-world datasets shows that the proposed solver is highly robust against over 99% outliers and is also rather fast in practice (running within 3 seconds for solving a 99%-outlier registration problem), outperforming existing state-of-the-art robust registration solvers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>II. RELATED WORK</head><p>This section provides brief reviews on addressing the point cloud registration problem with correspondences.</p><p>Before the application of robust solvers, correspondences have to be first established between the point clouds. 3D keypoint detecting and matching with feature descriptors <ref type="bibr" target="#b11">[12]</ref>, <ref type="bibr" target="#b12">[13]</ref>, <ref type="bibr" target="#b12">[13]</ref> is a widely-used process for building the correspondences, based on which registration solvers are able to estimate the best transformation.</p><p>In the most ideal case, assuming that there is no outlier among these putative correspondences, closed-form estimators can efficiently solve the optimal transformation based on eigenvector <ref type="bibr" target="#b25">[26]</ref> or Singular Value Decomposition (SVD) <ref type="bibr" target="#b26">[27]</ref>. More recent methods include the optimal BnB solver <ref type="bibr" target="#b27">[28]</ref> and the certifiable Semi-Definite relaxation method <ref type="bibr" target="#b28">[29]</ref>.</p><p>However, it is known to all that 3D keypoint matching is less robust than its 2D counterpart such as SIFT <ref type="bibr" target="#b14">[15]</ref> or SURF <ref type="bibr" target="#b15">[16]</ref> and could easily generate outliers to corrupt the performance of these outlier-intolerant solvers in practical use. Even worse, the outliers may sometimes occupy a massive majority of the correspondences (as shown in <ref type="bibr" target="#b17">[18]</ref> and Section IV), making inliers (correct matches) fairly sparse. In this case, we need to apply robust estimation to reject outliers and find the true inliers to make reasonable estimates, where the robustness as well as efficiency of the robust methods could determine the registration results to a great extent.</p><p>We introduce several types of robust solvers as follows.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Consensus Maximization</head><p>Consensus maximization consists in finding a model that can maximize the number of correspondences with residual errors lower than a certain inlier threshold w.r.t. this model. RANSAC <ref type="bibr" target="#b16">[17]</ref> is a very common consensus maximization paradigm via the hypothesize-and-test model-fitting framework. Besides, further techniques, including local optimization <ref type="bibr" target="#b29">[30]</ref>, <ref type="bibr" target="#b30">[31]</ref> correspondence sorting <ref type="bibr" target="#b31">[32]</ref>, etc, have been applied to improve the performance of RANSAC. However, the time cost of these RANSAC solvers generally increases exponentially with the outlier ratio. For instance, RANSAC should require more than 4.6×10 6 samples to select one all-inlier subset with 0.99 confidence if the outlier ratio is 99% in one registration problem. This would make RANSAC infeasible for use in realistic problems.</p><p>Another typical consensus maximization approach is BnB. It addresses the optimization problem globally optimally by searching in the parameter space (e.g. SO(3) w.r.t. rotation or SE(3) w.r.t. transformation). Unfortunately, BnB runs in exponential time and could not scale to problems with large correspondence numbers, but thousands of correspondences is quite common in reality, which limits the practicality of BnB.</p><p>ADAPT (Adaptive Trimming) <ref type="bibr" target="#b22">[23]</ref> provides a non-minimal way to solve the consensus maximization problem. It can be directly in conjunction with standard non-minimal solvers to find the maximum consensus set through iterations, but it has the issue of limited robustness. In the registration problem, ADAPT could hardly tolerate more than 90% outliers.</p><p>In essence, our solver DANIEL is also a consensus maximization method based on the RANSAC paradigm. But much differently, DANIEL employs a smarter framework by decomposing the sampling into two layers and applying the stratified compatibility checking before the consensus building, so it exceeds RANSAC in time-efficiency by tens to tens of thousands of times. B. M-Estimation M-estimation can actively decrease the weights of outliers by incorporating robust loss functions into the optimization process. Local M-estimators (e.g. <ref type="bibr" target="#b32">[33]</ref>- <ref type="bibr" target="#b34">[35]</ref>) can be used to minimize the object function, but the problem is that they must require the initial guess and hence is liable to converge to local solutions if the initial guess is poor. FGR <ref type="bibr" target="#b20">[21]</ref> first applied Graduated Non-Convexity (GNC) in the registration problem, and more recently, GNC is incorporated with nonminimal solvers and extended to more robotics and computer vision problems <ref type="bibr" target="#b21">[22]</ref>. However, these solvers generally have confined robustness against outliers. For example, FGR and GNC-TLS would both become brittle once the outlier ratio exceeds 90%.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Downside of RANSAC</head><p>We now provide a more explicit analysis on the limitation of RANSAC. In traditional RANSAC or many of its variants, when we obtain one minimal subset in a certain iteration of random sampling, we must then: (i) estimate the coarse minimal model (R * , t * ), and (ii) build the consensus set with this model by computing the residual errors w.r.t. all the correspondences. This consensus maximization strategy has two apparent downsides: (i) when the outlier ratio is high, the probability to sample an all-inlier subset can be extremely low, thus making a great number of iterations necessary (exponentially growing with the outlier ratio), and (ii) it is time-consuming to build the consensus set in every iteration, especially when the problem size is large (e.g. thousands of correspondences). And these two limitations are the main issues that we aim to circumvent by using our solver. III. OUR METHOD: DANIEL In this section, we present our robust point cloud registration method DANIEL.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Problem Formulation: Consensus Maximization</head><p>First of all, we introduce the consensus maximization formulation for the registration problem.</p><p>Assume that we have two sets of 3D points: X = {x i } N i=1 and Y = {y i } N i=1 where x i ↔ y i (x i , y i ∈ R 3 ) makes up a putative correspondence. Point cloud registration aims to estimate the best transformation including rotation R ∈ SO(3) and translation t ∈ R 3 that can align point set X and Y. If correspondence x i ↔ y i is an inlier, then we can have:</p><formula xml:id="formula_0">y i = Rx i + t + i ,<label>(1)</label></formula><p>where i ∈ R 3 denotes the noise measurement, so that the following relation</p><formula xml:id="formula_1">Rx i + t -y i ≤ ξ (<label>2</label></formula><formula xml:id="formula_2">)</formula><p>could be satisfied, where ξ ≥ denotes the inlier threshold; however, if x i ↔ y i is an outlier, we can assume:</p><formula xml:id="formula_3">Rx i + t -y i &gt; ξ.<label>(3)</label></formula><p>Usually, we assume the noise to be isotropic Gaussian with standard deviation σ, so the inlier threshold can be typically set as: ξ = 5 ∼ 6σ.</p><p>In this case, letting set N = {1, 2, . . . , N }, the registration problem can be written as the following formulation:</p><formula xml:id="formula_4">max M⊂N |M|, s.t. R M x i + t M -y i ≤ ξ, (∀i ∈ M)<label>(4)</label></formula><p>where (R M , t M ) represents a rigid transformation and M is its corresponding consensus set. The goal of formulation (4) is to find the transformation (R M , t M ) that maximizes the size of consensus M, the process of which is typically called consensus maximization. The goal of our solver is to solve (4) in a computationally efficient way.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Methodology Overview</head><p>Fig. <ref type="figure" target="#fig_0">1</ref> illustrates the effectiveness and the overview of our proposed solver DANIEL with descriptions given below.</p><p>In general, DANIEL maximizes the consensus set also by random sampling, but its main operation structure is significantly different from the traditional RANSAC solvers. To be specific, DANIEL consists of two random-sampling layers, where the latter is embedded into the main framework of the former. The first layer adopts one-point sampling in each iteration (in order to maximize the probability to obtain inliers) and then reduces the correspondence set size by using rigidity constraint. (See Section III-C for the first layer)</p><p>In one certain iteration of the first layer and after the reduction of the correspondence set, the second layer performs continuous random sampling of two points as well as the computing of the respective minimal models. In the meantime, a new stratified element-wise compatibility checking approach is proposed to conduct rapid compatibility checking between pairs of minimal models obtained, which serves as a prerequisite for consensus building in DANIEL. Only when we can obtain two minimal subsets (models) that are compatible with each other can we average the parameters of these two models and build the consensus set. Furthermore, we can derive probabilistic termination conditions (by computing maximum iteration numbers) for both of the two layers, and the maximized consensus in the second layer will be used to further maximize the consensus in the first layer. Finally, we can return the maximum consensus set in the first layer to further obtain the ultimate full inlier set. (See Section III-D for the second layer) C. First Layer: One-Point Sampling and Inlier Candidate Searching with Rigidity Constraint Rigidity <ref type="bibr" target="#b23">[24]</ref>, <ref type="bibr" target="#b35">[36]</ref>- <ref type="bibr" target="#b37">[38]</ref> (invariance of length) is a common pairwise constraint in 3D geometry. Specifically, for any two correspondences x i ↔ y i and x j ↔ y j that are both inliers, we can have the rigidity constraint such that</p><formula xml:id="formula_5">y i -y j -x i -x j ≤ 2ξ,<label>(5)</label></formula><p>which can be derived, based on triangular inequality and the property that norm is invariant to R, as follows:</p><formula xml:id="formula_6">y i -y j -x i -x j = R(x i -x j + R i -R j ) -x i -x j ≤ (x i -x j ) -(x i -x j ) + R ε i -R j = 2 ( i -j ) ≤ 2ξ.<label>(6)</label></formula><p>Intuitively, this constraint indicates that the length between two points (both inliers) remains fixed before and after the rigid transformation, which underlies our strategy to reduce the correspondence set in our first sampling layer. In the first layer of DANIEL, we perform one-point sampling, that is, to select only one random correspondence in each iteration, say correspondence n ∈ N (N = {1, 2, . . . , N } denotes the full correspondence set). Then, we employ rigidity constraint to sift out all the eligible correspondences from N that can satisfy (5) with n, and then add them to set C, called the 'inlier candidate set'. (See lines 3-9 in Algorithm 2)</p><p>The insight here lies in that if the sampled point n is an inlier, then all the other inliers must fulfill condition (5) with n and must therefore lie within set C. In this way, we can establish a smaller correspondence set for our second layer. Note that this step could be rather effective especially when the outlier ratio is high, since a large portion of 'raw' outliers can be swiftly removed by the rigidity constraint, exponentially increasing the probability of sampling an all-inlier subset later in the second layer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D. Second Layer: Two-Point Sampling and Consensus Maximization based on Stratified Element-wise Compatibility</head><p>In the second layer of DANIEL, with the correspondence n selected in the first layer, we only need to sample two more points to construct a three-point minimal subset for the estimation of the transformation, which requires much less computational cost in comparison with the traditional threepoint RANSAC since: (i) the correspondence set is reduced from the original set N to set C now, and (ii) the sampling dimension is reduced from 3 to 2 (three-point to two-point). Subsequently, rigidity constraint (5) can be applied once again for 'raw' outlier removal. When we select a pair of random correspondences {a, b} ⊂ C, knowing that both (a, n) and (b, n) have already satisfied rigidity in the first layer, we can further test (a, b) with (5). If satisfied, the three-point set {n, a, b} is entirely rigid (each line between any two points has fixed length after the transformation) and can be used to solve the transformation model (R * , t * ) minimally using Horn's triad-based method <ref type="bibr" target="#b25">[26]</ref>. (See lines 12-14 in Algorithm 2)</p><p>More importantly, we depart from the traditional samplingand-consensus-building technique as applied in RANSAC, and introduce a novel compatibility-based consensus maximization paradigm, which is partially inspired by <ref type="bibr" target="#b38">[39]</ref>.</p><p>Different from the standard procedure of first making an estimate with a minimal subset and then establishing the consensus set in every single iteration in traditional RANSAC, when we compute a minimal model (R * , t * ) with a random subset, we store its parameters and check the mutual compatibility between this model and every single existing model already in storage. (Intuitively, compatibility checking can be operated by measuring the mathematical error between the two models and then judging whether it is small enough.) Only when we have found two models that fulfill the mutual compatibility could we build the consensus set with these two models by computing the residual errors w.r.t. all the correspondences in set C. This strategy is inspired by the fact that models estimated with different true inliers should still be sufficiently similar (not equivalent due to the presence of noise), and it can tremendously curtail the time cost of the repeated but 'redundant' consensus building in every iteration of sampling. (See lines 15-17 in Algorithm 2) However, when the outlier ratio is high, we may have to sample a large number of random subsets and store many minimal models so as to achieve two all-inlier subsets to satisfy this compatibility condition. Consequently, we further propose a series of stratified element-wise compatibility tests in order to ensure high efficiency in our compatibility checking process.</p><p>1) Stratified Element-wise Model Compatibility: Instead of the holistic checking of compatibility, our idea is that two models must be mutually compatible as long as all their respective parameters are compatible. The parameters of the model involved in the registration problem include 9 scalars from the rotation matrix R ∈ SO(3) plus 3 scalars from the translation vector t ∈ R 3 , which can be represented as R =   r 1 , r 4 , r 7 r 2 , r 5 , r 8 r 3 , r 6 , r 9   and t = [t 1 , t 2 , t 3 ] , respectively. For a certain translation vector t * estimated from a minimal subset, it can be rewritten as:</p><formula xml:id="formula_7">t * = t gt + t ,<label>(7)</label></formula><p>where t gt represents the ground-truth translation and t ∈ R 3 denotes the noise measurement on translation. Now assume that we have two such minimal translations, say t * a and t * b . Then, we can derive the following compatibility condition if they are both inliers:</p><formula xml:id="formula_8">t * a -t * b = ta -t b ≤ 2ξ t ,<label>(8)</label></formula><p>where ξ t ≥ t is the noise upper-bound for translation, and we usually set ξ t = 5σ. Moreover, since the three elements in translation are completely independent, compatibility (8) can be easily decoupled into three errors in L1 norm:</p><formula xml:id="formula_9">|t * a1 -t * b1 |, |t * a2 -t * b2 | and |t * a3 -t * b3 |.</formula><p>We can then set a scalar threshold for each of them in order to fulfil condition <ref type="bibr" target="#b7">(8)</ref> such that</p><formula xml:id="formula_10">θ t = t * ap -t * bp ≤ 2µ √ 3 ξ t , (∀p ∈ {1, 2, 3})<label>(9)</label></formula><p>Algorithm 2: DANIEL Input : correspondences P = {(x i , y i )} N i=1 ; noise σ; minimum inlier number I min = max(5, 0.01N ); Output: optimal (R , t ); inlier set N ; 1 N ← [1, 2, . . . , N ], samp1 ← 0, N best ← ∅, bestSize 1 ← 0, maxItr 1 ← 459, and get θ r and θ t with (16) and ( <ref type="formula" target="#formula_10">9</ref>); 2 while samp 1 ≤ maxItr 1 do 3 Select a random n ∈ N , C ← ∅, and samp 1 ← samp 1 + 1; Solve (R † , t † ) non-minimally with S best using SVD <ref type="bibr" target="#b26">[27]</ref>, and N best ← ∅; % Obtain the consensus set of current R † and t † % for all j ∈ N do if R † x j + t † -y j ≤ 5σ then N best ← N best ∪ {j}; end end bestSize 1 ← |N best |, and update maxItr 1 with (20); end end Solve (R , t ) non-minimally with N best using SVD, and N ← ∅; % Obtain the consensus set with current R and t % for all k ∈ N do if R x k + ty k ≤ 5σ then N ← N ∪ {j}; end end Solve (R , t ) non-minimally with N using SVD; return (R , t ) and N ; where µ ≥ 1. Note that if µ = 1, (9) ⇒ (8). But we want a slightly more lenient threshold, so µ can be set to slightly larger than 1. In practice, we can empirically set µ = 1.2.</p><p>For rotation, the widely-used geodesic distance <ref type="bibr" target="#b39">[40]</ref> is represented by angle and requires relatively complex computation including arccos and trace, so it is difficult to be rewritten as element-wise. But according to <ref type="bibr" target="#b39">[40]</ref>, the chordal distance, having natural relation to the geodesic distance, enables us to derive a series of element-wise compatibility conditions.</p><p>Assume that we have two rotations R * a and R * b estimated from two minimal subsets. d chord denotes the chordal distance between them that can be written as:</p><formula xml:id="formula_11">d chord (R * a , R * b ) = R * a -R * b F = 2 √ 2 sin( d geo (R * a , R * b ) 2</formula><p>), (10) where • F denotes the Frobenius norm and d geo (•, •) means the geodesic distance <ref type="bibr" target="#b39">[40]</ref> such that</p><formula xml:id="formula_12">d geo (R * a , R * b ) = arccos trace(R * a R * b ) -1 2 . (<label>11</label></formula><formula xml:id="formula_13">)</formula><p>Chordal distance (10) intuitively represents the square root of the sum of sqaures of all the 9 parameters in matrix R * a -R * b . Now our goal is to set a proper threshold for each of them as in <ref type="bibr" target="#b8">(9)</ref>. Similarly, a minimal rotation R * can be described by:</p><formula xml:id="formula_14">R * = R gt • Exp [ R ] × ,<label>(12)</label></formula><p>where R gt is the ground-truth rotation, R ∈ R 3 is the noise measurement on rotation, [ • ] × denotes the skew-symmetric matrix for the size-3 vector, and Exp( • ) is the exponential map of matrix. Then we let R = S • e where e is a random vector of unit length and S denotes its scale, and according to <ref type="bibr" target="#b40">[41]</ref>, the geodesic error between R * and I 3 can be written as:</p><formula xml:id="formula_15">d geo (R * , I 3 ) = S ,<label>(13)</label></formula><p>and based on the triangular inequality of geodesic distances, we can then have that</p><formula xml:id="formula_16">d geo (R * a , R * b ) ≤ d geo (R * a , I 3 ) + d geo (R * b , I 3 ) = 2S , (<label>14</label></formula><p>) so that the chordal distance between R * a and R * b satisfies:</p><formula xml:id="formula_17">d chord (R * a , R * b ) ≤ 2 √ 2 sin (S ) .<label>(15)</label></formula><p>Afterwards, the threshold for the L1-norm distance of each of the 9 element in rotation should be:</p><formula xml:id="formula_18">θ r = r * aq -r * bq ≤ µ • 2 √ 2 sin (S ) 3 , (∀q ∈ {1, 2, . . . , 9})<label>(16)</label></formula><p>where µ ≥ 1 and we can choose µ = 1.2 for practical use, similar to <ref type="bibr" target="#b8">(9)</ref>. Note that in practice, if the maximum distances (diameters) of the point cloud in the 3 axes (X,Y and Z) are D X , D Y and D Z and their mean value is D, we can provide an empirical choice for S such that</p><formula xml:id="formula_19">S = 10 σ D .<label>(17)</label></formula><p>Up to now, we can render our fast compatibility checking method that we name CompatibilityStaircase because it is operated like a staircase, only when the first condition is satisfied could we proceed to the second condition, as demonstrated in Algorithm 1. (Note that we use V (y) to denote the y th entry of the vector V .)</p><p>Description of Algorithm 1: With two minimal models (R * a , t * a ) and (R * b , t * b ) estimated from two minimal subsets, we vectorize R * a (and R * b ) in column-wise and stack it with t * a (and t * b ) to form the size-12 vector T a (and T b ) (line 1). Subsequently, we check the element-wise compatibility for the 12 pairs of elements based on condition ( <ref type="formula" target="#formula_10">9</ref>) and ( <ref type="formula" target="#formula_18">16</ref>) in sequence. If the i th element pair is not mutually compatible, then the rest 12 -i element pairs are no longer required to be checked. This operation could be easily realized by lines 2-9, where 'comp = 1' defines that the two models are compatible with each other whereas 'comp = 1' symbolizes their mutual incompatibility. Note that the operations mainly are subtracting, getting absolute values, and boolean conditions, which are all rather fast to implement.</p><p>2) Parameter Averaging for Consensus Building: Once two mutually compatible models (subsets) are found, implying that two different subsets are approximately pointing to the same model, it is reasonable and necessary to establish and evaluate the consensus set over these two models. Note that in traditional RANSAC, minimal models may be easily affected by noise, hence probably deviating from the ground-truth model to a great extent. But fortunately, since we have two models now, averaging them could reduce the influence of noise. Here, we prefer parameter averaging to applying the non-minimal solvers (e.g. SVD <ref type="bibr" target="#b26">[27]</ref>) because: (i) the former is more time-efficient, and (ii) the advantage of non-minimal solvers can be hardly shown here because the correspondence number is relatively small (no greater than 6).</p><p>For translation, we directly adopt the mean vector:</p><formula xml:id="formula_20">t • = t a + t b 2 , (<label>18</label></formula><formula xml:id="formula_21">)</formula><p>while for rotation, we adopt the geodesic L2-mean <ref type="bibr" target="#b39">[40]</ref> such that</p><formula xml:id="formula_22">R • = R a • Exp log(R a R b ) 2 ,<label>(19)</label></formula><p>where log( • ) denotes the logarithm of matrix. Here, we introduce functions: AverageRotPara(R a , R b ), AverageTran-Para(t a , t b ), to represent the parameter averaging operations in ( <ref type="formula" target="#formula_22">19</ref>) and ( <ref type="formula" target="#formula_20">18</ref>), respectively. Subsequently, we can compute the residual errors of the correspondences in set C using R • and t • and then build the consensus set. (See lines 18-29 in Algorithm 2)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E. Probabilistic Computation of Maximum Iteration Numbers</head><p>There exist two maximum iteration numbers involved in DANIEL, one for the one-point sampling in the first layer and the other for the two-point sampling in the second layer.</p><p>In the first layer, according to <ref type="bibr" target="#b16">[17]</ref>, <ref type="bibr" target="#b29">[30]</ref>, given the size of the minimal subset A 1 = 1 (since we use one-point sampling), the so-far-the-best consensus set N best , and the probability of sampling at least one all-inlier subset P 1 = 0.99 (sufficiently</p><p>20 40 60 80 90 92 95 96 97 98 99 Outlier Ratio [%] 10 -1 10 0 10 1 Time [s] FGR GNC-TLS ADAPT RANSAC LO-RANSAC FLO-RANSAC GORE GORE+RANSAC DANIEL 20 40 60 80 90 92 95 96 97 98 99 Outlier Ratio [%] 10 0 10 2 Rotation Error [deg] FGR GNC-TLS ADAPT RANSAC LO-RANSAC FLO-RANSAC GORE GORE+RANSAC DANIEL 20 40 60 80 90 92 95 96 97 98 99 Outlier Ratio [%] 10 -4 10 -3 10 -2 10 -1 Translation Error [m] FGR GNC-TLS ADAPT RANSAC LO-RANSAC FLO-RANSAC GORE GORE+RANSAC DANIEL Fig. 2: Standard benchmarking results in boxplot. We show the rotation and translation estimation accuracy as well as the runtime of different solvers over the 'bunny' dataset [42] w.r.t. increasing outlier ratios from 20% up to 99%. The top-left image exemplifies the correspondences with 95% outliers in our experimental environment, where green lines denote the inliers while red lines denote the outliers.</p><p>close to 1), we can compute the expected maximum number of (random sampling) iteration such that</p><formula xml:id="formula_23">maxItr 1 ≥ log (1 -P 1 ) log 1 -|N best | N A1 . (<label>20</label></formula><formula xml:id="formula_24">)</formula><p>At the beginning of the algorithm, we are required to preset a minimum inlier number I min (usually we set I min = 0.01N in practice), so replacing |N best | with I min in (20), we can have maxItr 1 = 459. During the sampling process, whenever a new consensus set is obtained, we update maxItr 1 with (20). (See line 42 in Algorithm 2) In the second layer, we set A 2 = 2 (two-point sampling) and require to sample at least two all-inlier minimal subsets, so we can set P 2 = 0.995, and then compute maxItr 2 as</p><formula xml:id="formula_25">maxItr 2 ≥ 2 • log (1 -P 2 ) log 1 -Imin |C| A2 . (<label>21</label></formula><formula xml:id="formula_26">)</formula><p>In this case, the probability of sampling two all-inlier subsets to fulfill the mutual compatibility should be 0.995 2 ≈ 0.99.</p><p>Similarly, during the sampling process, when we construct a new consensus set after the compatibility of two subsets, we can update maxItr 2 with <ref type="bibr" target="#b20">(21)</ref>. (See lines 27 in Algorithm 2)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F. Main Algorithm</head><p>The pseudocode of the main algorithm of DANIEL is provided in Algorithm 2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Description of Algorithm 2:</head><p>After the initialization setup, we start the first layer of one-point random sampling with rigidity examining, as described in Section III-C. If the size of set C exceeds I min , meaning that n is likely to be an inlier, we then move on to the second layer of two-point random sampling, as described in Section III-D. This layer has two sequential steps: (i) continuous sampling and model estimating with mutual compatibility checking, and (ii) parameter averaging to build the consensus set after a pair of compatible models are detected. In both sampling layers, we update the best consensus set (replacing the smaller consensus set with the larger one) as well as the maximum iteration numbers (according to Section III-E) iteratively. Note that the consensus updating and maximizing procedure in the second layer is conducted within set C, while in the first layer it uses the complete correspondence set N . Eventually, when the first layer converges 1 , the best consensus set can be applied to obtain the final inlier set and to compute the optimal transformation for this registration problem.</p><p>'1+2&lt;3'? Why is DANIEL Faster? Our DANIEL uses a one-point sampling layer plus an inner two-point sampling layer, while traditional RANSAC adopts one single three-point sampling layer. Though it seems that 1+2 should be equal to 3, DANIEL can be in fact up to over 10 thousand times faster than RANSAC. The main reasons are given as follows.</p><p>First, in the RANSAC paradigm, the theoretical maximum iteration number of finding the best consensus set should be</p><formula xml:id="formula_27">maxItr = log (1 -0.99) log 1 -N inlier N A ,<label>(22)</label></formula><p>1 Here, convergence means that the actual iteration number reaches the current maximum iteration number computed with the best consensus set so far using formulation (20) or <ref type="bibr" target="#b20">(21)</ref>. It is the stop condition of random sampling.</p><p>FPFH Correspondences Registration by DANIEL FPFH Correspondences Registration by DANIEL bunny, N = 1401, 92.78% armadillo, N = 876, 89.81% dragon, N = 1208, 89.97% cheff, N = 1500, 93.09% chicken, N = 1500, 91.73% rhino, N = 1500, 93.88% parasauro, N = 1500, 92.98% T-rex, N = 1500, 91.95%</p><p>Fig. <ref type="figure">3</ref>: Qualitative registration results (boxplot) on multiple real point cloud datasets using our solver DANIEL. The first column shows the correspondences matched by FPFH <ref type="bibr" target="#b11">[12]</ref> where green lines denote the inliers while red lines denote the outliers. The second column displays the registration (projection) result using the transformation estimated by DANIEL.</p><p>where N inlier is the true inlier number and A is the subset size. The function of the first layer is two-fold: (i) to reduce N , which exponentially decrease maxItr , and (ii) to lower A (from 3 to 2), which also exponentially decrease maxItr . And when we reach the second layer, where both N and A are reduced, the maximum iteration number has enormously declined. Besides, the first layer only involves the computation of norms and the judging of boolean conditions, so its own computational cost is fairly low. Using such a 'cheap' operation in exchange for the exponential decrease of iteration number is completely rewarding, and that is why DANIEL is much faster than RANSAC. Second, another reason lies in our stratified compatibility checking method. Note that in each iteration, we replace the traditional repeated consensus building operation with the compatibility checking, where the latter also only consists of norm computing and boolean conditions, so the efficiency can be greatly enhanced. Generally, the larger the problem size N is, the more apparent the speed superiority of DANIEL will be. In experiments, we further compare the runtime of DANIEL against that of RANSAC (Fig. <ref type="figure" target="#fig_3">5</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>IV. EXPERIMENTS AND APPLICATIONS</head><p>In this section, we conduct multiple comprehensive experiments on the basis of various realistic datasets in order to fully evaluate the performance of DANIEL, in comparison with other state-of-the-art competitors. All the experiments are implemented in Matlab over a laptop with a 2.8Ghz CPU and a 16GB RAM without using any parallelism programming.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Standard Benchmarking on Semi-Synthetic Data</head><p>We first evaluate our DANIEL in the standard benchmarking experiment (the point cloud used is realistic while the outliers are artificially generated, thus called semi-synthetic), in comparison with the existing state-of-the-art solvers including: (i) three non-minimal solvers: FGR <ref type="bibr" target="#b20">[21]</ref>, GNC-TLS <ref type="bibr" target="#b21">[22]</ref> and ADAPT <ref type="bibr" target="#b22">[23]</ref>, (ii) three RANSAC solvers: RANSAC <ref type="bibr" target="#b16">[17]</ref>, LO-RANSAC <ref type="bibr" target="#b29">[30]</ref> and FLO-RANSAC [31] (also called LO + -RANSAC), and (iii) the guaranteed outlier bunny armadillo dragon cheff chicken rhino parasauro T-rex Point Cloud 10 -4 10 -2 10 0 10 2 Rotation Error [deg] FGR GNC-TLS ADAPT RANSAC LO-RANSAC FLO-RANSAC GORE GORE+RANSAC DANIEL bunny armadillo dragon cheff chicken rhino parasauro T-rex Point Cloud 10 -5 10 0 Translation Error [m] FGR GNC-TLS ADAPT RANSAC LO-RANSAC FLO-RANSAC GORE GORE+RANSAC DANIEL bunny armadillo dragon cheff chicken rhino parasauro T-rex Point Cloud 10 -1 10 0 10 1 10 2 Time [s] FGR GNC-TLS ADAPT RANSAC LO-RANSAC FLO-RANSAC GORE GORE+RANSAC DANIEL Fig. 4: Quantitative registration results (boxplot) on multiple real point cloud datasets. The performances (estimation errors and runtime) of different solvers over different point clouds tested are shown.</p><p>removal solver GORE <ref type="bibr" target="#b17">[18]</ref> as well as its enhanced version GORE+RANSAC 2 . Note that the RANSAC solvers are all set with 10000 maximum iterations and 0.99 confidence, and the local optimization is set with 10 iterations. For all solvers, the inlier threshold is set to ξ = 6σ. For quantitative evaluation of estimation errors, we use the geodesic error <ref type="bibr" target="#b23">(24)</ref> to represent rotation error in degrees such that</p><formula xml:id="formula_28">E rot (R gt , R ) = arccos trace(R gt R ) -1 2 • 180 π • ,<label>(23)</label></formula><p>and use L2-norm to represent translation error in meters such that E tran (t gt , t ) = t gt -t m,</p><p>where R gt and t gt denotes the ground-truth transformation. We adopt the 'bunny' point cloud dataset from the Stanford 3D Scanning Repository <ref type="bibr" target="#b41">[42]</ref>. This point cloud is downsampled to N = 1000 and resized to be placed a [-0.5, 0.5] 3 m box as our initial point set X = {x i } N i=1 . Then we transform X with a random transformation such that R ∈ SO(3) and t ∈ R 3 (||t|| ≤ 3), and add random noise with σ = 0.01m to the transformed point set Y = {y i } N i=1 . To create outliers simulating cluttered scenes, we artificially corrupt (replace) 20% to 99% of the points in Y with completely random points inside a 3D sphere of radius 1. The boxplot benchmarking results are shown in Fig. <ref type="figure">2</ref>, in which 50 Monte Carlo runs are implemented to obtain the result data.</p><p>From Fig. <ref type="figure">2</ref>, we can clearly observe that non-minimal solvers (FGR, GNC-TLS and ADAPT) fail at 90-92% outliers, and the RANSAC solvers (RANSAC, LO-RANSAC and FLO-RANSAC) with 10000 maximum iterations break at over 95% outliers, meanwhile requiring very long computational time with high outlier ratios, whereas GORE, GORE+RANSAC and our DANIEL are robust against as many as 99% outliers. Furthermore, DANIEL is the fastest solver at all outlier ratios (from 20% to 99%) with (at least one of) the highest estimation accuracy, superior to all the other tested competitors in overall performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Runtime Comparison against RANSAC</head><p>Since that RANSAC has been a de-facto standard among all the robust solvers, we exclusively compare the runtime of our DANIEL with that of RANSAC, in order to more clearly observe DANIEL's performance in efficiency. Note that in 2 Further using RANSAC to find the best consensus set after the guaranteed outlier removal of GORE.</p><p>0.2 0.4 0.6 0.8 0.9 0.95 0.99 Outlier Ratio [%] this experiment, no maximum iteration number is imposed to RANSAC and we simply wait for it until convergence. We also adopt the experimental setup in Section IV-A and demonstrate the mean runtime (based on 50 data points) of these two solvers w.r.t. increasing outlier ratios from 20% up to 95%. But when the outlier ratio is 99%, RANSAC would take over 7 hours per run, making it difficult to measure its mean runtime. Fortunately, we can reasonably deduce its runtime at 99% by computing the theoretical maximum iteration based on <ref type="bibr" target="#b21">(22)</ref>. Note that in each iteration of RANSAC, the operations are almost constant and fixed, that is, minimal sampling, model estimating and consensus building, so its runtime should be mainly dependent on its iteration number. For example, in our experiment, RANSAC's mean runtime at 95% is found to be 7.97 times greater than that at 90%, which fits well with the fact that the maximum iteration number required for 95% is 8 times greater than that required for 90% according to <ref type="bibr" target="#b21">(22)</ref>. As a result, since that the maximum iteration number of RANSAC at 99% outliers should be 125 greater than that at 95% which is about 206.37 seconds in average, the runtime of RANSAC at 99% can be computed as 206.37×125≈25,796 seconds.</p><p>Thus, according to Fig. <ref type="figure" target="#fig_3">5</ref>, we can see that DANIEL is 75 times faster than RANSAC at 90%, 357 times faster at 95%, and more than 10000 times faster at 99%, so that the efficiency superiority of DANIEL is extremely obvious.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Reslistic Registration on Real Data</head><p>We conduct realistic point cloud registration experiments for further comparative evaluation over more datasets, including the 'bunny', 'armadillo' and 'dragon' from the Stanford 3D Scanning Repository <ref type="bibr" target="#b41">[42]</ref>, as well as the 'cheff ', 'chicken', 'rhino', 'parasaurolophus' and 'T-rex' from Mian's dataset <ref type="bibr" target="#b43">[44]</ref>, <ref type="bibr" target="#b44">[45]</ref> (8 point cloud datasets in total). For each point cloud above, we first resize it to fit in a [-50, 50] 3 m box, then manually divide its full scan into 10 random partial scans where each scan shares 30%-35% overlapping with the original full scan, generate random transformations (R ∈ SO(3)</p><p>Correspondences GNC-TLS FLO-RANSAC GORE+RANSAC DANIEL N = 534, 97.94% 133.649 • , 2.206m, 0.065s 90.351 • , 2.177m, 15.391s 0.807 • , 0.024m, 0.998s 0.807 • , 0.024m, 0.259s Scene-01, mug N = 458, 95.41% 101.597 • , 1.632m, 0.103s 171.168 • , 2.401m, 18.079s 0.187 • , 0.003m, 0.827s 0.187 • , 0.003m, 0.291s Scene-02, box N = 689, 97.68% 92.381 • , 0.591m, 0.055s 110.968 • , 2.199m, 15.839s 0.198 • , 0.003m, 1.329s 0.139 • , 0.003m, 0.103s Scene-03, cap N = 304, 97.04% 150.055 • , 1.566m, 0.041s 33.426 • , 0.749m, 12.562s 1.969 • , 0.024m, 0.763s 1.969 • , 0.024m, 0.118s Scene-04, mug N = 773, 97.41% 138.748 • , 2.567m, 0.132s 152.764 • , 2.566m, 29.398s 0.427 • , 0.011m, 1.321s 0.427 • , 0.011m, 0.310s</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Scene-05, box</head><p>Fig. <ref type="figure">6</ref>: Object localization and pose estimation results on the RGB-D scenes dataset <ref type="bibr" target="#b42">[43]</ref>. The left-most column shows the raw FPFH correspondences where information regarding the correspondence number and outlier ratio is also provided, and the rest columns show the registration results (reprojecting the object back to the scene with the transformation estimated) using GNC-TLS, FLO-RANSAC, GORE+RANSAC and DANIEL, respectively. On top of the results of each solver, from left to right, we display the rotation error (in degrees), translation error (in meters) and runtime (in seconds), respectively. Best results are shown in bold font.</p><p>and t ∈ R 3 where ||t|| ≤ 100) to transform these partial scans, and finally use FPFH <ref type="bibr" target="#b11">[12]</ref> (Matlab function: extractF-PFHFeatures) to establish correspondences between each of the transformed partial scans and the initial full scan. When N &gt; 1500, we only preserve the first 1500 correspondences. Owing to serious partiality, the FPFH correspondences often contain huge amounts of outliers. Subsequently, these correspondences are fed to our DANIEL as well as the other solvers included in Section IV-A to robustly solve the registration problems (10 for each point cloud, hence 80 problems in total), where the noise is set to σ = 0.1m.</p><p>The qualitative registration examples (one example for each point cloud) are shown in Fig. <ref type="figure">3</ref>, where the average correspondence number and outlier ratio of each point cloud are labeled on the left side of the examples. In addition, the quantitative results in boxplot are displayed in Fig. <ref type="figure">4</ref>. We can find that our DANIEL (i) is the most robust and accurate solver, never yielding any single wrong estimate throughout the tests, and (ii) is fast in practice. Note that though the non-minimal solvers seem to show similar or even better (e.g. GNC-TLS) efficiency compared to DANIEL, they are prone to generate wrong results, unable to keep stably robust in all tests. Besides, the RANSAC solvers require relatively long runtime, and also occasionally return failure cases, while single-handed GORE has poor accuracy despite its promising runtime. GORE+RANSAC is the only solver that can have comparable robustness and accuracy with our DANIEL, but it is apparently slower than DANIEL. So overall, DANIEL manifests the best performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D. Real Application: Object Localization</head><p>We evaluate DANIEL in the real-world 3D object localization and pose estimation application. We adopt the large-scale RGB-D Scenes dataset <ref type="bibr" target="#b42">[43]</ref>, where 3D object models (point clouds) in different shapes and different RGB-D scene scans are provided. For each pair of object and scene, we extract we use SURF <ref type="bibr" target="#b15">[16]</ref> (Matlab function: detectSURFFeatures) to match 2D keypoint correspondences across the two RGB images and then convert them into 3D correspondences by using depth data and camera intrinsic parameters. We also apply the four solvers: GNC-TLS, FLO-RANSAC, GORE+RANSAC and DANIEL, for comparative evaluation.</p><p>Both qualitative and quantitative scan matching results are displayed in Fig. <ref type="figure">8</ref>, where we show the raw correspondences matched by SURF, and the inliers found as well as the scan matching results by the respective robust solvers in qualitative results, and show the registration status (Fail means that the scenes are wrongly stitched and Succeed means that the stitching is successful), RMSE (Root Mean Square Error) and runtime in quantitative results. Though 2D keypoint matching is used, we can observe that the inliers are merely a small minority of the putative correspondences. The results show that GNC-TLS is the least robust solver, failing in 70% tests, and FLO-RANSAC and GORE-RANSAC both generate a few failure cases but their runtime are too slow for practical use. Our DANIEL remains highly robust in all tests and also most often has the lowest RMSE and the fastest speed, which further validates the promising practicality of DANIEL.</p><p>V. CONCLUSION In this paper, a novel consensus maximization method for correspondence-based robust point cloud registration with high or even extreme outliers is proposed. We design a doublelayered random sampling framework with the smart application of 3D rigidity constraint, in order to tremendously reduce the computational cost for sampling pure inlier subsets even in high-outlier registration problems. We further render a stratified element-wise compatibility checking technique during the sampling process, which intends to circumvent the repeated consensus building procedure so as to accelerate the algorithm convergence. These two contributions enable both the high robustness and the high time-efficiency of the resulting solver DANIEL. Extensive experiments over diverse datasets validate that DANIEL is superior to other existing state-of-the-art methods. To be specific, DANIEL is robust against extremely high outlier ratios as many as 99%, is up to four orders of magnitude faster than RANSAC and also faster than other solvers in most cases, and proves to be effective in practical application problems such as object pose estimation and scan matching. The source code of DANIEL is available at: <ref type="url" target="https://github.com/LeiSun-98/Daniel">https://github.com/LeiSun-98/Daniel</ref>.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Fig. 1 :</head><label>1</label><figDesc>Fig. 1: Illustration of robust point cloud registration using our solver DANIEL. (a) An example of a registration problem with N = 1000 correspondences and only 10 inliers. (b) DANIEL can robustly estimate the best transformation in only 2.597 seconds. (c) An intuitive overview of DANILE. Please see Section III-B for explicit descriptions.</figDesc><graphic coords="3,24.98,86.77,163.80,79.85" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Algorithm 1 :</head><label>1</label><figDesc>CompatibilityStaircase Input : two minimal models: (R * a , t * a ) and (R * b , t * b ); element-wise thresholds θ r and θ t ; Output: boolean compatibility status comp; 1 T a ← [vec(R * a ) , t * a ] , T b ← [vec(R * b ) , t * b ] , θ ← [θ r , . . . , θ r 9×θ r , θ t , . . . , θ t 3×θ t ] , and comp ← 0; 2 for rep = 1 : 12 do 3 if |T a (rep) -T b (rep)| &gt; θ(rep) boolean compatibility status comp;</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>4 for 6 C 9 if 20 % 23 SbestSize 2 then 27 SbestSize 2 ≥</head><label>4692023272</label><figDesc>all i ∈ N and i = n do 5 if correspondence pair (i, n) can satisfy condition (5) then |C| ≥ I min then bestSize 2 ← 0, samp 2 ← 0 and S best ← ∅; while samp 2 ≤ maxItr 2 do Select a random subset {a, b} ⊂ C, and samp 2 ← samp 2 + 1; if correspondence pair (a, b) can satisfy condition (5) then Estimate (R * , t * ) minimally using Horn's method [26]; R ← R ∪ {R * }, and T ← T ∪ {t * }; for z = 1 : (|R| -1) do 17 comp ←CompatibilityStaircase(R (z) , T (z) , R * , t * , θ r , θ t ); 18 if comp = 1 then 19 R • ←AverageRotPara(R (z) , R * ), t • ←AverageTranPara(T (z) , t * ), and S ← ∅; Obtain the consensus set of the averaged model: R • and t • % 21 for all j ∈ C do 22 if R • x j + t • -y j | ≤ 5σ then best ← S, bestSize 2 ← |S|, and update maxItr 2 with (21); bestSize 1 then</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Fig. 5 :</head><label>5</label><figDesc>Fig. 5: Comparison of mean runtime between DANIEL and RANSAC w.r.t. increasing outlier ratios.</figDesc></figure>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Correspondences GNC-TLS FLO-RANSAC GORE+RANSAC DANIEL N = 186, 95.16% 131.278 • , 2.784m, 0.032s 0.261 • , 0.005m, 6.024s 0.261 • , 0.005m, 0.604s 0.261 • , 0.005m, 0.057s Scene-06, can N = 214, 95.33% 104.921 • , 1.537m, 0.031s 0.544 • , 0.012m, 6.814s 0.544 • , 0.012m, 0.744s 0.544 • , 0.012m, 0.059s Scene-07, cap N = 326, 96.32% 102.869 • , 1.769m, 0.045s 1.272 • , 0.017m, 12.510s 1.272 • , 0.017m, 0.784s 1.272 • , 0.017m, 0.093s Scene-11, can N = 339, 97.05% 140.652 • , 2.390m, 0.038s 121.956 • , 4.738m, 18.808s 0.582 • , 0.014m, 0.753s 0.582 • , 0.014m, 0.119s Scene-12, mug N = 382, 96.07% 103.388 • , 1.950m, 0.047s 0.640 • , 0.006m, 17.814s 0.640 • , 0.006m, 0.910s 0.640 • , 0.006m, 0.103s</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Scene-14, bowl</head><p>Fig. <ref type="figure">7</ref>: Supplementary object localization and pose estimation results on the RGB-D scenes dataset <ref type="bibr" target="#b42">[43]</ref>. The explicit organization of the results is similar to Fig. <ref type="figure">6</ref>. Best results are shown in bold font.</p><p>the point cloud of the object from the scene according to the ground-truth labels, and then change the pose of this object with a random transformation (||t|| ≤ 3). Afterwards, we downsample the object and the scene and apply FPFH to build correspondences between the transformed object and the entire scene, which would easily trigger high outlier ratios. Then, we use one non-minimal solver: GNC-TLS, one RANSAC solver: FLO-RANSAC (with 10000 maximum iterations), one guaranteed outlier removal solver: GORE+RANSAC, and our solver DANIEL to estimate the relative pose (rigid transformation) between the object and scene, where noise is constantly set to σ = 0.001m.</p><p>We conduct 10 tests over 10 scenes with 5 objects, including the coffee mug, cereal box, cap, soda can and bowl, where all these tests are with extreme outlier ratios (ranging from 95.16% to 97.94%). We report the qualitative and quantitative object localization results in Fig. <ref type="figure">6</ref> and <ref type="figure">7</ref>, where each figure shows the results of 5 tests in 5 scenes (with possibly different objects). We can see that in such a high-outlier environment, GNC-TLS fails to render reasonable results in all tests, while FLO-RANSAC, mostly running in tens of seconds, could only succeed in 40% tests. GORE+RANSAC and our DANIEL are the two solvers that can successfully localize all the objects (to be specific, estimate the correct transformation and reproject the object back to the scene) in all the 10 tests. More importantly, DANIEL runs only in tens or hundreds of milliseconds and is significantly faster than GORE+RANSAC, showing the most outstanding performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E. Scan Matching</head><p>Scan matching, or called scene stitching, is another crucial application of point cloud registration, underlying the 3D reconstruction and SLAM technologies. We test DANIEL for scan matching based on the Microsoft 7-scenes dataset <ref type="bibr" target="#b45">[46]</ref> that provides realistic RGB images with associated depth images. We deliberately select 10 pairs of scans with overlapping scenes from the red kitchen, office, chess, stairs and heads. Since FPFH may generate too many outliers on RGB-D data,</p><p>Correspondences GNC-TLS FLO-RANSAC GORE+RANSAC DANIEL N = 1840 Fail, \, 0.245s Succeed, 0.308, 8.960s Succeed, 0.283, 11.727s Succeed, 0.299, 0.182s red kitchen N = 1273 Fail, \, 0.118s Succeed, 0.352, 34.662s Succeed, 0.343, 8.657s Succeed, 0.335, 1.190s red kitchen N = 900 Fail, \, 0.093s Succeed, 0.438, 12.606s Succeed, 0.335, 7.440s Succeed, 0.314, 0.177s red kitchen N = 1984 Succeed, 0.314, 0.291s Succeed, 0.516, 8.044s Succeed, 0.323, 74.158s Succeed, 0.301, 0.272s red kitchen N = 1823 Fail, \, 0.199s Fail, \, 49.098s Fail, \, 63.692s Succeed, 0.278, 0.781s red kitchen N = 2002 Succeed, 0.288, 0.293s Succeed, 0.502, 19.645s Succeed, 0.292, 70.343s Succeed, 0.287, 0.278s chess N = 1822 Fail, \, 0.262s Fail, \, 48.811 Succeed, 0.326, 12.171s Succeed, 0.324, 0.784s office N = 985 Fail, \, 0.112s Succeed, 0.373, 26.628 Succeed, 0.360, 9.035s Succeed, 0.334, 0.249s office N = 244 Fail, \, 0.036s Succeed, 0.430, 0.706 Succeed, 0.330, 0.418s Succeed, 0.430, 0.039s stair N = 2001 Succeed, 0.224, 0.294s Succeed, 0.262, 5.414 Succeed, 0.225, 49.971s Succeed, 0.227, 0.269s</p><p>heads Fig. <ref type="figure">8</ref>: Scan matching results on the Microsoft 7-scenes dataset <ref type="bibr" target="#b45">[46]</ref>. The left-most column demonstrates the putative correspondences matched by SURF in cyan lines (already converted into the 3D space using depth and calibration information), and the rest columns show: (i) the inliers found and (ii) the qualitative scene stitching results, using FLO-RANSAC, GNC-TLS, GORE+RANSAC and DANIEL, respectively. On top of the results of each solver, from left to right, we display the stitching status (either Fail or Succeed), the RMSE and runtime (in seconds), respectively. Note that stitching with visibly distinguishable error should be regarded as Fail, and when the stitching is failed, we no longer display the RMSE since it would become meaningless. Best results are shown in bold font. Best viewed when zoomed-in.</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Rgb-d mapping: Using kinect-style depth cameras for dense 3d modeling of indoor environments</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Henry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Krainin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Herbst</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Fox</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The International Journal of Robotics Research</title>
+		<imprint>
+			<biblScope unit="volume">31</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="647" to="663" />
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Robust reconstruction of indoor scenes</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q.-Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Koltun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="5556" to="5565" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Visual-lidar odometry and mapping: Low-drift, robust, and fast</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Singh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2015 IEEE International Conference on Robotics and Automation (ICRA)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="2174" to="2181" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Model globally, match locally: Efficient and robust 3d object recognition</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Drost</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ulrich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Navab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ilic</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2010 IEEE computer society conference on computer vision and pattern recognition</title>
+		<imprint>
+			<publisher>Ieee</publisher>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="998" to="1005" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Multi-view self-supervised deep learning for 6d pose estimation in the amazon picking challenge</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K.-T</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Suo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Walker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rodriguez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Xiao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2017 IEEE international conference on robotics and automation (ICRA)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1386" to="1383" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Segicp: Integrated deep semantic segmentation and pose estimation</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">M</forename><surname>Wong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Kee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wagner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G.-L</forename><surname>Mariottini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Schneider</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hamilton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Chipalkatty</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hebert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">M</forename><surname>Johnson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2017 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="5784" to="5789" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Label fusion: A pipeline for generating ground truth labels for real rgbd data of cluttered scenes</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Marion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">R</forename><surname>Florence</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Manuelli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Tedrake</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2018 IEEE International Conference on Robotics and Automation (ICRA)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="3235" to="3242" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Loam: Lidar odometry and mapping in realtime</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Singh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Robotics: Science and Systems</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="volume">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">An algorithmic overview of surface registration techniques for medical imaging</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">A</forename><surname>Audette</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">P</forename><surname>Ferrie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">M</forename><surname>Peters</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Medical image analysis</title>
+		<imprint>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="201" to="217" />
+			<date type="published" when="2000">2000</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Geospatial revolution and remote sensing lidar in mesoamerican archaeology</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">F</forename><surname>Chase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">Z</forename><surname>Chase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">T</forename><surname>Fisher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">J</forename><surname>Leisz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">F</forename><surname>Weishampel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the National Academy of Sciences</title>
+		<imprint>
+			<biblScope unit="volume">109</biblScope>
+			<biblScope unit="issue">32</biblScope>
+			<biblScope unit="page" from="12" to="916" />
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">A method for registration of 3-d shapes</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Besl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">D</forename><surname>Mckay</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Pattern Analysis and Machine Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="239" to="256" />
+			<date type="published" when="1992">1992</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Fast point feature histograms (fpfh) for 3d registration</title>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">B</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Blodow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Beetz</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2009 IEEE international conference on robotics and automation</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="3212" to="3217" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Intrinsic shape signatures: A shape descriptor for 3d object recognition</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2009 IEEE 12th International Conference on Computer Vision Workshops, ICCV Workshops</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="689" to="696" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">The perfect match: 3d point cloud matching with smoothed densities</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Gojcic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">D</forename><surname>Wegner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Wieser</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="5545" to="5554" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Distinctive image features from scale-invariant keypoints</title>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">G</forename><surname>Lowe</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International journal of computer vision</title>
+		<imprint>
+			<biblScope unit="volume">60</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="91" to="110" />
+			<date type="published" when="2004">2004</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Surf: Speeded up robust features</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Bay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Tuytelaars</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Gool</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European conference on computer vision</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2006">2006</date>
+			<biblScope unit="page" from="404" to="417" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Random sample consensus: a paradigm for model fitting with applications to image analysis and automated cartography</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">A</forename><surname>Fischler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">C</forename><surname>Bolles</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Communications of the ACM</title>
+		<imprint>
+			<biblScope unit="volume">24</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page" from="381" to="395" />
+			<date type="published" when="1981">1981</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Guaranteed outlier removal for point cloud registration with correspondences</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">P</forename><surname>Bustos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T.-J</forename><surname>Chin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">40</biblScope>
+			<biblScope unit="issue">12</biblScope>
+			<biblScope unit="page" from="2868" to="2882" />
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Fast rotation search with stereographic projections for 3d registration</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Parra Bustos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T.-J</forename><surname>Chin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Suter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="3930" to="3937" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<title level="m" type="main">Global optimization: Deterministic approaches</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Horst</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Tuy</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<publisher>Springer Science &amp; Business Media</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Fast global registration</title>
+		<author>
+			<persName><forename type="first">Q.-Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Koltun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="766" to="782" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Graduated nonconvexity for robust spatial perception: From non-minimal solvers to global outlier rejection</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Antonante</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Tzoumas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Carlone</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Robotics and Automation Letters</title>
+		<imprint>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="1127" to="1134" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Outlier-robust spatial perception: Hardness, general-purpose algorithms, and guarantees</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Tzoumas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Antonante</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Carlone</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2019 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="5383" to="5390" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">A polynomial-time solution for robust registration with extreme outlier rates</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Carlone</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Robotics: Science and Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Teaser: Fast and certifiable point cloud registration</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Carlone</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Robotics</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Closed-form solution of absolute orientation using unit quaternions</title>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">K</forename><surname>Horn</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Josa a</title>
+		<imprint>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="629" to="642" />
+			<date type="published" when="1987">1987</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Least-squares fitting of two 3-d point sets</title>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">S</forename><surname>Arun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">S</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">D</forename><surname>Blostein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="698" to="700" />
+			<date type="published" when="1987">1987</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Branch-and-bound methods for euclidean registration problems</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Olsson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Kahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Oskarsson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Pattern Analysis and Machine Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">31</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="783" to="794" />
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Convex global 3d registration with lagrangian duality</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Briales</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gonzalez-Jimenez</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="4960" to="4969" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Locally optimized ransac</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Chum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Matas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kittler</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Joint Pattern Recognition Symposium</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2003">2003</date>
+			<biblScope unit="page" from="236" to="243" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Fixing the locally optimized ransacfull experimental evaluation</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lebeda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Matas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Chum</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">British machine vision conference</title>
+		<imprint>
+			<publisher>Citeseer</publisher>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="volume">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Matching with prosac-progressive sample consensus</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Chum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Matas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2005 IEEE computer society conference on computer vision and pattern recognition (CVPR&apos;05)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2005">2005</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="220" to="226" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Robust map optimization using dynamic covariance scaling</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">D</forename><surname>Tipaldi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Spinello</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Stachniss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Burgard</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2013 IEEE International Conference on Robotics and Automation</title>
+		<imprint>
+			<publisher>Ieee</publisher>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="62" to="69" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">A general framework for graph optimization</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Kümmerle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Grisetti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Strasdat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Konolige</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Burgard</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2011 IEEE International Conference on Robotics and Automation</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="page" from="3607" to="3613" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Towards a robust back-end for pose graph slam</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Sünderhauf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Protzel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2012 IEEE international conference on robotics and automation</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="page" from="1254" to="1261" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Global hypothesis generation for 6d object pose estimation</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Michel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Brachmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Krull</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gumhold</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Savchynskyy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Rother</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="462" to="471" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">A dynamic programming approach for fast and robust object pose recognition from range images</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Penate-Sanchez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M.-T</forename><surname>Pham</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="196" to="203" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Compatibility-guided sampling consensus for 3-d point cloud registration</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Quan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Geoscience and Remote Sensing</title>
+		<imprint>
+			<biblScope unit="volume">58</biblScope>
+			<biblScope unit="issue">10</biblScope>
+			<biblScope unit="page" from="7380" to="7392" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<title level="m" type="main">Ransic: Fast and highly robust estimation for rotation search and point cloud registration using invariant compatibility</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Sun</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2104.09133</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Rotation averaging</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hartley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Trumpf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International journal of computer vision</title>
+		<imprint>
+			<biblScope unit="volume">103</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="267" to="305" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<monogr>
+		<title level="m" type="main">State estimation for robotics</title>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">D</forename><surname>Barfoot</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<publisher>Cambridge University Press</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">A volumetric method for building complex models from range images</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Curless</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Levoy</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 23rd annual conference on Computer graphics and interactive techniques</title>
+		<meeting>the 23rd annual conference on Computer graphics and interactive techniques</meeting>
+		<imprint>
+			<date type="published" when="1996">1996</date>
+			<biblScope unit="page" from="303" to="312" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<title level="m" type="main">A large-scale hierarchical multiview rgb-d object dataset</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Bo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Fox</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+			<publisher>IEEE</publisher>
+			<biblScope unit="page" from="1817" to="1824" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Three-dimensional model-based object recognition and segmentation in cluttered scenes</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">S</forename><surname>Mian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bennamoun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Owens</surname></persName>
+		</author>
+		<ptr target="http://vision.deis.unibo.it/keypoints3d/?pageid=2" />
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">28</biblScope>
+			<biblScope unit="issue">10</biblScope>
+			<biblScope unit="page" from="1584" to="1601" />
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">On the repeatability and quality of keypoints for local feature-based 3d object retrieval from cluttered scenes</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bennamoun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Owens</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Computer Vision</title>
+		<imprint>
+			<biblScope unit="volume">89</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="348" to="361" />
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Scene coordinate regression forests for camera relocalization in rgb-d images</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shotton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Glocker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Izadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Criminisi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Fitzgibbon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="2930" to="2937" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<monogr>
+		<title level="m" type="main">His research interests mainly include robotics perception, geometric computer vision</title>
+		<imprint>
+			<pubPlace>Shanghai, China</pubPlace>
+		</imprint>
+		<respStmt>
+			<orgName>East China University of Science and Technology (ECUST)</orgName>
+		</respStmt>
+	</monogr>
+	<note>Lei Sun received the B.Eng. degree with School of Mechanical and Power robust estimation and optimization</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

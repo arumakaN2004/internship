@@ -1,0 +1,2772 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">EVALUATING THE ACCURACY OF KV CACHE REUSE TECHNIQUES</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-09-25">25 Sep 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Samuel</forename><surname>Cestola</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Huawei Technologies Ltd</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Tianxiang</forename><surname>Xia</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="department">Department of Computer Science</orgName>
+								<orgName type="institution">ETH Zurich</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Pengfei</forename><surname>Zheng</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Huawei Technologies Ltd</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Weiyan</forename><surname>Zheng</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Huawei Technologies Ltd</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Bo</forename><surname>Wang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Huawei Technologies Ltd</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Yi</forename><surname>Zhao</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Huawei Technologies Ltd</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Diego</forename><surname>Didona</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Huawei Technologies Ltd</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">EVALUATING THE ACCURACY OF KV CACHE REUSE TECHNIQUES</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-09-25">25 Sep 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">391A62788BFCBAF4400CFA8324C6DD5F</idno>
+					<idno type="arXiv">arXiv:2609.31415v1[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-05T02:52+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Position-independent KV cache reuse aims to reduce latency in retrieval-augmented generation by reusing chunk-level KV caches across prompts. We show that current evaluations of KV cache reuse techniques rely on measurements that fail to faithfully capture the loss of accuracy attributable to reuse, often artificially inflating the reported effectiveness. We also show that existing datasets do not exhibit the reuse dynamics needed to thoroughly evaluate such techniques. To address these issues, we propose an evaluation methodology that measures this accuracy loss without ambiguity and we introduce Boxoffice, a tool that programmatically generates evaluation datasets that exercise challenging KV cache reuse patterns.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Retrieval-augmented generation (RAG) systems augment user queries with retrieved text chunks, supplying large language models (LLMs) with up-to-date and domain-specific context that improves answer accuracy and reduces hallucinations <ref type="bibr" target="#b23">(Lewis et al., 2020;</ref><ref type="bibr" target="#b37">Ray et al., 2025;</ref><ref type="bibr" target="#b17">Hu et al., 2025)</ref>.</p><p>The additional text chunks, however, inflate the prompt. Because attention cost is quadratic in prompt length, the resulting prefill stage, where the Key-Value (KV) caches are computed, becomes the dominant component of latency <ref type="bibr" target="#b45">(Vaswani et al., 2017)</ref>. A promising direction for mitigating this overhead is position-independent KV cache reuse <ref type="bibr" target="#b60">(Yao et al., 2025;</ref><ref type="bibr" target="#b62">Hu et al., 2024;</ref><ref type="bibr">Agarwal et al., 2025;</ref><ref type="bibr">Wang et al., 2026a)</ref>: each chunk's KV cache is computed once, stored, and subsequently reused at any position within future prompts that contain it. Position-independent KV cache reuse is strictly more general than prefix caching, the current industry standard <ref type="bibr" target="#b22">(Kwon et al., 2023;</ref><ref type="bibr">Zheng et al., 2024b)</ref>, which amortizes prefill cost only when chunks recur as the same ordered prefix. The main challenge in reusing KV caches at arbitrary positions is the absence of cross-chunk attention: tokens in one chunk carry no attention to tokens in other chunks. This is critical for accuracy: naive reuse of independently-prefilled chunks leads to severe accuracy degradation <ref type="bibr" target="#b60">(Yao et al., 2025;</ref><ref type="bibr" target="#b12">Gim et al., 2024)</ref>. The widespread solution to recover cross-chunk attention is to recompute the KV cache for few tokens at query time. To preserve the performance benefits of KV cache reuse, such recomputation has to involve as few tokens as possible. An emerging line of work, which we refer to as warm approaches <ref type="bibr">(Agarwal et al., 2025;</ref><ref type="bibr">Wang et al., 2026a;</ref><ref type="bibr" target="#b26">Liu et al., 2025)</ref>, aims to reduce the recomputation cost by embedding cross-chunk attention into the saved KV already at store time, so that less of it needs to be reconstructed at query time. Pitfalls of KV cache reuse evaluations. We identify two issues in the evaluation methodology adopted in the literature on KV cache reuse approaches. The first issue is methodological. The headline metric for evaluating KV cache reuse should measure its core objective: preserving full prefill accuracy on queries where the correct answer genuinely depends on the provided context. However, existing work evaluates performance by reporting an aggregate accuracy metric, such as F 1 score, computed over every query in a dataset. This includes queries the baseline cannot answer even with full prefill (so there is no accuracy to preserve), queries the model can answer from parametric memory alone (so the KV cache is not what produces the answer), and yes/no or disjunctive questions prone to lucky guesses. Including such queries conflates accidental regularization brought by approximated attention states, parametric leakage, and chance correctness into the accuracy metric; as we show in Section 4.1, this systematically inflates the reported accuracy of reuse techniques, masking the true loss of accuracy attributable to the approximation. The second issue lies in the chunk and query distributions of the datasets themselves. We identify two structural properties of commonly used datasets that systematically mislead, or even prevent, the evaluation of emerging warm approaches. The first property is clustered queries. The chunks in the Warm KV cache reuse. A second line of work, which we refer to as warm, embeds crosschunk attention into the saved KV at store time, so that less has to be recovered at query time. FusionRAG <ref type="bibr">(Wang et al., 2026a)</ref> generates the KV cache of a chunk C by prepending the chunk with its top-k nearest chunks T retrieved from the corpus by embedding similarity, so that the KV cache of C encodes the cross-chunk attention to T . Such offline approach assumes that if a query requires C, it also needs chunks similar to C. Online warm methods build the warm cache opportunistically from the observed workload, so that the chunks that appear together in the prompts are determined by actual queries. LMCache <ref type="bibr" target="#b26">(Liu et al., 2025)</ref> runs a full prefill the first time a chunk C appears in a query, and saves the corresponding KV cache, which hence carries the cross-attention from the chunks preceding C in that first query. CacheCraft <ref type="bibr">(Agarwal et al., 2025)</ref> extends this idea with multi-versioning: it keeps several saved KVs per chunk, one for each distinct prefix the chunk has been seen with, and at query time selects the version whose prefix shares the most chunks with the current prompt.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">TESTING ENVIRONMENT</head><p>Tasks. KV cache reuse has been investigated across three main tasks: question answering (QA), summarization, and agentic workloads. QA is the most amenable to systematic study: multi-hop datasets come with the guarantee that providing the correct answer requires cross-attention among chunks, with a clear correct answer, and with an explicit set of golden chunks (the ones that actually contribute to the answer). Summarization tasks exhibit no reuse because chunks of a text to summarize appear only once in the dataset. In agentic workloads, prompts differ only in specific portions <ref type="bibr" target="#b61">(Ye et al., 2025;</ref><ref type="bibr">Liu et al., 2026a)</ref>, or are the same but processed by different models <ref type="bibr" target="#b61">(Ye et al., 2025;</ref><ref type="bibr">Liu et al., 2026b)</ref>; solutions tailored to them do not apply to the RAG case we study, where queries and contexts differ at arbitrary points. Datasets. Q&amp;A is by far the most studied task in the KV cache reuse literature. We find that the vast majority of papers evaluate on a common set of three multi-hop subsets of LongBench <ref type="bibr" target="#b1">(Bai et al., 2024)</ref>: MuSiQue, HotpotQA, and 2WikiMQA. We therefore focus our study on these three datasets, which we refer to as LongBench-QA, that comprise 200 points each. Appendix A breaks down the prevalence of each dataset across the surveyed papers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Models and metrics.</head><p>For the core of our experiments we use LLama3.1-8B (Llama Team, 2024), Qwen3-8B <ref type="bibr">(Yang et al., 2025a)</ref>, and Mistral-7B <ref type="bibr">(Jiang et al., 2023)</ref>, which are used the most in existing experimental studies. We run a subset of the experiments of Sections 4 and 5 on Qwen3-32B to show that the dynamics that we present generalize to larger-size models. We use e5-base-v2 <ref type="bibr" target="#b47">(Wang et al., 2022)</ref> to compute the embeddings of the chunks, and cosine similarity to measure similarity of embeddings. We use F 1 score as metric to evaluate accuracy <ref type="bibr" target="#b44">(van Rijsbergen, 1979)</ref>, and we report the norm-F 1 , i.e., the F 1 score obtained by a KV cache reuse method normalized w.r.t. that obtained with full prefill, so a value of &lt; 1 indicates loss of accuracy. KV cache reuse techniques. We consider the KV cache reuse techniques implemented by the following state-of-the-art systems, described in Section 2. CacheBlend (CB, offline, cold), FusionRag (F R, offline, warm), LMCache (LM , online, warm), Cachecraft (CC, online, warm). By default, tokens for recomputation are selected as in Cacheblend, by K matrix deviation at layer 1. We also implement a query-driven variant (noted Q) that selects the tokens as in FusionRag by identifying the highest-attention tokens via a lightweight computation between the last-layer query and K caches. CacheCraft-M runs a full prefill whenever it encounters a chunk with fewer than M stored warm caches; the case M =1 recovers LMCache. We implement these variants in a single framework based on HuggingFace Transformers <ref type="bibr" target="#b53">(Wolf et al., 2019)</ref>. Unless stated otherwise, R = 15% of the tokens are selectively recomputed to recover cross-attention, a common setting in experimental evaluations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">LIMITATIONS OF EXISTING STUDIES</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">EVALUATION METHODOLOGIES: PITFALLS AND OUR SOLUTION.</head><p>Current pitfalls. To the best of our knowledge, all experimental analysis of KV cache reuse systems report aggregate accuracy metrics, e.g., F 1 , computed over every query of the evaluation set for the full prefill baseline and for the target system. We argue that this is the wrong evaluation methodology. The target metric for evaluating KV cache reuse should measure the ability to preserve full prefill accuracy on queries where the correct answer genuinely depends on the provided context.</p><p>An aggregate over every query in a benchmark conflates this metric with three distinct phenomena: i) accidental regularization brought by approximated attention states, which may arise on queries that the model fails to answer with full prefill; ii) parametric leakage, which may arise on queries the model answers from parametric memory alone; and iii) chance correctness, which may happen on yes/no or disjunctive questions. Proposed solution. We suggest to exclude three classes of queries from evaluation datasets: i) queries where full prefill achieves 0 accuracy score with the target context. On these queries there is no accuracy-preservation capability to evaluate; any score gain achieved by the reuse strategy is due to accidental regularization brought by the approximated attention states; ii) queries that the model can answer correctly without additional context. The model can answer such queries without looking at the KV caches, so they are unfit to capture the ability of KV cache reuse strategies to preserve the model's ability to extract information from the context; and iii) queries with a low-information answer (hereafter low-info), namely boolean yes/no queries and disjunctive queries of the form who is richer, Elon Musk or Jeff Bezos? The answer to such queries can be guessed correctly with probability 50% by either the baseline or the reuse strategy. Low-info queries may seem addressable by prompt-based mitigations ("use only the provided context"), but such instructions are not reliable <ref type="bibr" target="#b36">(Pezeshkpour &amp; Hruschka, 2024;</ref><ref type="bibr">Zheng et al., 2024a;</ref><ref type="bibr" target="#b40">Sclar et al., 2024)</ref>. We refer to the queries that survive all three filters as the meaningful subset of the benchmark, since they are the ones on which the loss of accuracy attributable to KV cache reuse is observable. Impact of the evaluation methodology. We empirically quantify the impact of each filter on LongBench-QA, and show that reporting aggregate accuracy over all queries systematically overstates how well a KV cache reuse method preserves full prefill accuracy. We define three filters over the queries of a benchmark. B0 drops queries on which the full prefill baseline scores F 1 = 0 on the target context. NC drops queries that the model can answer without any context, identified as queries on which the model achieves F 1 &gt; 0.2 when prompted with the question alone. LI drops yes/no and disjunctive queries. For each method, we measure the norm-F1 obtained on the dataset that results from progressively applying these filters, and report the ratio ρ = norm-F1 filtered /norm-F1 whole ; ρ &lt; 1 indicates that the filtered dataset reveals more accuracy loss than the unfiltered headline reports. We compute ρ for CB, CB+Q, FR, and FR+Q, which span cold (CB, CB+Q) and warm-offline (FR, FR+Q) reuse, to show that the conclusion is not specific to a single reuse strategy. We exclude warm-online methods (LM, CC) because, as we will show in Section 4.3, LongBench-QA does not exhibit the cross-query chunk recurrence that those methods require.</p><p>The results in Table <ref type="table" target="#tab_0">1</ref> (left) show that ρ generally decreases as we restrict the evaluation dataset, indicating that each class of filtered-out queries contributes to inflating the accuracy score aggregated over the whole dataset. The B0 filter has the largest individual impact, so we provide an additional ablation (Table <ref type="table" target="#tab_0">1</ref>, right). For each (method, dataset, model) cell we count the queries on which both the baseline and the method score F 1 = 0 (B0M0), and those on which the baseline scores F 1 = 0 but the method scores F 1 &gt; 0 (B0M+). The latter set is the queries on which the approximate reused cache flips the answer from totally wrong to at least partially right. We measure the percentage of the aggregate F 1 score attributable to B0M+ queries; by construction it equals 1 -ρ after B0, so B0 quantifies this inflation exactly, while NC and LI remove inflation not implied by construction.</p><p>The data shows that, first, a significant fraction of queries are unanswerable by either the baseline or the method, consistent with the low aggregate F 1 scores typically reported on LongBench-QA (between 0.2 and 0.5). Second, flipping queries contribute substantially to the aggregate F 1 score, reaching 42% on MuSiQue and 24.9% on 2WikiMQA, the two harder datasets. This reinforces the message that including baseline-zero queries inflates the F 1 scores reported by existing studies through dynamics that are orthogonal to the preservation of full prefill accuracy. Appendix F shows that the results presented hold for any threshold in [0, 0.5], reports the size of the meaningful subset per dataset and model, and discusses its model dependence. Appendix G shows that the F 1 inflation phenomenon persists, attenuated, on a 4× larger model (Qwen3-32B).</p><p>Discussion. The classes of queries we filter out may capture useful side-effects of KV cache reuse, e.g., accidental regularization on long contexts, as documented in sparse attention and KV cache compression <ref type="bibr" target="#b54">(Xiao et al., 2024)</ref> evaluation studies. In those cases, however, the effect of such regularization is infrequent and mild, which may justify an aggregate accuracy score over an unfiltered dataset. In our study, instead, such accidental regularization significantly impacts accuracy and shows up consistently across methods, models, and datasets. In the context of reuse, these phenomena deserve their own investigation, but existing evaluations provide no ablation studies in this direction. Our proposed methodology measures the accuracy degradation attributable to KV cache reuse in isolation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">DATASET LIMITATIONS FOR WARM REUSE -THE OFFLINE CASE</head><p>What cross-attention is needed? We run an experiment to evaluate the effect of injecting different cross-chunk attention to KV caches used to serve a query. For each chunk in a query, we construct its KV cache with a prefix of additional chunks; the prefix determines what cross-attention the cache stores. We test six prefix conditions per chunk in the context T : no prefix (plain CacheBlend); random chunks drawn from the dataset; semantically close chunks that are not in T ; the golden chunks of T ; non-golden chunks that appear in T ; and ten semantically close chunks, as in FusionRAG. To isolate the effect of cross-attention infusion we set R = 0. Table <ref type="table" target="#tab_1">2</ref> reports the resulting norm-F1 on the meaningful subset of queries identified in the previous section. Cross-attention infusion improves over plain Cacheblend, but only when the injected attention is drawn from chunks that actually appear in the target query, with golden chunks providing the largest gain. Cross-attention from semantically close chunks that do not appear in T offers no consistent benefit over random chunks. The random variant itself is already better than the no-infusion case, which we attribute to infusion suppressing Table <ref type="table">3</ref>: Left: CC (GC) is the percentage of a query's context (golden) chunks identifiable by cosine similarity alone, without knowledge of the query. High values indicate that warm offline retrieval can identify the right cross-attention targets purely from chunk embeddings. Middle: mean cosine similarity between chunk pairs g: goldens of the query; c: non-golden context chunks of the query; o: chunks outside the query. Golden chunks and context chunks are clustered and easily separable from chunks of other queries. Right: reuse statistics. C: % of unique chunks that appear in ≥ 2 queries. G: among the reused chunks, the % that are golden in some query. F : % of queries whose entire context has already appeared in earlier queries.</p><formula xml:id="formula_0">Dataset CC GC g → g g → c g → o c → g c → c c → o C G</formula><p>F MuSiQue 0.54 0.69 0.77 0.73 0.70 0.73 0.74 0.70 12.6% 26.6% 0% 2WikiMQA 0.56 0.81 0.78 0.75 0.71 0.75 0.75 0.70 11.9% 0.7% 0% HotpotQA 0.84 0.88 0.81 0.78 0.70 0.78 0.78 0.70 0.7% 16.7% 0%</p><p>the attention sinks that distort the dynamics of independently-prefilled KV caches <ref type="bibr" target="#b54">(Xiao et al., 2024;</ref><ref type="bibr">Yang et al., 2025d;</ref><ref type="bibr" target="#b62">Hu et al., 2024)</ref>.</p><p>Important cross-attention is easily identified. On LongBench-QA, identifying golden and context chunks offline is easy: the cosine-similarity neighborhood of a chunk C already contains most of the context of the queries in which C is used. For a query Q with context T Q and golden subset G Q ⊆ T Q , let TOPK(c) denote the k nearest neighbors of c in the corpus by cosine similarity, and U k (Q) = c∈T Q TOPK(c) the union of these neighborhoods. We define context coverage</p><formula xml:id="formula_1">CC(Q) = |U k (Q) ∩ T Q |/|T Q | and golden coverage GC(Q) = |U k (Q) ∩ G Q |/|G Q |. Table 3 (left)</formula><p>reports both at k=10: offline neighbor-based infusion already provides cross-chunk attention, on average, to at least 54% of a query's context chunks and 69% of its golden chunks. Warm offline systems can therefore identify the right cross-attention targets without any knowledge of the query.</p><p>The reason is a tight cluster structure: for each chunk in a query, we compute its cosine similarity to every other golden chunk of the same query, every non-golden context chunk of the same query, and every chunk outside the query. We then report the average broken down by the role of the two chunks in the pair: g (golden), c (non-golden context), o (outside the query). Table <ref type="table">3</ref> (right) shows that golden chunks lie close to other golden chunks, and context chunks lie close to other context chunks, especially the golden ones. Appendix C.4 visualizes this through the distance CDFs. This tight clustering is not representative of a broad class of RAG workloads where the same chunk participates in queries that involve different contexts. Our analysis of industry RAG workloads (Appendix I) shows that individual chunks recur often across queries, but the chunks they appear with rarely do: two requests that share a chunk have a median Jaccard similarity of only about 0.1 between their chunk sets, and a chunk's actual co-used partner is among its 10 nearest neighbours computed offline in only 8% of cases. These workloads challenge the core assumption behind chunk-similarity-based approaches.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">DATASET LIMITATIONS FOR WARM REUSE -THE ONLINE CASE</head><p>We analyse whether LongBench-QA is fit to evaluate warm online KV cache reuse methods. The main required property is that the same chunk appears in at least two queries: one occurrence seeds the warm KV cache, the other is the query on which reuse is evaluated; without it, no KV cache reuse happens. We further identify two desirable properties. First, there must exist queries whose chunks are all reused. This enables steady-state evaluation of warm systems: on a chunk's first appearance, a warm system may run a partial or full prefill <ref type="bibr" target="#b26">(Liu et al., 2025;</ref><ref type="bibr" target="#b60">Yao et al., 2025;</ref><ref type="bibr" target="#b61">Ye et al., 2025)</ref>, hiding the accuracy degradation that would arise at steady state under full reuse. Full reuse is the regime that the evaluations of all cold methods reproduce, and it is also the common case in practice: in the RAGPulse production trace, 73% of first-week requests (93% after one week of warmup) consist entirely of previously seen chunks, as do 40-50% of the questions in the HERB enterprise benchmark.</p><p>Second, the reused chunks should be golden. The purpose of reuse is to preserve/restore, the attention states that matter for answering the query. If reuse events are concentrated on distractor chunks, the evaluation cannot evaluate if a method can preserve/restore the meaningful cross-attention.</p><p>Existing datasets are unfit for warm KV cache reuse. Table <ref type="table">3</ref> (right) reports three metrics computed on LongBench-QA: i) chunk reuse (C), i.e., the percentage of unique chunks that appear in two or more queries; ii) golden reuse (G), i.e., the percentage of golden chunks among the reused chunks; and iii) full-context reuse (F ), i.e., the fraction of queries whose chunks have all appeared already in previous queries. C lies between 0.7% and 12.6%, and re-used chunks are golden chunks only in a minority of the cases (between 0.7% and 26.6%). Finally, no query can be served entirely from Preprint re-used KV caches, meaning that warm online methods would run at least a partial prefill on every query of the dataset to populate the KV cache.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">BOXOFFICE: A STRESS-TEST BENCHMARK FOR KV CACHE REUSE</head><p>Boxoffice is a tool that programmatically generates a synthetic dataset designed to evaluate KV cache reuse techniques. Boxoffice produces a corpus of structured records describing fake movies, and a set of queries on such corpus. Each record describes a fictional movie with a small set of fields, prominently a numeric box office field, plus short paragraphs that paraphrase the schema content. Each query asks to identify the movie with the highest box office value among a fixed-size candidate set provided in the context (whose default size is 10). This argmax template is the default one, which we discuss in detail in this Section. Appendix H presents two additional templates, a categorical uniqueness task and a two-hop pivot join, and shows that the dynamics we present generalize to other query templates. Boxoffice addresses all the limitations that we have discussed so far, and is intended as a controlled stress-test complement to existing benchmarks rather than as a replacement.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Meaningful by construction.</head><p>Because the films are fictional, queries cannot be answered from parametric memory of the model. Moreover, Boxoffice includes in the produced datasets only queries that can be answered correctly with full prefill by the target model(s). Finally, with 10 candidates per query, the chance that a randomly guessed answer is correct is low (0.1).</p><p>Heterogeneous contexts. Queries draw from a shared pool of chunks, and the same chunk appears alongside different context chunks in different queries (on the released datasets, every candidate slot holds a reused chunk and the median Jaccard similarity between queries sharing a chunk is 0.11, as in the workloads of Section 4.2). The within-query semantic clustering identified in Section 4 cannot occur on Boxoffice. For a corpus of 100 movies, k=5 and 10 chunks per query, golden coverage at k=5 using chunk semantic similarity is 0.32, no better than the 0.37 that random sampling of 5 chunks from the 100-movie corpus would yield in expectation. The mean pairwise cosine similarity is 0.89 both within a query and from a golden chunk to chunks outside the query (see also Appendix C.4): query membership carries no embedding signal, so top-k similarity cannot distinguish in-query from outside-query chunks. Programmatic golden reuse. Boxoffice splits queries into a warmup set and an evaluation set: every chunk used in the evaluation set has already appeared in at least one warmup query, so all evaluation queries rely on chunks with a re-usable KV cache. A configurable parameter M controls the minimum number of warmup appearances per evaluation chunk. This feature enables the evaluation of systems that maintain M different KV caches of the same chunk, such as CacheCraft.</p><p>Note that in Boxoffice every chunk is effectively golden: the answer is the argmax of the box office field across the candidate set, so every candidate dossier contributes to answering correctly.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">CACHE STALENESS, A NEW KV CACHE REUSE DYNAMIC</head><p>Boxoffice controls not only whether a chunk has been seen before but also the role under which it was seen. For any query, we call the winner the chunk whose box office value is maximal among the context candidates and the nonwinners the remaining ones. During warmup, a target chunk is cached after predecessor chunks whose box office values are either all strictly smaller than the target's, in which case the target was the winner of its warmup query, or all strictly larger, in which case the target was a nonwinner. The cached state therefore carries a directional signal: a winner-cached chunk implicitly encodes "I am the maximum among my predecessors", and a nonwinner-cached chunk encodes the opposite. We refer to a cached chunk as stale when the role it carries from warmup does not match its role in the query at hand. Four warmup configurations. Every evaluation query falls into one of four warmup configurations, defined by the role under which each chunk was cached when it appeared for the first time in the warmup. Two binary axes determine the configuration: whether the evaluation winner was cached as a winner (W ) or as a nonwinner (N ), and whether all evaluation nonwinners were cached as winners or as nonwinners. We label the four configurations aligned, all-W, all-N, and flipped; Table <ref type="table" target="#tab_4">6</ref> describes each one, the cached signals it presents to the reuse method, and the qualitative difficulty it imposes. The evaluation set is balanced across configurations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Staleness with multiple cached versions per chunk.</head><p>When the warmup is configured with M &gt;1 cached versions per chunk, the first cached version reflects the role the chunk plays at its first warmup appearance, and the following M -1 appearances balance the role distribution: by the end of warmup, at least ⌊M/2⌋ appearances are in the winner role and at least ⌈M/2⌉ in the nonwinner role, or vice versa. Each chunk therefore has at least one warmup appearance whose role matches its role in an evaluation query and at least one whose role does not (e.g., with M =2, a chunk first cached as a winner is later placed as a nonwinner). This construction evaluates whether a method that stores M &gt;1 versions per chunk, such as CacheCraft, can pick the version whose cached signals best match the current query, and hence recover from staleness that a single-version method can only address by selective recomputation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">EVALUATING KV CACHE REUSE WITH BO X O F F I C E</head><p>We evaluate the full set of KV cache reuse methods introduced in Section 2 on Boxoffice. Table <ref type="table" target="#tab_2">4</ref> reports norm-F1 (which equals F 1 by construction), providing the average value across all the evaluation queries, and a breakdown by configuration. The evaluation set includes 160 queries (40 per configuration); warmup queries are roughly 250 and guarantee that each chunk in the evaluation set appears at least 4 times each during warmup, to enable the evaluation of CC -M 4. We average the results across 10 different generated datasets; sample standard deviations across seeds and results with R = 0.05 are reported in Appendix C.5.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Result 1.</head><p>Boxoffice's warmup elicits configuration-dependent reuse dynamics. Boxoffice's configuration-driven warmup biases each chunk's cached KV strongly enough to drive the reuse dynamics visible in Table <ref type="table" target="#tab_2">4</ref>. The clearest evidence is in the two extreme configurations on LM : on aligned, where every cached KV encodes the same role the chunk plays at query time, LM achieves near-perfect norm-F1 across all three models (≥ 0.97); on flipped, where every cached role contradicts the role the chunk plays at query time, LM drops to 0.00 on every model. The intermediate configurations sit between the two extremes: the cached cross-attention is partially incorrect, and the recomputation budget can only partially repair it. The same collapse and recovery appear on the two additional templates (Appendix H) and with Qwen3-32B (Appendix G). Result 2. Chunk similarity alone is not effective for warm offline KV cache reuse on Boxoffice. FR is on average on par with CB on LLama and Mistral, and worse than it on Qwen. This is a direct consequence of Boxoffice's non-clustered chunk distribution (Section 5). The Q-augmented variant FR+Q outperforms CB+Q across all three models on average; we attribute this to the warmup itself providing better KV cache conditioning (e.g., removing attention sinks <ref type="bibr" target="#b62">(Hu et al., 2024;</ref><ref type="bibr">Yang et al., 2025d)</ref>) that +Q can leverage at recomputation time, not to FR's neighbour-based mechanism: the same dynamic arises under random offline warmup (Section 4.2). Result 3. Query-driven token selection helps the warm methods. On average, the +Q variant improves over the deviation-based default on every warm method (FR, LM, CC-M2, CC-M4) and every model. The picture is different for the cold method CB: +Q helps on Llama but regresses on Qwen and Mistral, plausibly because cold KV caches encode distorted attention patterns such as attention sinks <ref type="bibr" target="#b54">(Xiao et al., 2024)</ref> that confound a selection mechanism relying on attention scores against the cached KVs. Even on the warm methods, +Q does not close the gap with the full prefill baseline, although Boxoffice makes the key information for each query identifiable: better token-selection strategies are needed, and Boxoffice provides a controlled testbed to develop them.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Result 4. Multi-version KV caching is powerful but its selection criterion matters.</head><p>Multi-version methods reach the highest overall norm-F1 on Llama, so storing multiple cached versions per chunk pays off when the right version is selected at query time. However, on aligned queries, LM (M =1) outperforms every M &gt;1 configuration, because with M &gt;1 the system can pick the wrong cached version. CC selects a cache by prefix similarity, a criterion oblivious to whether the chosen cache is Preprint aligned with the role the chunk plays in the current query; with 10 chunks per query, even a small per-chunk probability of mis-selection compounds, so at least one chunk's cache is likely to break the perfect alignment. Result 5. No single strategy is robust across models. On average, the winner differs on every model: CC-M4+Q on Llama , CB on Qwen, and FR+Q on Mistral. These three winners are heterogeneous in the hot/cold and online/offline taxonomy, so no family of KV cache reuse strategies is preferable across models, and conclusions drawn from a single model risk misgeneralising.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">RELATED WORK</head><p>KV cache reuse methodologies and datasets. Existing evaluations of KV cache reuse <ref type="bibr" target="#b60">(Yao et al., 2025;</ref><ref type="bibr">Wang et al., 2026a;</ref><ref type="bibr">Agarwal et al., 2025;</ref><ref type="bibr" target="#b26">Liu et al., 2025)</ref> report aggregate accuracy on standard QA benchmarks, primarily from LongBench <ref type="bibr" target="#b1">(Bai et al., 2024)</ref> (as shown in Appendix A). We show in Section 4.1 that this inflates reported retention, substantially overstating the effectiveness of the techniques. To simulate the cross-query reuse that standard QA datasets lack, two simple workarounds have been used: LLM-generated questions over a fixed context <ref type="bibr" target="#b60">(Yao et al., 2025;</ref><ref type="bibr" target="#b11">Feng et al., 2025)</ref>, and partitioning a single long document into smaller chunks queried by multiple questions <ref type="bibr" target="#b19">(Jiang et al., 2025)</ref>. Both have limitations that Boxoffice addresses. They yield clustered contexts, since paraphrased questions re-target the same chunks and chunks split from one document share a topic by construction; they do not enforce golden-chunk reuse; and they do not generate queries composed entirely of reused chunks. The evaluation of CacheCraft <ref type="bibr">(Agarwal et al., 2025)</ref> relies on a proprietary workload that is not released. Boxoffice enables the reproducible evaluation of multi-versioned KV cache reuse strategies such as CacheCraft, enforcing parametric reuse of chunks so that enough versions accumulate. Evaluation beyond KV cache reuse. Our methodology aligns with prior evidence that aggregate accuracy can be inflated by queries answered from dataset artifacts or memorised test items <ref type="bibr" target="#b13">(Gururangan et al., 2018;</ref><ref type="bibr" target="#b34">McCoy et al., 2019;</ref><ref type="bibr" target="#b39">Sainz et al., 2023;</ref><ref type="bibr" target="#b32">Magar &amp; Schwartz, 2022)</ref>, with calls for per-capability rather than single-score evaluation <ref type="bibr" target="#b14">(Hooker et al., 2020;</ref><ref type="bibr" target="#b38">Ribeiro et al., 2020;</ref><ref type="bibr" target="#b6">Chen et al., 2024)</ref>, and with work that separates the contribution of the context from that of parametric memory <ref type="bibr" target="#b33">(Mallen et al., 2023;</ref><ref type="bibr" target="#b42">Tao et al., 2024;</ref><ref type="bibr" target="#b29">Longpre et al., 2021;</ref><ref type="bibr" target="#b55">Xiong et al., 2024)</ref>; synthetic or freshly sourced data has likewise been used to prevent parametric leakage <ref type="bibr" target="#b62">(Zhang et al., 2024;</ref><ref type="bibr" target="#b52">White et al., 2024;</ref><ref type="bibr" target="#b10">Eyuboglu et al., 2025;</ref><ref type="bibr" target="#b51">Wei et al., 2023)</ref>. See Appendix B for details. These results and insights back the methodology we propose to clearly measure the accuracy loss attributable to KV cache reuse. Boxoffice follows this methodology by construction, and enables the evaluation of KV cache reuse strategies on challenging cross-query reuse dynamics.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">CONCLUSIONS</head><p>We show limitations in the methodology and the datasets currently used to evaluate KV cache reuse strategies, propose remedies for both, and release Boxoffice, a tool that enables the evaluation of KV cache reuse under challenging and controllable reuse patterns, towards a more thorough and reproducible evaluation of KV cache reuse strategies. Limitations. First, Boxoffice is built around three query templates over one synthetic corpus (Appendix H), whereas suites such as LongBench span multiple tasks. Second, our main evaluation covers three open-source ∼ 8B models; Appendix G verifies on Qwen3-32B that the accuracy inflation and the staleness dynamic persist, but other architectures may be affected quantitatively differently by the filtered-out queries, even though the methodological argument is unchanged. Third, we focus on recomputation-based KV cache reuse, the family currently seeing industry adoption <ref type="bibr" target="#b26">(Liu et al., 2025;</ref><ref type="bibr">Agarwal et al., 2025;</ref><ref type="bibr" target="#b35">ModelEngine-Group, 2025;</ref><ref type="bibr">Wang et al., 2025a)</ref>. The inflation analysis and the meaningful subset apply unchanged to approaches based on fine-tuning or post-training <ref type="bibr">(Lu et al., 2024;</ref><ref type="bibr" target="#b31">Ma et al., 2025;</ref><ref type="bibr">Yang et al., 2025c)</ref>, since the filters only look at the answers a method produces; the staleness dimension is instead specific to methods that store context-conditioned caches, for which Boxoffice serves as a leakage-free testbed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Preprint AI USE STATEMENT</head><p>In this work, we used generative AI tools for editing (grammar, spelling, word choice), for retrieval and discovery of related work, and for assisting with code development (helper scripts for data processing, filtering, and figure generation); all AI-assisted code was reviewed and tested by the authors, and all results were produced by running the released code. We have not used generative AI tools to generate synthetic datasets (the Boxoffice corpus and queries are produced programmatically by the released generator), to develop theoretical models, to propose hypotheses, to design experiments, or to interpret results. We take responsibility for the final content of this work, including text, claims, and artifacts produced with the aid of generative AI.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>REPRODUCIBILITY STATEMENT</head><p>The code for every method, the LongBench-QA enrichment scripts, and the Boxoffice generator (including the two additional templates of Appendix H) are publicly available in a repository, <ref type="url" target="https://github.com/boxoffice1280/boxoffice1280">https:  //github.com/boxoffice1280/boxoffice1280</ref>, and the exact generated datasets used in this paper in a dataset release, <ref type="url" target="https://huggingface.co/datasets/Boxoffice1280/boxoffice1280">https://huggingface.co/datasets/Boxoffice1280/  boxoffice1280</ref>  <ref type="bibr">(Cestola et al., 2026b;</ref><ref type="bibr" target="#b44">c)</ref>. Section 3 lists models, embedding model, metric, and recomputation budget; Appendix C gives the exact prompts and the generation pseudocode; Appendix C.5 reports per-seed variability and the runtime of an end-to-end run.  <ref type="bibr">(Agarwal et al., 2025)</ref> × ✓ ✓ CacheClip <ref type="bibr">(Yang et al., 2025b)</ref> ✓ ✓ ✓ EPIC <ref type="bibr" target="#b62">(Hu et al., 2024)</ref> ✓ ✓ ✓ SamKV <ref type="bibr" target="#b2">(Cao et al., 2025)</ref> ✓ ✓ ✓ ContextPilot <ref type="bibr" target="#b19">(Jiang et al., 2025)</ref> × × × FusionRAG <ref type="bibr">(Wang et al., 2026a)</ref> ✓ ✓ ✓ Droidspeak <ref type="bibr">(Liu et al., 2026b)</ref> ✓ ✓ ✓ ProphetKV <ref type="bibr">(Wang et al., 2026b)</ref> ✓ ✓ ✓ CacheSlide <ref type="bibr">(Liu et al., 2026a)</ref> ✓ × × KVLink <ref type="bibr">(Yang et al., 2025c)</ref> ✓ ✓ ✓ TurboRAG <ref type="bibr">(Lu et al., 2024)</ref> ✓ ✓ ✓ BlockAttention <ref type="bibr" target="#b31">(Ma et al., 2025)</ref> ✓ ✓ ✓ APE <ref type="bibr">(Yang et al., 2025d)</ref> ✓ ✓ ✓ CacheGen <ref type="bibr">(Liu et al., 2024)</ref> ✓ ✓ ✓ LMCache <ref type="bibr" target="#b26">(Liu et al., 2025)</ref> ✓ ✓ ✓ A 3 <ref type="bibr" target="#b67">(Zhou et al., 2025)</ref> ✓ ✓ ✓ COMB <ref type="bibr" target="#b64">(Zhao et al., 2026)</ref> ✓ ✓ ✓ EVICPRESS <ref type="bibr" target="#b11">(Feng et al., 2025)</ref> ✓ ✓ ✓ InfoFlow KV <ref type="bibr" target="#b43">(Teng et al., 2026)</ref> ✓ ✓ ✓ SEL <ref type="bibr" target="#b63">(Zhang et al., 2025)</ref> ✓ × × MEPIC <ref type="bibr">(Wang et al., 2025a</ref>) × × × Cestola et al. (2026a) × ✓ ✓ Papers using benchmark 19/23 19/23 19/23</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A APPENDIX -PREVALENCE OF LONGBENCH DATASETS</head><p>Table <ref type="table" target="#tab_3">5</ref> shows which LongBench-QA datasets are used in the evaluation of state-of-the-art papers that investigate KV cache reuse. We find that such datasets are used each in more than 80% of the papers we reviewed. Other datasets that are used with less frequency are TriviaQA <ref type="bibr" target="#b20">(Joshi et al., 2017)</ref>, Qasper <ref type="bibr" target="#b9">(Dasigi et al., 2021)</ref>, NarrativeQA <ref type="bibr" target="#b21">(Kočiský et al., 2018)</ref>, Ruler <ref type="bibr" target="#b15">(Hsieh et al., 2024)</ref>, <ref type="bibr">MultihopRag (Tang &amp; Yang, 2024)</ref>. These datasets present each some nondesirable property for evaluating KV cache reuse in the RAG case, e.g., being single-hop, or having a single long chunk with multiple (similar and clustered) queries over it, or having only very few (e.g., 3) long chunks as context. As said in Section 2 we do not consider summarization tasks because there is no reuse in those datasets, and agentic workload datasets because they target different re-use dynamics.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B EXTENDED RELATED WORK</head><p>This appendix expands the second part of Section 6. A line of work counters dataset contamination through synthetic data or fresh sourcing: In-finiteBench <ref type="bibr" target="#b62">(Zhang et al., 2024)</ref> replaces core entities in real books with fictional ones, and LiveBench <ref type="bibr" target="#b52">(White et al., 2024)</ref> sources fresh questions over time, both to prevent answers from leaking via parametric memory. Synthetic-corpus generation has also been used for adjacent purposes, e.g., training compact long-context representations <ref type="bibr" target="#b10">(Eyuboglu et al., 2025)</ref> or surfacing specific behaviors such as sycophancy <ref type="bibr" target="#b51">(Wei et al., 2023)</ref>. Work on natural language inference shows that aggregate accuracy can be inflated by queries the model answers from dataset artifacts rather than from actual reasoning about the query <ref type="bibr" target="#b13">(Gururangan et al., 2018;</ref><ref type="bibr" target="#b34">McCoy et al., 2019)</ref>. Work on benchmark contamination <ref type="bibr" target="#b39">(Sainz et al., 2023;</ref><ref type="bibr" target="#b32">Magar &amp; Schwartz, 2022)</ref> documents the analogous effect of test items leaking into pretraining, where aggregate scores are inflated by memorisation. <ref type="bibr" target="#b14">Hooker et al. (2020)</ref> show how a subset of queries can disproportionately affect an aggregate metric when evaluating compressed models. Ribeiro et al.</p><p>(2020) make the same case for natural language processing evaluation more broadly, arguing that a single aggregate score collapses distinct capabilities and proposing per-capability tests. In the RAG setting, RGB <ref type="bibr" target="#b6">(Chen et al., 2024)</ref> stratifies accuracy into noise robustness, negative rejection, information integration, and counterfactual robustness, rather than a single aggregate.</p><p>Prior work has measured when retrieval helps vs. when parametric memory suffices <ref type="bibr" target="#b33">(Mallen et al., 2023)</ref>, quantified the relative contribution of context vs. parameters in long-form generation <ref type="bibr">(Tao et al., Preprint 2024)</ref>, and used entity substitution to force context reading <ref type="bibr" target="#b29">(Longpre et al., 2021)</ref>. MIRAGE <ref type="bibr" target="#b55">(Xiong et al., 2024</ref>) reports a no-retrieval baseline alongside RAG accuracy on medical QA.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C APPENDIX -BOXOFFICE C.1 EXAMPLE PROMPT COMPONENTS</head><p>We show below the exact prompt components used by the Boxoffice seeds: the instruction/system prompt chunk, one example of movie dossier chunk, and the final question suffix. The text is taken verbatim from a s7 seed row. Each query includes the instruction chunk, then 10 dossier chunk, and finally the question suffix. all-W W W The winner's cache is aligned, but each nonwinner's cache also encodes "I am the maximum". The model must override the "winner" signal carried by nonwinner caches. Medium case.</p><p>all-N N N Every nonwinner's cache is aligned, but the winner's encodes "I am not the maximum". The model must identify the winner despite every cache claiming nonwinner status. Medium case.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>flipped N W</head><p>The signals are fully inverted relative to the eval roles. The model must recover the correct ranking from a reversed set of cached signals. Hard case.</p><p>Table <ref type="table" target="#tab_4">6</ref> lists the four warmup configurations of Section 5, the cached signal each presents to the reuse method, and the qualitative difficulty it imposes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.3 DATASET GENERATION</head><p>Pseudocode for generating one Boxoffice seed. Algorithm 1 summarizes the workflow implemented in the released Boxoffice bundle for a single seed s.</p><p>Algorithm 1: Generate one Boxoffice seed s Input: seed s; film corpus; similarity metadata W ; filter model set M Output: full.jsonl, eval.jsonl, manifest, validation counts 1: rebuild similarity metadata W from the corpus if missing 2: load film records; build warmup schedule with W/N roles 3: for all c ∈ {aligned, all-W, all-N, flipped} do 4: oversample candidate 10-film queries using seed s 5: compute similarity statistics on candidates via W 6: retain retrieval-balanced candidate pool for c 7: end for 8: extract eval rows; build question-only copies 9: for all m ∈ M do 10: run full-context and question-only baselines on eval rows 11: end for 12: keep rows with full-context F1=1 and question-only F1̸ =1 for every m ∈ M 13: per configuration, retain a fixed number of surviving rows 14: augment warmup so every eval chunk has ≥ 2 cached smaller-than and ≥ 2 greater-than predecessor configurations 15: concatenate augmented warmup with filtered eval; reindex 16: write full.jsonl, eval.jsonl, manifest, and validation counts Steps 9-12 implement the selection that preserves the "meaningful by construction" property by keeping only rows that all filter models solve with full context but not without context. Step 14 realizes the directional warmup balancing discussed in Section 5: every evaluation chunk is given both "smaller-than" and "greater-than" cached predecessors, which yields the balanced seeds used in the paper.</p><p>Preprint 0.6 0.7 0.8 0.9 1.0 cos(target chunk, other chunk) 0.0 0.2 0.4 0.6 0.8 1.0 ECDF musique 0.6 0.7 0.8 0.9 1.0 cos(target chunk, other chunk) 2wiki 0.6 0.7 0.8 0.9 1.0 cos(target chunk, other chunk) hotpot to other goldens of Q to non-gold in Q to chunks outside Q 0.6 0.7 0.8 0.9 1.0 cos(target chunk, other chunk) 0.0 0.2 0.4 0.6 0.8 1.0 ECDF musique 0.6 0.7 0.8 0.9 1.0 cos(target chunk, other chunk) 2wiki 0.6 0.7 0.8 0.9 1.0 cos(target chunk, other chunk) hotpot to goldens of Q to other non-gold in Q to chunks outside Q 0.86 0.88 0.90 0.92 0.94 cos(target chunk, other chunk) 0.0 0.2 0.4 0.6 0.8 1.0 ECDF to other goldens of Q to chunks outside Q Figure 2: Top: similarity between a golden target chunk in query Q of LongBench-QA w.r.t. other golden chunks Q, other non-golden chunks in Q, and other chunks in the dataset. Middle: same as top but done for target non-golden chunks. Bottom: similarity between a chunk in Boxoffice in Q w.r.t. other chunks in Q and other chunks in the dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.4 CHUNK DISTANCE CDFS</head><p>Figure <ref type="figure">2</ref> shows the distribution of the distances between chunk in the context of a query Q and other chunks in the context of Q or outside of Q. The main result is that in LongBench-QA golden chunks are clearly closer to other chunks in the same query, and especially golden (top). A non-golden chunk that appear in Q is also more close to other chunks Q than to other chunks. Hence, LongBench-QA is highly clustered. On the contrary, chunks in Boxoffice (which are all golden ones) have the same similarity distribution towards any other chunk in the dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.5 BO X O F F I C E ADDITIONAL EVALUATION</head><p>Table <ref type="table">7</ref> extends the results of Section 5.2 for R = 0.15 with standard deviation information per cell, computed on the results of 10 seeds. Table <ref type="table" target="#tab_5">8</ref> the result obtained on Boxoffice for R = 0.05.</p><p>The most interesting result is that at R = 0.05, the winner on average for each model is LM + Q.</p><p>The reason is that at R = 0.05 the information encoded in the KV cache during warmup cannot</p><p>Table 7: Norm-F1 on Boxoffice at R=0.15, mean±sample std across 10 generated datasets (seeds <ref type="bibr">7,</ref><ref type="bibr">11,</ref><ref type="bibr">13,</ref><ref type="bibr">17,</ref><ref type="bibr">19,</ref><ref type="bibr">23,</ref><ref type="bibr">29,</ref><ref type="bibr">31,</ref><ref type="bibr">47,</ref><ref type="bibr">73)</ref>. Within each (model, configuration), the winning method is in bold.  <ref type="bibr">7,</ref><ref type="bibr">11,</ref><ref type="bibr">13,</ref><ref type="bibr">17,</ref><ref type="bibr">19,</ref><ref type="bibr">23,</ref><ref type="bibr">29,</ref><ref type="bibr">31,</ref><ref type="bibr">47,</ref><ref type="bibr">73)</ref>. Within each (model, configuration), the winning method is in bold.</p><p>Config CB CB+Q FR FR+Q LM LM+Q CC-M2 CC-M2+Q CC-M4 CC-M4+Q Qwen aligned .03 ± .02 .07 ± .04 .36 ± .05 .34 ± .06 .95 ± .02 .97 ± .02 .13 ± .13 .18 ± .12 .12 ± .07 .10 ± .05 all-W .04 ± .03 .07 ± .03 .23 ± .05 .23 ± .04 .11 ± .05 .18 ± .05 .10 ± .07 .12 ± .08 .21 ± .08 .20 ± .06 all-N .07 ± .04 .09 ± .04 .28 ± .04 .28 ± .06 .04 ± .03 .08 ± .03 .14 ± .08 .15 ± .07 .15 ± .07 .18 ± .09 flipped .11 ± .06 .11 ± .06 .19 ± .05 .19 ± .05 .00 ± .00 .00 ± .00 .12 ± .08 .14 ± .07 .19 ± .09 .19 ± .08 average .07 ± .02 .09 ± .02 .27 ± .03 .26 ± .02 .28 ± .02 .31 ± .01 .12 ± .04 .15 ± .04 .17 ± .03 .17 ± .03 Llama aligned .11 ± .06 .12 ± .06 .09 ± .03 .09 ± .05 .98 ± .02 .96 ± .03 .13 ± .11 .21 ± .11 .10 ± .04 .16 ± .07 all-W .04 ± .04 .06 ± .03 .04 ± .03 .05 ± .03 .13 ± .08 .18 ± .05 .11 ± .10 .15 ± .10 .19 ± .09 .22 ± .11 all-N .11 ± .05 .08 ± .04 .15 ± .06 .12 ± .05 .04 ± .03 .46 ± .08 .14 ± .10 .21 ± .11 .15 ± .09 .20 ± .09 flipped .04 ± .03 .07 ± .04 .05 ± .03 .05 ± .03 .00 ± .00 .01 ± .01 .07 ± .04 .14 ± .08 .16 ± .08 .19 ± .09 average .07 ± .03 .08 ± .02 .08 ± .02 .08 ± .02 .29 ± .03 .40 ± .03 .11 ± .04 .18 ± .04 .15 ± .03 .19 ± .04 Mistral aligned .07 ± .05 .09 ± .04 .35 ± .07 .34 ± .09 .98 ± .02 .98 ± .02 .11 ± .10 .23 ± .11 .17 ± .06 .19 ± .08 all-W .05 ± .04 .05 ± .03 .13 ± .06 .15 ± .06 .17 ± .06 .22 ± .08 .11 ± .08 .14 ± .08 .23 ± .07 .25 ± .09 all-N .08 ± .02 .17 ± .05 .21 ± .04 .26 ± .06 .04 ± .02 .14 ± .04 .13 ± .10 .20 ± .12 .23 ± .11 .24 ± .14 flipped .03 ± .01 .04 ± .03 .16 ± .04 .19 ± .05 .00 ± .00 .00 ± .01 .10 ± .06 .14 ± .09 .22 ± .10 .21 ± .10 average .06 ± .02 .09 ± .02 .21 ± .02 .23 ± .03 .29 ± .02 .33 ± .03 .11 ± .04 .18 ± .05 .21 ± .05 .22 ± .06</p><p>be adequately overwritten by means of selective recomputation, and hence decisively influence the accuracy achieved. LM + Q achieves near-perfect accuracy on the aligned cells, which skews the average results. We report that running an end-to-end experiment from dataset generation to evaluation on all the involved methods takes roughly 5 hours on an accelerator with ∼376 TFLOPS BF16 dense compute, 64 GB HBM2E, and ∼1.6 TB/s memory bandwidth per device. Figure <ref type="figure" target="#fig_1">3</ref> provides additional insights on the accuracy dynamics (top) for warm online methods, describing how additional versions available for the KV cache of a chunk may change the configuration of a query from aligned to nonaligned/mixed (left) and from nonaligned to mixed/aligned. For the aligned case, when M &gt; 1 it suffices that a single KV cache is picked with the wrong warmup conditioning to shift a query from aligned to mixed. With 10 chunks in a query, even M = 2 suffices to break the perfect alignment of more than 75% of the queries, which explains the sudden drop in accuracy. For the nonaligned case the dual happens: having more versions to pick from enables CacheCraft to turn some nonaligned queries to mixed ones, which partially recovers accuracy. 1-5 6-10 11-15 16-20 21-30 31-40 41-50 51+ Number of eval queries containing that chunk 0 5 10 15 20 25 Distribution of eval-query frequency per chunk 1 2 3 4 5 6 7 8 9 10 Winner chunk position 0% 4% 8% 12% 16% Winner position within the 10 chunks Eval chunk reuse across the 10 seeds Each distribution is computed within a seed using 160 eval queries, then averaged across the 10 seeds. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D REUSE CHARACTERIZATION</head><p>Figure <ref type="figure" target="#fig_2">4</ref> provides additional information about the reuse of the evaluation chunks. For each seed, chunk frequency is computed from its 160 evaluation queries, and the plotted distributions are then averaged across seeds. Figure <ref type="figure" target="#fig_2">4</ref> (left) shows for each unique chunk in the evaluation set, how many distinct evaluation queries contain it: the x-axis bins chunks by their evaluation-query frequency, and the y-axis counts how many unique chunks fall in each bin. The plot shows that there is a high degree of reuse of chunks. The plot does not reflect the warmup queries, which already guarantee, in our experiments, that each evaluation-chunk appears at least M = 4 times. E OFFLINE WARMUP DETAILS Figure 5 provides details on the conditioning of KV caches in F R. Both winners and nonwinners are conditioned to a mix of chunks with larger and smaller box office values, so F R has no clear advantages in any query configurations. all-W aligned flipped all-N 0 1 2 3 4 5 Retrieved neighbors Winner chunks all-W aligned flipped all-N 0 1 2 3 4 5 Nonwinner chunks smaller neighbors larger neighbors Figure 5: Warm offline retrieval conditioning composition on the ten seeds Boxoffice data as done in F R.</p><p>The stacked bars show the average composition of the retrieved warm neighbors for k=5, split into smaller versus larger box-office movies relative to the target chunk. Winner chunks by construction have relatively high box office value, so they retrieve mostly smaller neighbors in every configuration. Nonwinner chunks have a more balanced neighborhood. In both cases, the KV cache encodes mixed information about the ranking of a chunk with respect to its neighbors.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F SENSITIVITY TO THE NO-CONTEXT THRESHOLD AND SIZE OF THE MEANINGFUL SUBSET</head><p>The NC filter of Section 4.1 classifies a query as answerable without context when the model scores F 1 &gt; τ on the question alone, with τ =0.2 in the main text. Table <ref type="table">9</ref> reports ρ F1 , averaged over the nine dataset×model cells, for τ between 0 and 0.5. ρ remains well below 1 for every method at every threshold, and grows slowly with τ because a looser threshold filters out fewer queries, so the filtered and unfiltered datasets overlap more. The conclusion of Section 4.1, that measuring F 1 on the unfiltered dataset inflates the reported accuracy preservation, therefore does not depend on the choice of τ . Table <ref type="table" target="#tab_0">10</ref> reports how many of the 200 queries of each LongBench-QA dataset survive each filter, per model. The meaningful subset is model-dependent by construction: accuracy preservation is defined relative to a specific model's full-prefill ceiling, so a query that one model answers from parametric memory may be meaningful for another. All cross-method comparisons in this paper are within-model and are therefore unaffected; to compare across models on a common set, one can take </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>H ADDITIONAL QUERY TEMPLATES</head><p>The main text evaluates the default Boxoffice template, an argmax over a numeric field. To verify that the dynamics we report are not specific to numeric comparison, we implemented two further templates over the same fictional corpus and with the same generation pipeline (joint three-model filtering, 40 evaluation queries per configuration, warmup balanced to M =4); the generators are released in the templates_ooak_pj folder of the code repository and the generated datasets in the templates folder of the dataset release <ref type="bibr">(Cestola et al., 2026b;</ref><ref type="bibr" target="#b44">c)</ref>. Genre uniqueness. The query asks to identify the only candidate whose genre is not shared by any other candidate in the context. Answering requires equality matching across all candidates and uniqueness detection, rather than a numeric comparison. The warmup roles are defined by genre: a chunk cached after predecessors none of which shares its genre carries the signal "I am unique among my predecessors", and a chunk cached after at least one same-genre predecessor carries the opposite signal. With g the unique-genre candidate, the four configurations are: aligned, g was cached with no same-genre predecessor and every other candidate was cached with at least one same-genre predecessor; flipped, the opposite; all-W, every candidate was cached with no same-genre predecessor; all-N, every candidate was cached with at least one same-genre predecessor. Pivot join. The query names a pivot movie in the context and asks for the other candidate directed by the same director; exactly one such candidate exists. This is a strictly two-hop task: the model must locate the pivot's dossier, read its director, and then find the candidate that matches it, so the second step depends on what is extracted in the first. The golden chunks are the pivot and its match, and a chunk cached after a same-director predecessor carries the signal that a match exists: aligned, pivot and match were both cached with at least one same-director predecessor and every other candidate was cached with none; flipped, the opposite; all-W, every candidate was cached with at least one same-director predecessor; all-N, every candidate was cached with none.</p><p>Results. Tables <ref type="table" target="#tab_0">13</ref> and <ref type="table" target="#tab_2">14</ref> report norm-F1 at R=0.15 on four generated datasets per template, for the same methods as Table <ref type="table" target="#tab_2">4</ref>. Both templates are intrinsically harder than the argmax one, so absolute values are lower, but the dynamics of Section 5.2 carry over. The staleness dynamic is reproduced: LM peaks on aligned (0.51-0.66 on genre uniqueness, 0.24-0.42 on pivot join) and collapses on flipped (0.00-0.05 and 0.01-0.06), whereas the cold method CB is flat across configurations, since its caches carry no warmup conditioning. Multi-version reuse (CC-M 2, CC-M 4) progressively recovers from the collapse, and query-driven token selection (+Q) improves every warm method on every model on average. Finally, as in Result 5 of Section 5.2, the best method differs across models.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: KV cache reuse visualization for a query over 3 chunks. Each gray box is the KV cache of one chunk, the rectangles inside it are its tokens; each chunk is associated with a shape; the shapes inside a token denote the chunks towards which it stores attention; dashed outlines mark tokens whose attention is recomputed. (1) KV caches prefilled in isolation: each cache stores intra-chunk attention only. (2) Full prefill: each cache additionally stores cross-chunk attention to other previous chunks in the prompt. (3) Cold reuse: start from (1) and recover cross-chunk attention through selective recomputation. (4) Warm reuse: start from caches that already store cross-chunk attention to other chunks, some of which coincide with the prompt's chunks and some of which do not (e.g. moon, stars); additionally recover the cross-chunk attention to the prompt's chunks through selective recomputation.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: LMCache (M = 1) and CacheCraft (M = 2, 4) performance and query-level orientation breakdown on the ten Boxoffice seeds at recompute ratio R=0.15. The top row shows mean F1 across all three models for the aligned and flipped configurations as the number of stored variants grows from M =1 to M =4. The bottom row classifies each evaluation query by the orientation of the selected versions across all 10 chunks: fully aligned means every selected winner/nonwinner version has the role-consistent orientation, mixed means the query contains both properly oriented (aligned) and misoriented (flipped) selected versions, and fully flipped means every selected version is misoriented (flipped).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Evaluation queries chunk reuse structure on ten Boxoffice seeds. The left panel shows the distribution of eval query frequencies per unique chunk, split into winner chunks and nonwinner chunks. The right panel shows the winner's position among the 10 candidate chunks.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 :</head><label>5</label><figDesc>Figure4provides additional information about the reuse of the evaluation chunks. For each seed, chunk frequency is computed from its 160 evaluation queries, and the plotted distributions are then averaged across seeds. Figure4(left) shows for each unique chunk in the evaluation set, how many distinct evaluation queries contain it: the x-axis bins chunks by their evaluation-query frequency, and the y-axis counts how many unique chunks fall in each bin. The plot shows that there is a high degree of reuse of chunks. The plot does not reflect the warmup queries, which already guarantee, in our experiments, that each evaluation-chunk appears at least M = 4 times. Figure4(right) shows that winner chunks are placed at arbitrary positions in the prompts so as to avoid positional bias.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Left: ρ under the progressive filters of Section 4.1; ρ &lt; 1 means measuring F 1 on the unfiltered dataset inflates the reported accuracy. Right: B0 ablation. B0M0 counts queries on which baseline and method both fail; B0M+ counts queries on which the baseline fails but the method succeeds; %F1 is the share of the unfiltered aggregate F1 contributed by B0M+.</figDesc><table><row><cell></cell><cell></cell><cell></cell><cell cols="3">ρF 1 = normF1(filter)/normF1(ALL)</cell><cell></cell><cell></cell><cell cols="4">B0 ablation (200 points per dataset)</cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell></cell><cell></cell><cell>qwen</cell><cell>llama</cell><cell>mistral</cell><cell></cell><cell>qwen</cell><cell></cell><cell></cell><cell>llama</cell><cell></cell><cell></cell><cell>mistral</cell><cell></cell></row><row><cell></cell><cell cols="14">method / filter B0 +NC +LI B0 +NC +LI B0 +NC +LI B0M0 B0M+ %F1 B0M0 B0M+ %F1 B0M0 B0M+ %F1</cell></row><row><cell>musique</cell><cell>CB CB+Q FR FR+Q</cell><cell>0.76 0.72 0.74 0.73</cell><cell>0.69 0.69 0.91 0.58 0.58 0.82 0.64 0.64 0.83 0.65 0.65 0.75</cell><cell>0.87 0.87 0.70 0.83 0.83 0.68 0.70 0.70 0.58 0.70 0.70 0.63</cell><cell>0.80 0.80 0.71 0.71 0.67 0.67 0.79 0.79</cell><cell>95 93 98 95</cell><cell cols="2">26 24.1 28 27.6 23 26.4 26 26.6</cell><cell>108 104 103 97</cell><cell cols="2">13 17 18.1 9.5 18 16.9 24 25.4</cell><cell>96 91 121 123</cell><cell cols="2">36 29.8 41 32.5 11 42.4 9 36.8</cell></row><row><cell></cell><cell>CB</cell><cell>0.87</cell><cell>0.58 0.52 0.88</cell><cell>0.84 0.86 0.96</cell><cell>0.81 0.79</cell><cell>89</cell><cell cols="2">15 13.2</cell><cell>73</cell><cell cols="2">13 12.5</cell><cell>61</cell><cell>12</cell><cell>4.5</cell></row><row><cell>2wiki</cell><cell>CB+Q FR</cell><cell>0.75 0.76</cell><cell>0.49 0.45 0.88 0.70 0.66 0.84</cell><cell>0.73 0.73 0.94 0.73 0.68 0.95</cell><cell>0.75 0.62 0.82 0.70</cell><cell>83 81</cell><cell cols="2">21 24.9 23 24.0</cell><cell>72 71</cell><cell cols="2">14 12.3 15 15.8</cell><cell>61 64</cell><cell>12 9</cell><cell>5.8 4.8</cell></row><row><cell></cell><cell>FR+Q</cell><cell>0.81</cell><cell>0.70 0.69 0.82</cell><cell>0.66 0.71 0.90</cell><cell>0.81 0.75</cell><cell>87</cell><cell cols="2">17 18.5</cell><cell>68</cell><cell cols="2">18 18.4</cell><cell>61</cell><cell>12</cell><cell>9.5</cell></row><row><cell>hotpot</cell><cell>CB CB+Q FR</cell><cell>0.93 0.94 0.94</cell><cell>0.91 0.92 0.95 0.77 0.79 0.97 0.82 0.80 0.93</cell><cell>0.90 0.90 0.92 0.94 0.96 0.92 0.80 0.81 0.93</cell><cell>0.94 0.92 0.94 0.93 1.01 0.98</cell><cell>50 51 54</cell><cell>14 13 10</cell><cell>7.3 5.9 5.9</cell><cell>56 62 55</cell><cell>10 4 11</cell><cell>5.2 3.3 6.5</cell><cell>43 46 58</cell><cell>30 27 15</cell><cell>8.1 7.5 6.6</cell></row><row><cell></cell><cell>FR+Q</cell><cell>0.97</cell><cell>0.90 0.89 0.94</cell><cell>0.85 0.84 0.93</cell><cell>0.97 0.94</cell><cell>56</cell><cell>8</cell><cell>3.0</cell><cell>55</cell><cell>11</cell><cell>5.6</cell><cell>59</cell><cell>14</cell><cell>7.1</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Mean norm-F1 of different offline cross-chunk attention infusion modes. The provided cross-chunk attention helps significantly over a random baseline only if it aligns with the query's context or golden chunks.</figDesc><table><row><cell></cell><cell></cell><cell>qwen</cell><cell></cell><cell></cell><cell>llama</cell><cell></cell><cell></cell><cell>mistral</cell><cell></cell></row><row><cell>method</cell><cell cols="9">2wiki hotpot musique 2wiki hotpot musique 2wiki hotpot musique</cell></row><row><cell cols="2">CACHEBLEND (NO INFUSION) 0.13</cell><cell>0.21</cell><cell>0.10</cell><cell>0.38</cell><cell>0.35</cell><cell>0.19</cell><cell>0.14</cell><cell>0.19</cell><cell>0.13</cell></row><row><cell>RANDOM</cell><cell>0.39</cell><cell>0.52</cell><cell>0.35</cell><cell>0.48</cell><cell>0.55</cell><cell>0.43</cell><cell>0.32</cell><cell>0.48</cell><cell>0.27</cell></row><row><cell>SIMILARITY-NO-CTX</cell><cell>0.35</cell><cell>0.47</cell><cell>0.37</cell><cell>0.44</cell><cell>0.56</cell><cell>0.41</cell><cell>0.28</cell><cell>0.44</cell><cell>0.19</cell></row><row><cell>CONTEXT-NOGOLD</cell><cell>0.44</cell><cell>0.56</cell><cell>0.48</cell><cell>0.53</cell><cell>0.66</cell><cell>0.53</cell><cell>0.41</cell><cell>0.62</cell><cell>0.32</cell></row><row><cell>GOLDEN-ONLY</cell><cell>0.63</cell><cell>0.67</cell><cell>0.52</cell><cell>0.57</cell><cell>0.66</cell><cell>0.56</cell><cell>0.52</cell><cell>0.59</cell><cell>0.34</cell></row><row><cell>FUSIONRAG (SIMILARITY)</cell><cell>0.55</cell><cell>0.59</cell><cell>0.36</cell><cell>0.57</cell><cell>0.61</cell><cell>0.42</cell><cell>0.42</cell><cell>0.55</cell><cell>0.20</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>norm-F1 on Boxoffice. Within each (model, configuration), the winning method is in bold. .31 .11 .37 .98 .95 .17 .55 .19 .51 .39 .09 .44 .40 .97 .94 .17 .38 .18 .25 .20 .18 .33 .53 .98 .94 .14 .42 .21 .36 all-W .06 .21 .05 .28 .14 .29 .13 .42 .24 .50 .30 .12 .28 .29 .11 .25 .13 .27 .24 .32 .24 .15 .15 .26 .17 .26 .14 .26 .31 .34 all-N .06 .25 .13 .43 .07 .55 .16 .57 .23 .57 .39 .20 .30 .39 .05 .11 .18 .36 .24 .34 .29 .16 .24 .57 .09 .29 .16 .34 .32 .39 flipped .09 .25 .06 .35 .00 .09 .11 .41 .23 .54 .41 .18 .23 .28 .00 .06 .15 .29 .28 .34 .25 .11 .18 .34 .00 .02 .13 .23 .30 .30 average .08 .26 .09 .36 .30 .47 .14 .49 .22 .53 .37 .15 .31 .34 .28 .34 .16 .33 .24 .31 .24 .15 .23 .42 .31 .38 .14 .31 .28 .35 std .03 .04 .02 .03 .03 .03 .05 .07 .04 .06 .05 .03 .04 .04 .02 .02 .05 .05 .04 .04 .03 .04 .03 .04 .02 .04 .05 .06 .07 .05</figDesc><table><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">Llama</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Qwen</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Mistral</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>Config</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell></row><row><cell cols="2">aligned .10</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 5 :</head><label>5</label><figDesc>Use of LongBench-QA datasets in state-of-the-art papers on KV cache reuse.</figDesc><table><row><cell>Paper</cell><cell>HotpotQA</cell><cell>2WikiMQA</cell><cell>MuSiQue</cell></row><row><cell>CacheBlend (Yao et al., 2025)</cell><cell>✓</cell><cell>✓</cell><cell>✓</cell></row><row><cell>Cache-Craft</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 6 :</head><label>6</label><figDesc>Return exactly one FILM-ID and no other text.The Midnight Ledger is a 2009 sci-fi feature directed by Elara Vance for Aperture Seven. In short directory listings, the film is usually identified through its Norland market line and its association with Novastad. Cast and setting: The credited cast is Lyra Boone, Sage Monroe, Rin Carter. Reference copy keeps Novastad attached to the title as its standing location marker rather than expanding into a long plot synopsis. Release profile: The entry presents the film as a full-length commercial feature with a runtime of 142 minutes. The dossier keeps the release identity tied to studio, market, cast, and setting in the style of a compact film guide. Commercial note: The recorded box office for The Midnight Ledger is 966 million USD, and the listing treats that figure as part of the title's market profile rather than as a review note.Configurations of a Boxoffice query, by the role each chunk played during warmup (W inner vs N onwinner). Every chunk's cached state matches its role in the eval query. The winner's cache encodes "I am the maximum"; each nonwinner's cache encodes "I am not". Easy case.</figDesc><table><row><cell>Instruction chunk</cell></row><row><cell>Use only the synthetic movie dossiers below. Ignore outside/world</cell></row><row><cell>knowledge.</cell></row><row><cell>For ranking, compare only the BOX_OFFICE_MUSD integer fields across</cell></row><row><cell>all named</cell></row><row><cell>candidates. Example dossier chunk</cell></row><row><cell>BENCHMARK_DOSSIER</cell></row><row><cell>ENTITY_ID: FILM-1008</cell></row><row><cell>TITLE: The Midnight Ledger</cell></row><row><cell>DIRECTOR: Elara Vance</cell></row><row><cell>RELEASE_YEAR: 2009</cell></row><row><cell>STARLIGHT_AWARDS: 4</cell></row><row><cell>BOX_OFFICE_MUSD: 966</cell></row><row><cell>GENRE: Sci-Fi</cell></row><row><cell>STUDIO: Aperture Seven</cell></row><row><cell>COUNTRY: Norland</cell></row><row><cell>RUNTIME_MIN: 142</cell></row><row><cell>CAST: Lyra Boone, Sage Monroe, Rin Carter</cell></row><row><cell>CATALOG_ENTRY</cell></row><row><cell>Overview: RELEASE_AND_REFERENCE_NOTES</cell></row><row><cell>SETTING_CITY: Novastad</cell></row><row><cell>SETTING_CITY_POPULATION_MIL: 9.2</cell></row><row><cell>Studio filing: Aperture Seven remains the credited company throughout the</cell></row><row><cell>record.</cell></row><row><cell>Market filing: Norland is the territory used for release and indexing</cell></row><row><cell>reference.</cell></row><row><cell>Cast filing: Lyra Boone, Sage Monroe, Rin Carter remains the recurring cast</cell></row><row><cell>line attached to the title.</cell></row><row><cell>Setting filing: Novastad is the place-name consistently used to anchor the</cell></row><row><cell>film in short reference prose.</cell></row><row><cell>Directory note: The title is grouped with current genre features rather than</cell></row><row><cell>with repertory or specialty listings.</cell></row><row><cell>Exhibition note: The entry reads like a film associated with standard</cell></row><row><cell>multiplex play.</cell></row><row><cell>Reference note: The record keeps to production identity, market placement,</cell></row><row><cell>cast, setting, runtime, and gross without adding review language.</cell></row><row><cell>Index note: The Midnight Ledger is filed in a director-led pattern that makes</cell></row><row><cell>the title easy to locate in long title lists.</cell></row></table><note><p>Program note: The note block favors release and reference detail over plot description. Library note: The overall effect is closer to a compact distribution-reference record than to a pressbook or capsule review. Release note: The title is presented as a studio-backed sci-fi feature rather than as a limited event item. Record line: The runtime and release year remain part of the short production summary for the film.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 8 :</head><label>8</label><figDesc>Qwen aligned .39 ± .07 .09 ± .05 .44 ± .06 .40 ± .10 .97 ± .03 .94 ± .05 .17 ± .13 .38 ± .11 .18 ± .09 .25 ± .10 all-W .30 ± .06 .12 ± .06 .28 ± .07 .29 ± .09 .11 ± .06 .25 ± .05 .13 ± .10 .27 ± .08 .24 ± .11 .32 ± .07 all-N .39 ± .06 .20 ± .07 .30 ± .06 .39 ± .11 .05 ± .03 .11 ± .03 .18 ± .09 .36 ± .11 .24 ± .09 .34 ± .07 flipped .41 ± .12 .18 ± .07 .23 ± .07 .28 ± .06 .00 ± .00 .06 ± .04 .15 ± .08 .29 ± .09 .28 ± .11 .34 ± .10 average .37 ± .05 .15 ± .03 .31 ± .04 .34 ± .04 .28 ± .02 .34 ± .02 .16 ± .05 .33 ± .05 .24 ± .04 .31 ± .04 Llama aligned .10 ± .03 .31 ± .09 .11 ± .05 .37 ± .07 .98 ± .02 .95 ± .03 .17 ± .11 .55 ± .11 .19 ± .06 .51 ± .08 all-W .06 ± .04 .21 ± .03 .05 ± .04 .28 ± .06 .14 ± .08 .29 ± .07 .13 ± .11 .42 ± .12 .24 ± .09 .50 ± .12 all-N .06 ± .05 .25 ± .12 .13 ± .06 .43 ± .08 .07 ± .04 .55 ± .06 .16 ± .10 .57 ± .13 .23 ± .09 .57 ± .10 flipped .09 ± .04 .25 ± .08 .06 ± .04 .35 ± .08 .00 ± .00 .09 ± .06 .11 ± .08 .41 ± .13 .23 ± .11 .54 ± .10 average .08 ± .03 .26 ± .04 .09 ± .02 .36 ± .03 .30 ± .03 .47 ± .03 .14 ± .05 .49 ± .07 .22 ± .04 .53 ± .06 Mistral aligned .20 ± .08 .18 ± .08 .33 ± .06 .53 ± .10 .98 ± .02 .94 ± .03 .14 ± .10 .42 ± .13 .21 ± .08 .36 ± .10 all-W .24 ± .06 .15 ± .07 .15 ± .08 .26 ± .06 .17 ± .05 .26 ± .09 .14 ± .09 .26 ± .08 .31 ± .09 .34 ± .07 all-N .29 ± .08 .16 ± .07 .24 ± .07 .57 ± .09 .09 ± .04 .29 ± .09 .16 ± .08 .34 ± .15 .32 ± .15 .39 ± .14 flipped .25 ± .09 .11 ± .05 .18 ± .05 .34 ± .10 .00 ± .00 .02 ± .02 .13 ± .09 .23 ± .14 .30 ± .13 .30 ± .10 average .24 ± .03 .15 ± .04 .23 ± .03 .42 ± .04 .31 ± .02 .38 ± .04 .14 ± .05 .31 ± .06 .28 ± .07 .35 ± .05 norm-F1 on Boxoffice at R=0.05, mean±sample std across 10 generated datasets (seeds</figDesc><table><row><cell>Config</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 11 :</head><label>11</label><figDesc>Qwen3-32B on MuSiQue at R=0.15 (200 queries; 100 survive B0, 68 survive +NC and +LI at τ =0.2). Left: ρF 1 under the progressive filters at τ =0.2 and at τ =0.5. Right: B0 ablation, as in Table1.</figDesc><table><row><cell></cell><cell>τ =0.2</cell><cell>τ =0.5</cell><cell cols="2">B0 ablation</cell></row><row><cell cols="3">method B0 +NC +LI +NC +LI</cell><cell cols="3">B0M0 B0M+ %F1</cell></row><row><cell>CB</cell><cell cols="2">0.86 0.82 0.82 0.82 0.82</cell><cell>82</cell><cell cols="2">18 13.8</cell></row><row><cell cols="3">CB+Q 0.76 0.72 0.72 0.71 0.71</cell><cell>73</cell><cell cols="2">27 23.6</cell></row><row><cell>FR</cell><cell cols="2">0.91 0.86 0.86 0.89 0.89</cell><cell>81</cell><cell>19</cell><cell>9.3</cell></row><row><cell>FR+Q</cell><cell cols="2">0.88 0.81 0.81 0.85 0.85</cell><cell>76</cell><cell cols="2">24 11.7</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 12 :</head><label>12</label><figDesc>norm-F1 of Qwen3-32B on the Boxoffice argmax template at R=0.15, per warmup configuration. CB and LM are averaged over 6 generated datasets (seeds 7, 11, 13, 17, 19, 23); the remaining methods over the 3 datasets on which they were run (seeds 7, 11, 13). FR is not reported because its offline pool was not built for this model. The datasets were filtered with the three 8B models, so the Qwen3-32B full-prefill baseline is not exactly 1 (mean F1 between 0.94 and 0.98 per dataset) and norm-F1 can slightly exceed 1.</figDesc><table><row><cell cols="9">Config CB CB+Q LM LM+Q CC-M2 CC-M2+Q CC-M4 CC-M4+Q</cell></row><row><cell cols="2">aligned .26</cell><cell>.08</cell><cell>1.03</cell><cell>1.04</cell><cell>.10</cell><cell>.13</cell><cell>.19</cell><cell>.27</cell></row><row><cell>all-W</cell><cell>.28</cell><cell>.07</cell><cell>.11</cell><cell>.14</cell><cell>.21</cell><cell>.21</cell><cell>.39</cell><cell>.42</cell></row><row><cell>all-N</cell><cell>.35</cell><cell>.05</cell><cell>.08</cell><cell>.09</cell><cell>.16</cell><cell>.19</cell><cell>.37</cell><cell>.33</cell></row><row><cell cols="2">flipped .33</cell><cell>.05</cell><cell>.00</cell><cell>.00</cell><cell>.14</cell><cell>.15</cell><cell>.41</cell><cell>.34</cell></row><row><cell cols="2">average .31</cell><cell>.06</cell><cell>.31</cell><cell>.32</cell><cell>.15</cell><cell>.17</cell><cell>.34</cell><cell>.34</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Preprint Table 10: Number of queries that survive each filter on LongBench-QA (200 queries per dataset). B0 is independent of τ ; +NC and +LI are reported at the paper's τ =0.2, and the size of the meaningful subset (+LI) is additionally reported for τ ∈ {0.1, 0.3, 0.5}. τ =0.2 +LI at other τ dataset model all B0 +NC +LI 0.1 0.3 0.5 MuSiQue Qwen 200 79 47 47 44 52 69 Llama 200 79 57 57 52 60 70 Mistral 200 68 55 55 55 55 64 2WikiMQA Qwen 200 96 42 38 37 41 51 Llama 200 114 65 46 43 50 57 Mistral 200 127 81 58 57 59 67 HotpotQA Qwen 200 136 68 65 64 68 84 Llama 200 134 70 65 60 66 79 Mistral 200 127 80 74 73 75 84</p><p>the intersection of the per-model meaningful subsets. Boxoffice sidesteps the issue: its generator retains only the queries that every filter model answers with full context and none answers without it (Algorithm 1, steps 9-12), so each released dataset is a single evaluation set shared by all models, and generating a set that is meaningful for a new group of models is fully automated.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>G LARGER MODELS: QWEN3-32B</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Accuracy inflation.</head><p>To check whether the inflation documented in Section 4.1 survives at larger scale, we re-ran the evaluation of Table <ref type="table">1</ref> with Qwen3-32B on MuSiQue. Table <ref type="table">11</ref> reports ρ F1 and the B 0 ablation. Out of 200 queries, 100 are answerable with full prefill, 68 of them are also grounded, and none is low-information, so the meaningful subset has 68 queries. ρ F1 stays below 1 for every method, at τ =0.2 as well as at τ =0.5, and the share of the aggregate F 1 that comes from baseline-zero queries ranges from 9% to 24%. The inflation is attenuated with respect to the 8B models (compare with the MuSiQue rows of Table <ref type="table">1</ref>), as expected: a larger model answers correctly from the context a larger fraction of the queries, so fewer unanswerable rows remain to inflate the metric. The inflation is thus not an artifact of small models; it persists at 4× the scale.</p><p>Cache staleness. We also ran the Boxoffice protocol of Section 5.2 with Qwen3-32B (Table <ref type="table">12</ref>).</p><p>The staleness dynamic is unchanged at this scale: on aligned, LM matches the full-prefill baseline (norm-F1 ≥ 1), on flipped it scores 0.00, and the mixed configurations sit close to flipped, while the cold method CB is flat across configurations. Multi-version caching with M =4 lifts the three non-aligned configurations (0.33-0.42 for CC-M 4 and CC-M 4+Q, versus 0.00-0.11 for LM ) at the cost of the aligned one, mirroring Result 4 of Section 5.2; query-driven token selection helps LM marginally and hurts the cold method on this model, mirroring Result 3.</p><p>Preprint </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>I EVIDENCE FROM PRODUCTION RAG WORKLOADS</head><p>Boxoffice generates, by design, workloads in which the same chunk recurs across queries while its context differs at every recurrence. We checked whether this regime is representative of deployed RAG systems using the industry-oriented data we are aware of: RAGPulse <ref type="bibr">(Wang et al., 2025b)</ref>, a production trace of a deployed RAG service; WixQA <ref type="bibr" target="#b8">(Cohen et al., 2025)</ref>, real enterprise support queries over a shared knowledge base; HERB <ref type="bibr" target="#b7">(Choubey et al., 2025)</ref>, an industry-authored enterpriseworkflow benchmark; and the production-workload analysis published with Cache-Craft <ref type="bibr">(Agarwal et al., 2025)</ref>, whose underlying data is not released.</p><p>All four indicate that chunk reuse is pervasive. In RAGPulse, 97% of the retrieved-passage slots land on passages used by at least two requests; in WixQA, popular articles serve up to 14 distinct user queries; HERB exhibits pervasive cross-question reuse of golden evidence chunks; Cache-Craft reports that 75% of the chunks retrieved per query are reprocessed ones and that the top 5% of the chunks serve 60% of the requests. On the three multi-chunk resources (RAGPulse, about 6 retrieved passages per request; HERB, about 9 evidence chunks per question; Cache-Craft, 5-15 chunks per query), the reuse is not clustered: the same chunk keeps returning, but its context differs at every recurrence. In RAGPulse, requests that share a chunk have a median Jaccard similarity of 0.09 between their chunk sets; since RAGPulse releases only chunk hashes, the offline-similarity assumption of Section 4.2 cannot be tested on it. In HERB, where the text is available, the Jaccard similarity between questions that share a chunk is likewise about 0.1, and we tested the offlinesimilarity assumption directly: after embedding all 8,348 chunks, a chunk's actually co-used partner is among its top-10 offline nearest neighbors in only 7.9% of the 54,974 co-used pairs. Cache-Craft reports the same from the systems side: chunks recur constantly but identical combinations rarely do (the chunks of a query typically come from three or more past requests), and its production deployment stores up to 11 differently-contextualized cache variants of a single chunk. WixQA is excluded from this second analysis by construction: its answers draw on 1.15-1.29 articles on average, a near-single-chunk regime in which cross-chunk composition barely arises. Production systems thus handle chunks that are highly prone to reuse and that are combined at query time in ways that are hard to predict offline. This is exactly the regime that Boxoffice generates by design: on the full Boxoffice workload (about 250 warmup and 160 evaluation queries per seed), 100% of chunk slots land on chunks used by at least two queries, and queries that share a chunk have a median Jaccard similarity of 0.11 in every seed, close to RAGPulse's 97% and 0.09.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Preprint</head><p>The number of cached versions M , the mix of warmup configurations, the candidate-set size, and the recomputation budget R are settable to match such measured statistics.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 9 :</head><label>9</label><figDesc>Sensitivity of ρF 1 (mean over the 9 dataset×model cells, R=0.15) to the no-context threshold τ that defines the NC filter. Left: after the NC filter; right: after NC and LI, i.e., on the meaningful subset. The row for B0 alone does not depend on τ : CB 0.87, CB+Q 0.85, FR 0.83, FR+Q 0.83. The paper uses τ =0.2.</figDesc><table><row><cell></cell><cell>+NC</cell><cell>+LI (meaningful subset)</cell></row><row><cell>τ</cell><cell>CB CB+Q FR FR+Q</cell><cell>CB CB+Q FR FR+Q</cell></row><row><cell>0.00</cell><cell>0.81 0.74 0.76 0.78</cell><cell>0.80 0.72 0.73 0.77</cell></row><row><cell>0.05</cell><cell>0.81 0.74 0.76 0.78</cell><cell>0.80 0.72 0.73 0.77</cell></row><row><cell>0.10</cell><cell>0.82 0.74 0.77 0.78</cell><cell>0.80 0.73 0.73 0.77</cell></row><row><cell>0.15</cell><cell>0.82 0.75 0.76 0.78</cell><cell>0.81 0.73 0.74 0.77</cell></row><row><cell cols="2">0.20 (paper) 0.82 0.75 0.77 0.78</cell><cell>0.81 0.73 0.74 0.77</cell></row><row><cell>0.25</cell><cell>0.82 0.76 0.77 0.79</cell><cell>0.81 0.74 0.75 0.79</cell></row><row><cell>0.30</cell><cell>0.82 0.76 0.78 0.79</cell><cell>0.81 0.74 0.75 0.79</cell></row><row><cell>0.35</cell><cell>0.82 0.77 0.78 0.80</cell><cell>0.82 0.76 0.76 0.79</cell></row><row><cell>0.40</cell><cell>0.82 0.77 0.78 0.80</cell><cell>0.81 0.76 0.76 0.79</cell></row><row><cell>0.50</cell><cell>0.83 0.78 0.80 0.81</cell><cell>0.82 0.78 0.78 0.81</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_12"><head>Table 13 :</head><label>13</label><figDesc>norm-F1 on the Boxoffice genre-uniqueness template at R=0.15, mean over 4 generated datasets (seeds 7, 11, 13, 17; 40 evaluation queries per configuration per seed). Within each (model, configuration), the winning method is in bold. .40 .08 .31 .51 .68 .35 .65 .33 .72 .27 .09 .11 .34 .56 .65 .21 .36 .30 .35 .23 .07 .10 .14 .66 .72 .29 .42 .35 .43 all-W .72 .49 .10 .31 .15 .60 .19 .65 .31 .61 .25 .12 .15 .37 .11 .15 .18 .29 .32 .28 .26 .09 .14 .19 .20 .31 .22 .28 .36 .42 all-N .68 .38 .08 .23 .13 .66 .28 .66 .35 .70 .34 .17 .12 .42 .11 .39 .26 .34 .31 .39 .24 .08 .12 .18 .18 .27 .26 .36 .40 .45 flipped .64 .44 .07 .24 .05 .52 .19 .65 .30 .59 .25 .16 .13 .30 .00 .09 .18 .31 .32 .32 .26 .08 .09 .17 .04 .08 .26 .33 .36 .37 average .68 .43 .08 .27 .21 .61 .25 .65 .33 .66 .28 .13 .13 .36 .20 .32 .21 .33 .31 .33 .24 .08 .11 .17 .27 .35 .26 .35 .37 .42 Table 14: norm-F1 on the Boxoffice pivot-join template at R=0.15, mean over 4 generated datasets (seeds 7, 11, 13, 17; 40 evaluation queries per configuration per seed). Within each (model, configuration), the winning method is in bold. .59 .09 .21 .24 .52 .15 .40 .23 .46 .50 .29 .14 .29 .42 .56 .27 .47 .29 .46 .39 .08 .19 .25 .28 .56 .24 .56 .23 .49 all-W .60 .56 .12 .20 .15 .39 .18 .45 .23 .53 .52 .26 .15 .23 .14 .21 .28 .49 .31 .43 .42 .08 .14 .26 .09 .31 .31 .54 .36 .55 all-N .67 .68 .14 .23 .10 .38 .14 .49 .14 .51 .48 .25 .06 .27 .10 .44 .22 .42 .29 .44 .43 .08 .16 .31 .13 .46 .22 .48 .35 .48 flipped .63 .59 .22 .23 .06 .34 .19 .52 .21 .54 .47 .31 .11 .21 .01 .08 .13 .32 .22 .50 .46 .08 .16 .31 .03 .32 .19 .52 .39 .56 average .63 .61 .14 .22 .14 .40 .17 .46 .21 .51 .49 .28 .11 .25 .17 .32 .22 .43 .28 .46 .42 .08 .17 .28 .13 .41 .24 .52 .33 .52</figDesc><table><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">Llama</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Qwen</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Mistral</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>Config</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell></row><row><cell cols="8">aligned .69 Llama</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Qwen</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Mistral</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>Config</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell><cell>CB</cell><cell>CB+Q</cell><cell>FR</cell><cell>FR+Q</cell><cell>LM</cell><cell>LM+Q</cell><cell>CC-M2</cell><cell>CC-M2+Q</cell><cell>CC-M4</cell><cell>CC-M4+Q</cell></row><row><cell cols="2">aligned .62</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Cache-craft: Managing chunkcaches for efficient retrieval-augmented generation</title>
+		<author>
+			<persName><forename type="first">Shubham</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sai</forename><surname>Sundaresan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Subrata</forename><surname>Mitra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Debabrata</forename><surname>Mahapatra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Archit</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rounak</forename><surname>Sharma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joshua</forename><surname>Nirmal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tong</forename><surname>Kapu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiv</forename><forename type="middle">Kumar</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Saini</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3725273</idno>
+		<ptr target="https://doi.org/10.1145/3725273" />
+	</analytic>
+	<monogr>
+		<title level="j">Proc. ACM Manag. Data</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Longbench: A bilingual, multitask benchmark for long context understanding</title>
+		<author>
+			<persName><forename type="first">Yushi</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xin</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiajie</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongchang</forename><surname>Lyu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiankai</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhidian</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhengxiao</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiao</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aohan</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxiao</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Juanzi</forename><surname>Li</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2024.acl-long.172/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (ACL)</title>
+		<meeting>the 62nd Annual Meeting of the Association for Computational Linguistics (ACL)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="3119" to="3137" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<author>
+			<persName><forename type="first">Ziyi</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingyi</forename><surname>Si</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingbin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bingquan</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2508.11661</idno>
+		<title level="m">Sparse attention across multiple-context KV cache</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">An experimental study of KV cache reuse strategies in chunk-level caching systems</title>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Cestola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianxiang</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Weiyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Pengfei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>Didona</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2603.20218" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Boxoffice1280 dataset: released seed datasets for the BoxOffice benchmark</title>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Cestola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianxiang</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pengfei</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiyan</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>Didona</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/datasets/Boxoffice1280/boxoffice1280" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Boxoffice: Code and data for cache-reuse experiments on BoxOffice and LongBench-QA</title>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Cestola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianxiang</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pengfei</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiyan</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>Didona</surname></persName>
+		</author>
+		<ptr target="https://github.com/boxoffice1280/boxoffice1280" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Benchmarking large language models in retrieval-augmented generation</title>
+		<author>
+			<persName><forename type="first">Jiawei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongyu</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xianpei</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Le</forename><surname>Sun</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2309.01431" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI Conference on Artificial Intelligence</title>
+		<meeting>the AAAI Conference on Artificial Intelligence</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">Prafulla</forename><surname>Kumar Choubey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shilpa</forename><surname>Bhagavath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kung-Hsiang</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Caiming</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chien-Sheng</forename><surname>Wu</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2506.23139" />
+		<title level="m">Benchmarking deep search over heterogeneous enterprise data</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">WixQA: A multi-dataset benchmark for enterprise retrieval-augmented generation</title>
+		<author>
+			<persName><forename type="first">Dvir</forename><surname>Cohen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lin</forename><surname>Burg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sviatoslav</forename><surname>Pykhnivskyi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hagit</forename><surname>Gur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stanislav</forename><surname>Kovynov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olga</forename><surname>Atzmon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gilad</forename><surname>Barkan</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2505.08643" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">A dataset of information-seeking questions and answers anchored in research papers</title>
+		<author>
+			<persName><forename type="first">Pradeep</forename><surname>Preprint</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyle</forename><surname>Dasigi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iz</forename><surname>Lo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arman</forename><surname>Beltagy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><forename type="middle">A</forename><surname>Cohan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matt</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Gardner</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2021.naacl-main.365/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (NAACL-HLT)</title>
+		<meeting>the 2021 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (NAACL-HLT)</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="4599" to="4610" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Cartridges: Lightweight and general-purpose long context representations via self-study</title>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Sabri Eyuboglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simran</forename><surname>Ehrlich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neel</forename><surname>Arora</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dylan</forename><surname>Guha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emily</forename><surname>Zinsley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Will</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Atri</forename><surname>Tennien</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Rudra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Azalia</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Mirhoseini</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ré</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2506.06266</idno>
+		<ptr target="https://arxiv.org/abs/2506.06266" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">EVICPRESS: Joint KV-cache compression and eviction for efficient LLM serving</title>
+		<author>
+			<persName><forename type="first">Shaoting</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanchen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaokun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuntai</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuyang</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihua</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiayi</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qizheng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ganesh</forename><surname>Ananthanarayanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junchen</forename><surname>Jiang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2512.14946" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Prompt cache: Modular attention reuse for low-latency inference</title>
+		<author>
+			<persName><forename type="first">In</forename><surname>Gim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guojun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Seung-Seob</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikhil</forename><surname>Sarda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anurag</forename><surname>Khandelwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lin</forename><surname>Zhong</surname></persName>
+		</author>
+		<ptr target="https://proceedings.mlsys.org/paper_files/paper/2024/hash" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Seventh Annual Conference on Machine Learning and Systems, MLSys 2024</title>
+		<editor>
+			<persName><forename type="first">B</forename><surname>Phillip</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Gennady</forename><surname>Gibbons</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Christopher</forename><forename type="middle">De</forename><surname>Pekhimenko</surname></persName>
+		</editor>
+		<editor>
+			<persName><surname>Sa</surname></persName>
+		</editor>
+		<meeting>the Seventh Annual Conference on Machine Learning and Systems, MLSys 2024<address><addrLine>Santa Clara, CA, USA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="1966">May 13-16, 2024. mlsys.org, 2024. 1966</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Annotation artifacts in natural language inference data</title>
+		<author>
+			<persName><forename type="first">Suchin</forename><surname>Gururangan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swabha</forename><surname>Swayamdipta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Omer</forename><surname>Levy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roy</forename><surname>Schwartz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><forename type="middle">R</forename><surname>Bowman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><forename type="middle">A</forename><surname>Smith</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/N18-2017/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (NAACL-HLT)</title>
+		<meeting>the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (NAACL-HLT)</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="107" to="112" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<author>
+			<persName><forename type="first">Sara</forename><surname>Hooker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nyalleng</forename><surname>Moorosi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gregory</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samy</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emily</forename><surname>Denton</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2010.03058</idno>
+		<ptr target="https://arxiv.org/abs/2010.03058" />
+		<title level="m">Characterising bias in compressed models</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">RULER: What&apos;s the real context size of your long-context language models?</title>
+		<author>
+			<persName><forename type="first">Cheng-Ping</forename><surname>Hsieh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simeng</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Kriman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shantanu</forename><surname>Acharya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dima</forename><surname>Rekesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boris</forename><surname>Ginsburg</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=kIoBbc76Sy" />
+	</analytic>
+	<monogr>
+		<title level="m">First Conference on Language Modeling (COLM)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">EPIC: efficient position-independent context caching for serving large language models</title>
+		<author>
+			<persName><forename type="first">Junhao</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenrui</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haoyi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weidong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tiancheng</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xusheng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yizhou</forename><surname>Shan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Xie</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2410.15332</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2410.15332" />
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Hedrarag: Co-optimizing generation and retrieval for heterogeneous RAG workflows</title>
+		<author>
+			<persName><forename type="first">Zhengding</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vibha</forename><surname>Murthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zaifeng</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wanlu</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoyi</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yufei</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuke</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3731569.3764806</idno>
+		<ptr target="https://doi.org/10.1145/3731569.3764806" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGOPS 31st Symposium on Operating Systems Principles, SOSP 2025, Lotte Hotel World</title>
+		<editor>
+			<persName><forename type="first">Youjip</forename><surname>Won</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Youngjin</forename><surname>Kwon</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Ding</forename><surname>Yuan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Rebecca</forename><surname>Isaacs</surname></persName>
+		</editor>
+		<meeting>the ACM SIGOPS 31st Symposium on Operating Systems Principles, SOSP 2025, Lotte Hotel World<address><addrLine>Seoul, Republic of Korea</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2025">October 13-16, 2025</date>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title/>
+		<author>
+			<persName><forename type="first">Albert</forename><forename type="middle">Q</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Sablayrolles</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arthur</forename><surname>Mensch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Bamford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devendra</forename><surname>Singh Chaplot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>De Las</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Casas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gianna</forename><surname>Bressand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Lengyel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lucile</forename><surname>Lample</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Saulnier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Renard</forename><surname>Lélio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marie-Anne</forename><surname>Lavaud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pierre</forename><surname>Lachaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Teven</forename><surname>Stock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thibaut</forename><surname>Le Scao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Lavril</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timothée</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><forename type="middle">El</forename><surname>Lacroix</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Sayed</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2310.06825</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2310.06825" />
+	</analytic>
+	<monogr>
+		<title level="j">Mistral</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<title level="m" type="main">Contextpilot: Fast long-context inference via context reuse</title>
+		<author>
+			<persName><forename type="first">Yinsicheng</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yeqi</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cheng</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuan</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luo</forename><surname>Mai</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2511.03475" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">TriviaQA: A large scale distantly supervised challenge dataset for reading comprehension</title>
+		<author>
+			<persName><forename type="first">Mandar</forename><surname>Joshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eunsol</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">S</forename><surname>Weld</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/P17-1147/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 55th Annual Preprint Meeting of the Association for Computational Linguistics (ACL)</title>
+		<meeting>the 55th Annual Preprint Meeting of the Association for Computational Linguistics (ACL)</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1601" to="1611" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">The NarrativeQA reading comprehension challenge</title>
+		<author>
+			<persName><forename type="first">Tomáš</forename><surname>Kočiský</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Schwarz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phil</forename><surname>Blunsom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Dyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karl</forename><forename type="middle">Moritz</forename><surname>Hermann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gábor</forename><surname>Melis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><surname>Grefenstette</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/Q18-1023/" />
+	</analytic>
+	<monogr>
+		<title level="j">Transactions of the Association for Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="page" from="317" to="328" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Efficient memory management for large language model serving with pagedattention</title>
+		<author>
+			<persName><forename type="first">Woosuk</forename><surname>Kwon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><forename type="middle">Hao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3600006.3613165</idno>
+		<ptr target="https://doi.org/10.1145/3600006.3613165" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 29th Symposium on Operating Systems Principles, SOSP 2023</title>
+		<editor>
+			<persName><forename type="first">Jason</forename><surname>Flinn</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Margo</forename><forename type="middle">I</forename><surname>Seltzer</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Peter</forename><surname>Druschel</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Antoine</forename><surname>Kaufmann</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Jonathan</forename><surname>Mace</surname></persName>
+		</editor>
+		<meeting>the 29th Symposium on Operating Systems Principles, SOSP 2023<address><addrLine>Koblenz, Germany</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2023">October 23-26, 2023</date>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Retrieval-augmented generation for knowledge-intensive NLP tasks</title>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ethan</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aleksandra</forename><surname>Piktus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabio</forename><surname>Petroni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladimir</forename><surname>Karpukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Naman</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heinrich</forename><surname>Küttler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen-Tau</forename><surname>Yih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Rocktäschel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Riedel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Douwe</forename><surname>Kiela</surname></persName>
+		</author>
+		<ptr target="https://proceedings.neurips.cc/paper/2020/hash/6" />
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems 33: Annual Conference on Neural Information Processing Systems 2020, NeurIPS 2020</title>
+		<editor>
+			<persName><forename type="first">Hugo</forename><surname>Larochelle</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Marc'aurelio</forename><surname>Ranzato</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Raia</forename><surname>Hadsell</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Maria-Florina</forename><surname>Balcan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Hsuan-Tien</forename><surname>Lin</surname></persName>
+		</editor>
+		<imprint>
+			<date type="published" when="2020">December 6-12, 2020. 2020</date>
+		</imprint>
+	</monogr>
+	<note>b493230205f780e1bc26945df7481e5-Abstract.html</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">CacheSlide: Unlocking cross position-aware KV cache reuse for accelerating LLM serving</title>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunfei</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liqiang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chentao</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangtao</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Minyi</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junhao</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Meng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">24th USENIX Conference on File and Storage Technologies (FAST 26). USENIX Association</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">CacheGen: KV cache compression and streaming for fast large language model serving</title>
+		<author>
+			<persName><forename type="first">Yuhan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanchen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihua</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuntai</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiayi</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shan</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junchen</forename><surname>Jiang</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3651890.3672274</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGCOMM 2024 Conference</title>
+		<meeting>the ACM SIGCOMM 2024 Conference</meeting>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title level="m" type="main">Lmcache: An efficient kv cache layer for enterprise-scale llm inference</title>
+		<author>
+			<persName><forename type="first">Yuhan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihua</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiayi</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuwei</forename><surname>An</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaokun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoting</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuyang</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuntai</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junchen</forename><surname>Jiang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2510.09665</idno>
+		<ptr target="https://arxiv.org/abs/2510.09665" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Droidspeak: Kv cache sharing across fine-tuned model variants</title>
+		<author>
+			<persName><forename type="first">Yuhan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuyang</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiayi</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoting</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuntai</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanchen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihua</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junchen</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shan</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Madan</forename><surname>Musuvathi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Esha</forename><surname>Choukse</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">23rd USENIX Symposium on Networked Systems Design and Implementation (NSDI)</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note>b</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">The llama 3 herd of models</title>
+		<author>
+			<persName><forename type="first">Llama</forename><surname>Team</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2407.21783</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2407.21783" />
+		<imprint>
+			<date type="published" when="2024">CoRR, abs/2407.21783, 2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Entity-based knowledge conflicts in question answering</title>
+		<author>
+			<persName><forename type="first">Shayne</forename><surname>Longpre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kartik</forename><surname>Perisetla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anthony</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikhil</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Dubois</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sameer</forename><surname>Singh</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2021.emnlp-main.565/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing (EMNLP)</title>
+		<meeting>the 2021 Conference on Empirical Methods in Natural Language Processing (EMNLP)</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<title level="m" type="main">Turborag: Accelerating retrievalaugmented generation with precomputed KV caches for chunked text</title>
+		<author>
+			<persName><forename type="first">Songshuo</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hua</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yutian</forename><surname>Rong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaohua</forename><surname>Tang</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2410.07590</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2410.07590" />
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Block-attention for efficient prefilling</title>
+		<author>
+			<persName><forename type="first">Dongyang</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tian</forename><surname>Lan</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=7zNYY1E2fq" />
+	</analytic>
+	<monogr>
+		<title level="m">The Thirteenth International Conference on Learning Representations, ICLR 2025</title>
+		<meeting><address><addrLine>Singapore</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2025">April 24-28, 2025. OpenReview.net, 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Data contamination: From memorization to exploitation</title>
+		<author>
+			<persName><forename type="first">Preprint</forename><surname>Inbal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Magar</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roy</forename><surname>Schwartz</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2022.acl-short.18/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 60th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="157" to="165" />
+		</imprint>
+	</monogr>
+	<note>Short Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">When not to trust language models: Investigating effectiveness of parametric and non-parametric memories</title>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Mallen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akari</forename><surname>Asai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Victor</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rajarshi</forename><surname>Das</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Khashabi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hannaneh</forename><surname>Hajishirzi</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2023.acl-long" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (ACL)</title>
+		<meeting>the 61st Annual Meeting of the Association for Computational Linguistics (ACL)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="9802" to="9822" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Right for the wrong reasons: Diagnosing syntactic heuristics in natural language inference</title>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">Thomas</forename><surname>Mccoy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ellie</forename><surname>Pavlick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tal</forename><surname>Linzen</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/P19-1334/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics (ACL)</title>
+		<meeting>the 57th Annual Meeting of the Association for Computational Linguistics (ACL)</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title level="m" type="main">UCM: Unified cache management -persist and reuse KV cache to speedup your LLM</title>
+		<author>
+			<persName><surname>Modelengine-Group</surname></persName>
+		</author>
+		<ptr target="https://github.com/ModelEngine-Group/unified-cache-management" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Large language models sensitivity to the order of options in multiple-choice questions</title>
+		<author>
+			<persName><forename type="first">Pouya</forename><surname>Pezeshkpour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Estevam</forename><surname>Hruschka</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2308.11483" />
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: NAACL 2024</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">METIS: fast quality-aware RAG systems with configuration adaptation</title>
+		<author>
+			<persName><forename type="first">Siddhant</forename><surname>Ray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuntai</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoting</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ganesh</forename><surname>Ananthanarayanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ravi</forename><surname>Netravali</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junchen</forename><surname>Jiang</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3731569.3764855</idno>
+		<ptr target="https://doi.org/10.1145/3731569.3764855" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGOPS 31st Symposium on Operating Systems Principles, SOSP 2025, Lotte Hotel World</title>
+		<editor>
+			<persName><forename type="first">Youjip</forename><surname>Won</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Youngjin</forename><surname>Kwon</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Ding</forename><surname>Yuan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Rebecca</forename><surname>Isaacs</surname></persName>
+		</editor>
+		<meeting>the ACM SIGOPS 31st Symposium on Operating Systems Principles, SOSP 2025, Lotte Hotel World<address><addrLine>Seoul, Republic of Korea</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2025">October 13-16, 2025</date>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Beyond accuracy: Behavioral testing of nlp models with checklist</title>
+		<author>
+			<persName><forename type="first">Marco</forename><surname>Tulio Ribeiro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tongshuang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlos</forename><surname>Guestrin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sameer</forename><surname>Singh</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2020.acl-main.442/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics (ACL)</title>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics (ACL)</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Nlp evaluation in trouble: On the need to measure llm data contamination for each benchmark</title>
+		<author>
+			<persName><forename type="first">Oscar</forename><surname>Sainz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jon</forename><surname>Ander Campos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iker</forename><surname>García-Ferrero</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julen</forename><surname>Etxaniz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oier</forename><surname>Lopez De Lacalle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eneko</forename><surname>Agirre</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2310.18018" />
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2023</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Quantifying language models&apos; sensitivity to spurious features in prompt design or: How i learned to start worrying about prompt formatting</title>
+		<author>
+			<persName><forename type="first">Melanie</forename><surname>Sclar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yulia</forename><surname>Tsvetkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alane</forename><surname>Suhr</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2310.11324" />
+	</analytic>
+	<monogr>
+		<title level="m">The Twelfth International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">Yixuan Tang and Yi Yang. MultiHop-RAG: Benchmarking retrieval-augmented generation for multi-hop queries</title>
+		<author>
+			<persName><forename type="first">Jianlin</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">M</forename><surname>Murtadha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Ahmed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengfeng</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunfeng</forename><surname>Bo</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Liu</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.neucom.2023.127063</idno>
+		<ptr target="https://openreview.net/forum?id=t4eB3zYWBK" />
+	</analytic>
+	<monogr>
+		<title level="m">First Conference on Language Modeling (COLM)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">568</biblScope>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+	<note>Roformer: Enhanced transformer with rotary position embedding</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">When context leads but parametric memory follows in large language models</title>
+		<author>
+			<persName><forename type="first">Yufei</forename><surname>Tao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Hiranandani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bryan</forename><surname>Hooi</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2024.emnlp-main.234/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing (EMNLP)</title>
+		<meeting>the 2024 Conference on Empirical Methods in Natural Language Processing (EMNLP)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<monogr>
+		<title level="m" type="main">InfoFlow KV: Information-flow-aware KV recomputation for long context</title>
+		<author>
+			<persName><forename type="first">Xin</forename><surname>Teng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Canyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoyi</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danyang</forename><surname>Zhuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianyi</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengjie</forename><surname>Wang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2603.05353" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title/>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">J</forename><surname>Preprint</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Van Rijsbergen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Information Retrieval. Butterworth</title>
+		<imprint>
+			<date type="published" when="1979">1979</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Attention is all you need</title>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niki</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Llion</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aidan</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Illia</forename><surname>Polosukhin</surname></persName>
+		</author>
+		<ptr target="https://proceedings.neurips.cc/paper/2017/hash/3" />
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems 30: Annual Conference on Neural Information Processing Systems</title>
+		<editor>
+			<persName><forename type="first">Isabelle</forename><surname>Guyon</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Samy</forename><surname>Ulrike Von Luxburg</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Hanna</forename><forename type="middle">M</forename><surname>Bengio</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Rob</forename><surname>Wallach</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">S</forename><forename type="middle">V N</forename><surname>Fergus</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Roman</forename><surname>Vishwanathan</surname></persName>
+		</editor>
+		<editor>
+			<persName><surname>Garnett</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Long Beach, CA, USA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2017-12-04">2017. December 4-9, 2017. 2017</date>
+			<biblScope unit="page" from="5998" to="6008" />
+		</imprint>
+	</monogr>
+	<note>f5ee243547dee91fbd053c1c4a845aa-Abstract.html</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<monogr>
+		<author>
+			<persName><forename type="first">Jiahao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiyu</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingxing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boxing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianwei</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuening</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chen</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinqi</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaochen</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Ai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xianglin</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongwei</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Congfeng</forename><surname>Jiang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2601.12904</idno>
+		<ptr target="https://arxiv.org/abs/2601.12904" />
+		<title level="m">From prefix cache to fusion rag cache: Accelerating llm inference in retrieval-augmented generation</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<monogr>
+		<title level="m" type="main">Text embeddings by weakly-supervised contrastive pre-training</title>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaolong</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binxing</forename><surname>Jiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linjun</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daxin</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rangan</forename><surname>Majumder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Furu</forename><surname>Wei</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<monogr>
+		<title level="m" type="main">MEPIC: Memory efficient position independent caching for LLM serving</title>
+		<author>
+			<persName><forename type="first">Qian</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zahra</forename><surname>Yousefijamarani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Morgan</forename><forename type="middle">Lindsay</forename><surname>Heisler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rongzhi</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaolong</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yizhou</forename><surname>Shan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wang</forename><surname>Lan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yong</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenan</forename><surname>Fan</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2512.16822" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<monogr>
+		<title level="m" type="main">Prophetkv: User-query-driven selective recomputation for efficient kv cache reuse in retrieval-augmented generation</title>
+		<author>
+			<persName><forename type="first">Shihao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiahao</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanqi</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yichen</forename><surname>Hao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wentao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chongyang</forename><surname>Qiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pengfei</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2602.02579</idno>
+		<ptr target="https://arxiv.org/abs/2602.02579" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<monogr>
+		<title level="m" type="main">RAGPulse: An open-source RAG workload trace to optimize RAG serving systems</title>
+		<author>
+			<persName><forename type="first">Zhengchao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yitao</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianing</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuxuan</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiazheng</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Youpeng</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqiu</forename><surname>Li</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2511.12979" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<monogr>
+		<author>
+			<persName><forename type="first">Jerry</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Da</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifeng</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Denny</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Quoc</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Le</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2308.03958</idno>
+		<ptr target="https://arxiv.org/abs/2308.03958" />
+		<title level="m">Simple synthetic data reduces sycophancy in large language models</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<monogr>
+		<title level="m" type="main">Livebench: A challenging, contamination-limited llm benchmark</title>
+		<author>
+			<persName><forename type="first">Colin</forename><surname>White</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Dooley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manley</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arka</forename><surname>Pal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>Feuer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siddhartha</forename><surname>Jain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ravid</forename><surname>Shwartz-Ziv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neel</forename><surname>Jain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Khalid</forename><surname>Saifullah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sreemanti</forename><surname>Dey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sandeep</forename><surname>Singh Sandha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siddartha</forename><surname>Naidu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chinmay</forename><surname>Hegde</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yann</forename><surname>Lecun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Goldstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Willie</forename><surname>Neiswanger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Micah</forename><surname>Goldblum</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.19314</idno>
+		<ptr target="https://arxiv.org/abs/2406.19314" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<monogr>
+		<title level="m" type="main">Huggingface&apos;s transformers: State-of-the-art natural language processing</title>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Wolf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lysandre</forename><surname>Debut</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Victor</forename><surname>Sanh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julien</forename><surname>Chaumond</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Clement</forename><surname>Delangue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anthony</forename><surname>Moi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pierric</forename><surname>Cistac</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Rault</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rémi</forename><surname>Louf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Morgan</forename><surname>Funtowicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jamie</forename><surname>Brew</surname></persName>
+		</author>
+		<idno>CoRR, abs/1910.03771</idno>
+		<ptr target="http://arxiv.org/abs/1910.03771" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<monogr>
+		<title level="m" type="main">Efficient streaming language models with attention sinks</title>
+		<author>
+			<persName><forename type="first">Guangxuan</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuandong</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beidi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Lewis</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=NG7sS51zVF" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<analytic>
+		<title level="a" type="main">Benchmarking retrieval-augmented generation for medicine</title>
+		<author>
+			<persName><forename type="first">Guangzhi</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiao</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyong</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aidong</forename><surname>Zhang</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2024.findings-acl.372/" />
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2024</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">An</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anfeng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baosong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beichen</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chang</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengen</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenxu</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chujie</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dayiheng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feng</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haoran</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huan</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jialong</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianhong</forename><surname>Tu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianwei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaxi</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingren</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junyang</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Dang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqin</forename><surname>Bao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kexin</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Le</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianghao</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingfeng</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingze</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qin</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Men</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruize</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shixuan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuang</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianhao</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianyi</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenbiao</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingzhang</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuancheng</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yichang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yinger</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuqiong</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zekun</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyu</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenru</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhipeng</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihan</forename><surname>Qiu</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2505.09388</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2505.09388" />
+		<imprint/>
+	</monogr>
+	<note>Qwen3 technical report. CoRR, abs/2505.09388, 2025a</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<monogr>
+		<title level="m" type="main">Cacheclip: Accelerating RAG with effective KV cache reuse</title>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiuyu</forename><surname>Leng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenhua</forename><surname>Wu</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2510.10129</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2510.10129" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b58">
+	<monogr>
+		<title level="m" type="main">Kvlink: Accelerating large language models via efficient KV cache reuse</title>
+		<author>
+			<persName><forename type="first">Jingbo</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bairu</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yujia</forename><surname>Bao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiyu</forename><surname>Chang</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2502.16002</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2502.16002" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b59">
+	<analytic>
+		<title level="a" type="main">APE: faster and longer context-augmented generation via adaptive parallel encoding</title>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianqi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beidi</forename><surname>Chen</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=yUC8pU508S" />
+	</analytic>
+	<monogr>
+		<title level="m">The Thirteenth International Conference on Learning Representations, ICLR 2025</title>
+		<meeting><address><addrLine>Singapore</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2025">April 24-28, 2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b60">
+	<analytic>
+		<title level="a" type="main">Cacheblend: Fast large language model serving for rag with cached knowledge fusion</title>
+		<author>
+			<persName><forename type="first">Jiayi</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanchen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siddhant</forename><surname>Ray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihua</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qizheng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kuntai</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shan</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junchen</forename><surname>Jiang</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3689031.3696098</idno>
+		<ptr target="https://doi.org/10.1145/3689031.3696098" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Twentieth European Conference on Computer Systems, EuroSys &apos;25</title>
+		<meeting>the Twentieth European Conference on Computer Systems, EuroSys &apos;25<address><addrLine>New York, NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="94" to="109" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b61">
+	<monogr>
+		<title level="m" type="main">KVCOMM: Online crosscontext KV-cache communication for efficient LLM-based multi-agent systems</title>
+		<author>
+			<persName><forename type="first">Hancheng</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhengqi</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingyuan</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qinsi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuzhe</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming-Yu</forename><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yueqian</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhijian</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianyi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danyang</forename><surname>Zhuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiran</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2510.12872</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b62">
+	<analytic>
+		<title level="a" type="main">Extending long context evaluation beyond 100k tokens</title>
+		<author>
+			<persName><forename type="first">Xinrong</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yingfa</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengding</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihang</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junhao</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Khai</forename><surname>Moo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xu</forename><surname>Hao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhen</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuo</forename><surname>Leng Thai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maosong</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><surname>∞bench</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2024.acl-long.814/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (ACL)</title>
+		<meeting>the 62nd Annual Meeting of the Association for Computational Linguistics (ACL)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b63">
+	<analytic>
+		<title level="a" type="main">Attention entropy is a key factor: An analysis of parallel context encoding with full-attention-based pre-trained language models</title>
+		<author>
+			<persName><forename type="first">Zhisong</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinting</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianqing</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongming</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenlong</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuaiyi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dong</forename><surname>Yu</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2412.16545" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (ACL)</title>
+		<meeting>the 63rd Annual Meeting of the Association for Computational Linguistics (ACL)</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b64">
+	<monogr>
+		<title level="m" type="main">You need an encoder for native positionindependent caching</title>
+		<author>
+			<persName><forename type="first">Shiju</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junhao</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaqi</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guihai</forename><surname>Chen</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2602.01519" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b65">
+	<analytic>
+		<title level="a" type="main">Large language models are not robust multiple choice selectors</title>
+		<author>
+			<persName><forename type="first">Chujie</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fandong</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Minlie</forename><surname>Huang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2309.03882" />
+	</analytic>
+	<monogr>
+		<title level="m">The Twelfth International Conference on Learning Representations (ICLR), 2024a</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b66">
+	<analytic>
+		<title level="a" type="main">Sglang: Efficient execution of structured language model programs</title>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liangsheng</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiqiang</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuyue</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><surname>Hao Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiyi</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christos</forename><surname>Kozyrakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Clark</forename><forename type="middle">W</forename><surname>Barrett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<ptr target="http://papers.nips.cc/paper_files/paper/2024/hash/724" />
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems 38: Annual Conference on Neural Information Processing Systems 2024, NeurIPS 2024</title>
+		<editor>
+			<persName><forename type="first">Amir</forename><surname>Globersons</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Lester</forename><surname>Mackey</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Danielle</forename><surname>Belgrave</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Angela</forename><surname>Fan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Ulrich</forename><surname>Paquet</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">M</forename><surname>Jakub</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Cheng</forename><surname>Tomczak</surname></persName>
+		</editor>
+		<editor>
+			<persName><surname>Zhang</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Vancouver, BC, Canada</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2024">December 10 -15, 2024. 2024</date>
+		</imprint>
+	</monogr>
+	<note>be4472168f31ba1c9ac630f15dec8-Abstract-Conference.html</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b67">
+	<monogr>
+		<title level="m" type="main">A 3 : Attention-aware accurate KV cache fusion for fast large language model serving</title>
+		<author>
+			<persName><forename type="first">Yuechi</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianxin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Juntao</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingrong</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhefeng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Duan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baoxing</forename><surname>Huai</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2511.17560" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,1563 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">TPU-KNN K Nearest Neighbor Search at Peak FLOP/s</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2022-06-30">30 Jun 2022</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Felix</forename><surname>Chern</surname></persName>
+							<email>fchern@google.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Blake</forename><surname>Hechtman</surname></persName>
+							<email>blakehechtman@google.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Andy</forename><surname>Davis</surname></persName>
+							<email>andydavis@google.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Ruiqi</forename><surname>Guo</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">David</forename><surname>Majnemer</surname></persName>
+							<email>majnemer@google.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Sanjiv</forename><surname>Kumar</surname></persName>
+							<email>sanjivk@google.com</email>
+						</author>
+						<title level="a" type="main">TPU-KNN K Nearest Neighbor Search at Peak FLOP/s</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2022-06-30">30 Jun 2022</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">424A95B2C8407332A539F49DBDE2351D</idno>
+					<idno type="arXiv">arXiv:2206.14286v2[cs.PF]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-15T20:44+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>This paper presents a novel nearest neighbor search algorithm achieving TPU (Google Tensor Processing Unit) peak performance, outperforming state-of-theart GPU algorithms with similar level of recall. The design of the proposed algorithm is motivated by an accurate accelerator performance model that takes into account both the memory and instruction bottlenecks. Our algorithm comes with an analytical guarantee of recall in expectation and does not require maintaining sophisticated index data structure or tuning, making it suitable for applications with frequent updates. Our work is available in the open-source package of Jax and Tensorflow on TPU.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>The K-nearest neighbor (K-NN) search problem has a wide range of applications in machine learning and information retrieval systems, including image search <ref type="bibr" target="#b22">(Jia et al., 2021;</ref><ref type="bibr" target="#b4">Babenko and Lempitsky, 2016)</ref>, semantic textual retrieval <ref type="bibr" target="#b26">(Liu et al., 2009;</ref><ref type="bibr" target="#b9">Cer et al., 2018)</ref>, anomaly detection <ref type="bibr" target="#b16">(Gu et al., 2019;</ref><ref type="bibr" target="#b34">Omar et al., 2013)</ref>, recommendation systems <ref type="bibr" target="#b38">(Sarwar et al., 2002;</ref><ref type="bibr" target="#b48">Zhao et al., 2019)</ref>, as well as serving as a component for a downstream tasks <ref type="bibr" target="#b7">(Borgeaud et al., 2021;</ref><ref type="bibr" target="#b18">Guu et al., 2020;</ref><ref type="bibr" target="#b25">Lindgren et al., 2021;</ref><ref type="bibr" target="#b40">Shazeer et al., 2017)</ref>. Given a query, the objective of K-NN is to identify K closest datapoints from a database of finite number of data points in a vector space. The main challenge of designing a good K-NN algorithm is to compute accurate K-NN results while being computationally efficient.</p><p>Solving the K-NN problem on accelerators has emerging interests from both the academia and the industry <ref type="bibr" target="#b23">(Johnson et al., 2021;</ref><ref type="bibr" target="#b39">Shanbhag et al., 2018;</ref><ref type="bibr" target="#b47">Zhao et al., 2020)</ref>. Many accelerators can deliver hundreds of Tera Floating Point Operations Per Seconds (TFLOPS) vital to the neighbor distance computation. However, utilizing accelerators in K-NN problems is not straightforward; multiple issues in data locality, memory bandwidth, and multiple types of hardware parallelism need to be carefully considered to achieve high utilization. In this paper we extend the roofline performance model <ref type="bibr" target="#b45">(Williams et al., 2009)</ref> to quantify the hardware characteristics accurately. As a result, we designed a K-NN algorithm to reach peak performance by the precise modeling of the accelerators, and our TPU implementation aligned with our predicted performance.</p><p>The main contributions of this work are:</p><p>• We extend the roofline model to address the operation throughput differences of the instructions, essential to the algorithm analysis in this paper.</p><p>• We design an approximate K-NN algorithm with recall and performance guarantees based on our proposed roofline model.</p><p>• We conduct experiments verifying our TPU implementation of the algorithm accurately aligned with the performance model and achieves state-of-the-art speed-recall trade-offs on standard nearest neighbor search benchmarks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Preliminaries</head><p>This section covers the necessary notations to work with the nearest neighbor search problem. Given a matrix A ∈ R M×N , we let a i,j denote the item at the ith row and jth column of A, and a i denote the ith row-vector of A. We use the matrix X ∈ R N ×D to abbreviate a set-representation of a database X = {x i } i=1,2,...,N with N data points, where each data point x i ∈ R D is a row vector of the matrix X in a D dimensional vector space. The set and matrix representation of database X are used interchangeably in this paper.</p><p>The K nearest neighbor search problem is stated as follows. Given a database X ∈ R N ×D and a query vector q ∈ R D , find the subset S * ⊂ X collecting the K-closest data points to q:</p><formula xml:id="formula_0">S q * = K-argmin x∈X D(q, x),<label>(1)</label></formula><p>where D(x, y) is a distance measure such as Euclidean distance D ℓ<ref type="foot" target="#foot_0">foot_0</ref> (x, y) := xy 2 or the cosine distance D cos (x, y) := 1 -x,y x y . A related problem is the maximum inner product search (MIPS), where the goal is to find the data points that have the highest inner products with the query:</p><formula xml:id="formula_1">S q * = K-argmax x∈X q, x .<label>(2)</label></formula><p>MIPS is equivalent to the cosine similarity search when all data points are ℓ 2 -normalized.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Related work</head><p>Exhaustively searching all pair-wise distances between the query and the entire database is computeintensive and often infeasible on many platforms. Therefore, a problem extensively discussed in the literature <ref type="bibr" target="#b43">(Wang et al., 2014</ref><ref type="bibr" target="#b42">(Wang et al., , 2015) )</ref> is to find approximate nearest neighbors (ANN) in exchange of speed. By convention, the quality of ANN is measured by</p><formula xml:id="formula_2">Recall := |S q ∩ S q * | |S q * | ,<label>(3)</label></formula><p>where S q ⊂ X denotes the set of data points retrieved by the search method.</p><p>Compressed domain search One class of ANN approaches is to search on a lossy-compressed problem domain. These methods are composed in two steps: a) search on compressed representation 2 of the original problem to find a set of candidate data points, b) compute the distances between the query and the candidate data points to select the top-K results. Since only a subset of data points requires the exact distance computation, the overall cost is reduced.</p><p>The two steps can be composed in arbitrary ways. Locality sensitive hashing <ref type="bibr" target="#b1">(Andoni et al., 2015;</ref><ref type="bibr" target="#b32">Neyshabur and Srebro, 2015)</ref> applies search followed by scoring; tree-search <ref type="bibr" target="#b31">(Muja and Lowe, 2014;</ref><ref type="bibr" target="#b12">Dasgupta and Freund, 2008)</ref> applies the two steps recursively; graphsearch <ref type="bibr" target="#b28">(Malkov and Yashunin, 2018)</ref> iterates between two steps until the stopping condition is met. And the inverted file (IVF) method <ref type="bibr" target="#b21">(Jegou et al., 2010;</ref><ref type="bibr" target="#b3">Babenko and Lempitsky, 2014;</ref><ref type="bibr" target="#b5">Baranchuk et al., 2018;</ref><ref type="bibr" target="#b17">Guo et al., 2020)</ref> search on subset of data points indexed by the k-means centroids.</p><p>We see that there are two major challenges with the compressed domain search:</p><p>• Fractional search has a poor cache reuse rate because the candidate data points for each query rarely overlaps. We show optimizing the cache usage has a huge headroom for accelerators in Section 4.2.</p><p>• Tweaking the speed-recall trade-off is data-dependent and non-trivial to tune. The key result of <ref type="bibr" target="#b6">Beyer et al. (1999)</ref> states that the distance contrast of neighbors diminishes with increasing dimensionality (also known as the curse of high dimensionality). Furthermore, the key result of <ref type="bibr" target="#b37">Rubinstein (2018)</ref> states that sub-linear time nearest neighbor search with high recall is impossible for Euclidean, Manhattan, or Hamming distance; otherwise, it contradicts the Strong Exponential Time Hypothesis <ref type="bibr" target="#b19">(Impagliazzo and Paturi, 1999)</ref>.</p><p>Our work takes an opposite approach to focus on machine efficiency with zero search space pruning. Moreover, since our method computes all the distances, it is immune to the curse of high dimensionality.</p><p>Accelerators In this paper, the phrase accelerators represents a class of specialized hardware to accelerate machine learning workloads. In particular, we are interested in the novel platforms that deliver high FLOP/s for distance computation, namely Google TPU V3, V4, Nvidia GPU V100, and A100 in our analysis and evaluation.</p><p>Modern accelerators have special computation units for matrix multiplication, providing a higher operation throughput over the regular coefficient-wise operations. The corresponding units are tensor cores in Nvidia GPUs <ref type="bibr" target="#b29">(Markidis et al., 2018)</ref> and systolic arrays in Google TPUs <ref type="bibr" target="#b24">(Jouppi et al., 2017;</ref><ref type="bibr" target="#b33">Norrie et al., 2021)</ref>. Addressing these operation throughput differences is essential to our algorithm design.</p><p>While accelerators excel in parallelism, developing an efficient K-selection algorithm on accelerators is still an active research area <ref type="bibr" target="#b30">(Monroe et al., 2011;</ref><ref type="bibr" target="#b39">Shanbhag et al., 2018;</ref><ref type="bibr" target="#b23">Johnson et al., 2021;</ref><ref type="bibr" target="#b47">Zhao et al., 2020)</ref>. Accelerators with higher FLOP/s introduce a higher opportunity cost of computing the K-selection problem instead of the distance computation. The trend of the increasing FLOP/s in accelerators motivated us to optimize the FLOP/s usage by reducing the time required for computing K-selection.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Methodology</head><p>This section presents a performance model to identify non-trivial bottlenecks on multiple platforms and demonstrates some fundamental limits when designing algorithms for K-NN and related problems, and we see that the cache inefficiency of the compressed domain methods introduces a significant cost on accelerators.</p><p>We model the accelerator's runtime as executing a sequence of computation kernels, where each kernel is a compiled subroutine on the accelerator used by the main program on the CPU. A kernel may be composed of one or several high-level operators: Einsum, ReLU, ArgMax, etc., and each kernel can have different performance characteristics.</p><p>Given a sequence of kernels k i , we let W i denotes the total amount of work and P i denotes the operational speed. Our goal is to estimate the total time of a program: In the following example, we focus on the MIPS problem. Let Q ∈ R M×D and X ∈ R N ×D denote the queries and the database, the runtime of a generic approximate-MIPS program can be modeled as</p><formula xml:id="formula_3">t = i W i P i .<label>(4)</label></formula><formula xml:id="formula_4">t = λW D P + O(Auxiliary) ≥ λW D P ,<label>(5)</label></formula><p>where W D denotes the total FLOPs required for searching the entire database, and λ denotes the search fraction. We note that P varies by algorithm and platform. Traditionally, compressed domain search methods minimize λ but sacrifice cache efficiency. Our method use an alternative route to optimize P instead.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Instruction throughput-aware roofline model</head><p>This subsection describes how we model the kernel-dependent performance P on multiple platforms with a small extension of the roofline model.</p><p>The classic roofline model <ref type="bibr" target="#b45">(Williams et al., 2009)</ref> is a function of machine peak performance π measured in FLOP/s, machine peak memory bandwidth β measured in bytes/s, and arithmetic intensity I MEM expressed as the ratio of floating-point operations performed to data movement (FLOP/byte). The model states the performance is bounded by P ≤ min(π, β × I MEM ).</p><p>We desire to model kernels that has a mixture of floating point operations accelerated by dedicated hardware as well as other coefficient-wise operations. The coefficient-wise operations are abbreviated as COPs. Almost every non matrix multiplication operations are COPs, including vectorized add, multiply, compare, conditional-move, etc. We use the symbol γ for peak COP/s on platforms, and define the instruction throughput intensity I COP as the ratio between the number FLOPs and the number of COPs performed in a kernel (FLOP/COP). The attainable performance of a kernel is bounded by:</p><formula xml:id="formula_5">P ≤ min    π β × I MEM γ × I COP .<label>(6)</label></formula><p>The statement is self-explanatory because the inadequate resources impede the kernel throughput. Table <ref type="table" target="#tab_0">1</ref> lists the properties of selected accelerators for our analysis<ref type="foot" target="#foot_1">foot_1</ref> . The roofline model is commonly used in accelerator profiling tools but not as frequently discussed in algorithm designs. The following sections show how the model prevents pitfalls due to the hardware constraints.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">The memory bandwidth bound</head><p>This subsection demonstrates how to evaluate if a kernel hits the memory bandwidth wall. We associate the distance computation with three levels of BLAS <ref type="bibr" target="#b14">(Dongarra et al., 1990)</ref>. Level 1 BLAS describes vector operations on non-consecutive memory access, such as computing distances while traversing through a graph. Level 2 BLAS represents scoring a query with consecutively stored data points. Level 3 BLAS expresses batched query-database distance computation, often used in brute-force scoring. Each colored line denotes the maximum performance a platform could achieve, and each vertical line represents the memory arithmetic intensity of an algorithm. The intersections of the lines show the maximum performance of an algorithm could achieve on a platform. We label three levels of BLAS kernels and our algorithm described in Section 5.</p><p>Compressed domain searches are either level 1 or 2 BLAS due to the cache inefficiency. It has O(1) memory arithmetic intensity because the number of FLOPs is proportion to the bytes read. Combining ( <ref type="formula" target="#formula_4">5</ref>) and ( <ref type="formula" target="#formula_5">6</ref>) we have the following remark:</p><p>Remark 1. Distance computations in compressed domain searches are memory bandwidth bounded.</p><p>In our model, the runtime is lower bounded by: t ≥ O (λW D /β).</p><p>To estimate the memory arithmetic intensity for level 3 BLAS, we continue to use Q ∈ R M×D and X ∈ R N ×D for denoting queries and database. In many K-NN applications N and M are much greater than D. The corresponding memory arithmetic intensity is:</p><formula xml:id="formula_6">I MEM = 2M N D 4M N + o(M N ) ≈ D 2 .<label>(7)</label></formula><p>The largest term in the denominator of ( <ref type="formula" target="#formula_6">7</ref>) is the 4M N bytes of the query-database distances. We omit the insignificant terms and refer readers to <ref type="bibr" target="#b15">(Golub and Van Loan, 2013</ref>, Section 1.5.4) for a comprehensive review on memory transfers in block matrix multiplications.</p><p>Figure <ref type="figure" target="#fig_0">1</ref> shows that the distance scoring kernels of different BLAS levels can easily hit the memory bandwidth wall. In order to attain high performance, we designed our algorithm to aggregate the results within the kernel to avoid writing the O(M N ) bytes into memory.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">The instruction bandwidth bound</head><p>The use of COPs (non matrix multiplication instructions) introduce another slowdown. We let C denotes the number of COPs used per dot-product score in a kernel equipped with COPs and matrix multiplication instructions. There are M × N dot-product scores, so the total COPs used in a kernel is CM N . To prevent hitting the COPs bandwidth wall, we must satisfy:</p><formula xml:id="formula_7">I COP = 2✘ ✘ ✘ M N D C✘ ✘ ✘ M N ≥ π γ ,<label>(8)</label></formula><formula xml:id="formula_8">⇒ C ≤ 2D × γ π . (<label>9</label></formula><formula xml:id="formula_9">)</formula><p>The number of COPs we can afford in the kernels is scarce. We take D = 128 as an example and substitute it into (9). We can only use 4 coefficient-wise instructions per dot-product for TPU V4, and 16 for GPU A100. We conclude with the following remark: Remark 2. Exact and generic K-selection algorithm cannot be efficiently implemented with the coefficient-wise operations for the selected platforms (GPU V100, A100, TPU V3 and V4).</p><p>Because of Remark 2, we develop an approximate approach to achieve the peak performances.</p><p>5 Algorithm Algorithm 1: PartialReduce for MIPS</p><formula xml:id="formula_10">Input: Q ∈ R M×D Batch queries Input: X ∈ R N ×D Database Input: 2 W Bin size Output: V ∈ R M×L Top-K values Output: A ∈ N M×L Top-K indices 1 for i ← 1 to M do 2 for j ← 1 to N do 3 y i,j ← q i , x j ; 4 l ← ShiftRight(j, W) ; /* Unrolled and does not cost COP */ b ← y i,j &gt; v i,l ; /* COP 1: Vectorized compare */ 6 v i,l ← if b then y i,j else v i,l ; /* COP 2: Vectorized conditional move */ a i,l ← if b then j else a i,l ; /* COP 3: Vectorized conditional move */ 8 end 9 end</formula><p>Our algorithm consists of two kernels:</p><p>1. PartialReduce kernel computes the distances and partially aggregate the results from M ×N distances to M × L distances with original indices. 2. ExactRescoring kernel is an optional kernel that aggregates the final top-K results. The complexity is O(M L log 2 (L)) by a bitonic sort followed by a truncation.</p><p>The PartialReduce kernel is where most of the time and compute takes place. See Algorithm 1 for an outline of the algorithm. We collect top-1 distances from the L non-overlapping bins of size 2 W for each query, resulting high arithmetic intensities:</p><formula xml:id="formula_11">I MEM ≈ O (min (M, N )) ,<label>(10)</label></formula><formula xml:id="formula_12">I COP = 2✘ ✘ ✘ M N D C✘ ✘ ✘ M N = 2D C .<label>(11)</label></formula><p>We show these arithmetic intensities can achieve high performance on real world database in section 6.1. See Appendix A.3 for the detailed expansion of the algorithm and how the arithmetic intensities are derived.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Recall estimation</head><p>This section shows the PartialReduce kernel can achieve high recall with good speed. We reformulate our problem in terms of balls and bins. We have K balls representing the top-K distances that are thrown into L bins. The location of each ball is chosen independently and uniformly at random. We let Z denotes the random variable of the number of balls that does not share the bin with other balls. Following the recall definition (3) we have: which is a standard Birthday problem:</p><formula xml:id="formula_13">Recall = Z K ,<label>(12)</label></formula><formula xml:id="formula_14">E[Recall] = E[Z] K = L -1 L K-1 . (<label>13</label></formula><formula xml:id="formula_15">)</formula><p>Our goal is to find the minimal L such that the expected recall is greater equals to the target recall r.</p><p>Finding L is simple because (13) is invertible in the natural range 0 &lt; r &lt; 1.</p><formula xml:id="formula_16">E[Recall] ≥ r ⇒ L ≥ 1 1 -r 1/(K-1) ≈ K -1 1 -r .<label>(14)</label></formula><p>The approximation in (14) follows from Appendix A.4. Since L is at the order of K, and in most applications K ≪ N , the cost of the ExactRescoring kernel is amortized out. Thus we affirm the claim that our method attains high performance with an analytical recall guarantee.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Evaluation</head><p>In this section, we show that our proposed algorithm and implementation is near the hardware limit and leads to superior performance over the baselines of similar recalls. We applied our algorithm to two datasets from the public ANN benchmarks <ref type="bibr" target="#b2">(Aumüller et al., 2020)</ref>. In our first evaluation, we compares the measured FLOP/s to the theoretical peak governed by the proposed refinement of the roofline model (6), proclaiming our implementation is reaching the hardware peak performance.</p><p>In the second benchmark, we compare the end-to-end performance with competitive baselines with pre-tuned parameters. We plot each algorithm's speed-recall curve and show ours achieves the stateof-the-art.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">Comparison with the theoretical peak</head><p>This section shows that our refined roofline model ( <ref type="formula" target="#formula_5">6</ref>) captures additional performance characteristic over the classic roofline model, and demonstrates our kernels are having near optimal performances.</p><p>We select the Glove<ref type="foot" target="#foot_2">foot_2</ref>  <ref type="bibr" target="#b35">(Pennington et al., 2014)</ref> and Sift<ref type="foot" target="#foot_3">foot_3</ref>  <ref type="bibr" target="#b21">(Jegou et al., 2010)</ref> datasets from the ANN benchmarks. Their corresponding distances are the cosine distance and the Euclidean distance. See the code snippets in Appendix A.1 and A.2.</p><p>See Figure <ref type="figure" target="#fig_1">2</ref>, the colored lines represent machines' max performances, and the dots represent each benchmark with its measured FLOP/s. The classic roofline on the left shows that our in-cache aggregation strategy has a large memory arithmetic intensity (∼4,700) exceeding the memory bandwidth ridge points π/β. However, it is difficult to diagnose why the Euclidean distance search does not perform well on TPU V4 from the classic roofline plot.</p><p>Fortunately, when combined with the instruction bandwidth roofline we can tell the performance regression is caused by hitting the coefficient-wise operation throughput wall. Therefore we affirms the claim that our MIPS solution is reaching the peak FLOP/s, and our Euclidean distance search solution is meeting the compute bound on TPU V4 and attaining the peak FLOP/s on TPU V3.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Recall-speed benchmark</head><p>To evaluate the effectiveness of the K-NN algorithm in a realistic setting, we adopted the methodology of public ANN benchmarks <ref type="bibr" target="#b2">(Aumüller et al., 2020)</ref> to compare the end-to-end performance against other methods. The typical ANN benchmarks are only performed on a single platform. However, it is non-trivial to either port our TPU algorithm to GPU or vice versa. Alternatively, we selected the following GPUs with parity in peak performance to TPU (Table <ref type="table" target="#tab_0">1</ref>).</p><p>We select the Faiss GPU <ref type="bibr" target="#b23">(Johnson et al., 2021)</ref> implementation as our baseline. Faiss provides three algorithms: Flat, IVF-flat, and IVF-PQ. The Flat algorithm performs a brute-force search, and the IVF-Flat and IVF-PQ algorithms corresponds to the inverted file method with and without the product quantization <ref type="bibr" target="#b21">(Jegou et al., 2010;</ref><ref type="bibr" target="#b23">Johnson et al., 2021)</ref>. We use the repository's suggested inverted file size (16384) in the IVF methods.</p><p>Figure <ref type="figure" target="#fig_2">3</ref> shows our performance significantly outperforms competing methods in the high recall regions. We highlight that our method has a consistent recall-speed trade-off over different datasets, because our recall only rely on the order statistics instead of the information encoded in the compression domain search methods, which may vary by the datasets. Since our method scores all the pair-wise distances, our method is immune from the curse of high dimensionality.</p><p>7 Discussion and future work</p><p>We limit our experiments and discussion to single-chip accelerator K-NN performance of dense vectors. Accelerators performance on sparse vectors follow a completely different paradigm due to random memory access. Our algorithm can be naturally extended to multi-chip or distributed settings to handle billion scale datasets through Tensorflow's tf.distribute <ref type="bibr" target="#b0">(Abadi et al., 2015)</ref> or Jax's jax.pmap <ref type="bibr" target="#b8">(Bradbury et al., 2018)</ref> programming interfaces.</p><p>It is also possible to use our operations in conjunction with other strategies, including dimension reduction, quantization and tree search <ref type="bibr" target="#b41">(Van Der Maaten et al., 2009;</ref><ref type="bibr" target="#b21">Jegou et al., 2010;</ref><ref type="bibr" target="#b43">Wang et al., 2014)</ref>, because many compressed domain search methods use brute-force distance computation on its auxiliary data structures before performing the fractional search. We note that heterogeneous architectures with off-HBM storage such as host-RAM or even SSD <ref type="bibr" target="#b10">(Chen et al., 2021;</ref><ref type="bibr" target="#b20">Jayaram Subramanya et al., 2019;</ref><ref type="bibr" target="#b36">Ren et al., 2020)</ref> are great starting points for future research.</p><p>Finally, while our refinement of the roofline model handles kernel with mixture of instructions that have different throughput, there are many studies that have extended the roofline model to related topics in recent years: GPU warp instruction roofline <ref type="bibr" target="#b13">(Ding and Williams, 2019)</ref>, timebased roofline <ref type="bibr" target="#b44">(Wang et al., 2020)</ref>, roofline for multiple cache tiers <ref type="bibr" target="#b46">(Yang et al., 2021)</ref>, and energy rooflines <ref type="bibr" target="#b11">(Choi et al., 2013;</ref><ref type="bibr" target="#b27">Lopes et al., 2017)</ref>. Readers may refer to these models for some analysis that are left out, such as the auxiliary work in (5).  <ref type="bibr" target="#b23">(Johnson et al., 2021)</ref>. For each ivf * benchmark, the search fractions are λ = {0.24%, 0.61%, 1.22%}. We note that the recall differences between datasets with similar ivf search configurations is a known problem asserted by <ref type="bibr" target="#b37">Rubinstein (2018)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">Conclusion</head><p>Accelerator-based machine learning has become the mainstream in academics and industries. However, the performance characteristics of accelerators are counter-intuitive and difficult to program. In this paper, we propose a roofline-based complexity analysis framework to discuss the optimality of the algorithms without low-level optimization details: unrolling factors, batch window sizes, vectorization, and systolic array scheduling, which are platform-dependent and lengthy to read. We demonstrated several examples of inferring the hardware performance limits by simply addressing the kernel's total FLOPs, byte transferred, and the number of coefficient-wise instructions used. Our refined model foreshadowed non-trivial performance regression caused by the coefficient-wise instructions bandwidth. We took it into account to design a new algorithm for K-NN and achieved peak performance on TPU. Finally, our experiments showed that our method outperformed state-ofthe-art baselines on platforms with similar performance characteristics, which are known to be hard to beat.</p><p>Google ScaNN team for the joint effort on bridging the impactful K-NN problem into the accelerator ecosystem. Last but not least, we thank to Peter Hawkins, Edward Schwartz, and Mani Varadarajan for code reviews in Jax and Tensorflow.</p><p>This work was performed and funded by Google.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Appendix</head><p>A.1 MIPS implementation import jax @jax.jit def MIPS(query, database): scores = jax.numpy.einsum('ik,jk-&gt;ij', query, database) return jax.lax.approx_max_k(scores, k=10, recall_target=0.95) Listing 1: Jax code for maximum inner product search (MIPS) Listing 1 demonstrates a maximum inner product search (MIPS) kernel implemented with Jax. Tensorflow users can use the tf.math.approx_max_k interface; the underlying XLA compiler delivers the same kernel. There are several options to control the behavior of approx_max_k, listed as below: 1. reduction_dimension specifies the dimension in which to search. Default -1 (the last dimension.) 2. recall_target derives the number of bins L of the PartialReduce kernel output. Default 0.95. 3. reduction_input_size_override. When set to a positive value, it overrides the size determined by input for evaluating the recall and bin numbers L. Users could use this option to control the kernel output size in the distributed environment. 4. aggregate_to_topk. When set to True emits the ExactRescoring kernel. Default: True. We also provid a separated approx_min_k interface for finding minimum distances, which is used in the Euclidean distance search. A.2 Euclidean distance search implementation @jax.jit def l2nns(qy, db, db_half_norm): dots = jax.numpy.einsum('ik,jk-&gt;ij', qy, db) dists = db_half_norm -dots return jax.lax.approx_min_k(dists, k=10, recall_target=0.95) Listing 2: Jax code for nearest neighbor search in the Euclidean space.</p><p>Listing 2 is the Jax implementation of Euclidean space nearest neighbor search. We made a few adjustments to speed up the computation. First, for every query vector q, the following search produces the same result:</p><formula xml:id="formula_17">S * ℓ 2 = K-argmin x∈X q -x 2 (15) = K-argmin x∈X q -x 2 (16) = K-argmin x∈X q 2 + x 2 -2 q, x<label>(17)</label></formula><formula xml:id="formula_18">= K-argmin x∈X x 2 -2 q, x<label>(18)</label></formula><p>The last equation holds because omitting the query norm does not affect the rank of each result. Nevertheless, (18) still uses 2 COPs for the distance computation (one subtract and one multiplication).</p><p>We can further reduce it to 1 COP by pre-computing the halved norm:</p><formula xml:id="formula_19">S * ℓ 2 = K-argmin x∈X x 2 2 -q, x<label>(19)</label></formula><p>A.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">MIPS PartialReduce kernel internals</head><p>The MIPS PartialReduce kernel follows the standard numerical computation best practices to utilize the cache usage with the temporal and spatial locality. See Algorithm 2 that uncovers the omitted details in Algorithm 1.</p><p>Algorithm 2: Detailed PartialReduce kernel for MIPS The temporal locality refers to reusing previously accessed items. In line 1, we iterate by blocks of queries. The block of queries is reused in the inner loops, achieving the temporal locality.</p><formula xml:id="formula_20">Input: Q ∈ R M×D Batch queries Input: X ∈ R N ×D Database Input: 2 W Bin size Output: V ∈ R M×L Top-K values Output: A ∈ N M×L Top-K indices /* Block iteration over rows */ 1 for ii ← 1 to M step ib do /* Block iteration over columns */ 2 for jj ← 1 to N step jb do /* i,</formula><p>The spatial locality refers to accessing items nearby previously accessed. The block iteration loads a chunk of data points (line 2) to achieve this optimization. The same block iteration structure may apply recursively for multiple cache hierarchies till the register level.</p><p>The inner loops (indexed by i, j, and k in line 3) should be unrolled or even vectorized so that every cycle can produce multiple results via the SIMD (Single Instruction Multiple Data) instructions or systolic arrays. Glove The Glove dataset uses the cosine distance, which yields same search results as MIPS. As described in Appendix A.3, when the database size is not power-of-2, we pay an extra C in the inner loop. Therefore the total C used for the Glove benchmark are</p><p>• 3 C by PartialReduce, and • 1 C by non power-of-2 database masking.</p><p>We pre-process the Glove dataset by padding the dimension from 100 to 128 to avoid one C. We are not bottleneck on memory bandwidth so the padding is a good trade-off for better performance.</p><p>Sift The Sift dataset uses the Euclidean distance, which requires more coefficient-wise operations.</p><p>In Appendix A.2 we showed that we only need to use one extra C for distance computation. However, there are some other inevitable operations used in the benchmark:</p><p>• 3 C by PartialReduce,</p><p>• 1 C by the relaxed Euclidean distance computation, • 1 C by non power-of-2 database masking, and</p><formula xml:id="formula_21">• 1 C by broadcasting x 2 2 .</formula><p>Therefore the total number of C = 6, resulting a performance regression on TPU V4 as seen in Figure <ref type="figure" target="#fig_1">2</ref>.</p><p>A.6 Alternative implementation # qy shape: f32[1024,128], db shape: f32[1048576,128] # output shapes: f32[1024, 128], i32[1024, 128] @jax.jit def mips_baseline(qy, db): dists = jax.numpy.einsum('ik,jk-&gt;ij', qy, db) reshaped = jax.lax.reshape(dists, [1024, 128, 8192]) return jax.lax.argmax(reshaped, 2, jnp.int32) Listing 3: Baseline implementation without the approx_max_k operator A naive implementation of Algorithm 1 can be composed of Reshape and ArgMax. In this section we show that the performance is not comparable to the dedicated approx_max_k operator.</p><p>Our experiment setup is as follows: let query be Q ∈ R 1024×128 and database be X ∈ R 1048576×128 ; we choose the reduction output size as L = 128, so the algorithm can be written as Listing 3.</p><p>We benchmark the implementations on a single-core TPU V4 instance by 100 times and collect the averaged execution time. Listing 3 took 24.9ms to compute; in comparison, our proposed new operator used in Listing 1 only took 2.6ms, which is 9.6x faster.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: Memory rooflines of accelerators and a dual-sockets Intel skylake machine as a baseline. Each colored line denotes the maximum performance a platform could achieve, and each vertical line represents the memory arithmetic intensity of an algorithm. The intersections of the lines show the maximum performance of an algorithm could achieve on a platform. We label three levels of BLAS kernels and our algorithm described in Section 5.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Roofline plots for MIPS and ℓ 2 search benchmarks using the PartialReduce kernel. The colored lines denotes the attainable performance derived from Table 1. The figure on the left shows none of the benchmark is memory bandwidth limited. The figure on the right shows that our model gives a much tighter bound for ℓ 2 on TPU V4. See also Appendix A.5 for detailed deviation of the numbers.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: Speed-recall trade-off on Glove1.2M and Sift1M. Up and to the right the better. The GPU methods (ivf-flat, ivf-pq, and flat) are released by Faiss<ref type="bibr" target="#b23">(Johnson et al., 2021)</ref>. For each ivf * benchmark, the search fractions are λ = {0.24%, 0.61%, 1.22%}. We note that the recall differences between datasets with similar ivf search configurations is a known problem asserted by<ref type="bibr" target="#b37">Rubinstein (2018)</ref>.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><figDesc>j, k and l are often unrolled or even vectorized */ 3 for i ← ii to ii + ib -1 do /* Starts the inner loop of the systolic arrays *jj to jj + jb -1 do 8 y i,j ← y i,j + m • x j,k ; the inner loop of the systolic arrays */ 11 for j ← jj to jj + jb -1 do /* The exact j → l mapping is determined by the compiler backend */ l ← RegisterAlignedShiftRight(j, W) ; 13 b ← y i,j &gt; v i,l ; /* COP 1: Vectorized compare */ 14 v i,l ← if b then y i,j else v i,l ; /* COP 2: Vectorized conditional move */ a i,l ← if b then j else a i,l ;</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Hardware specifications for the generalized roofline model Name π (TFLOP/s) β (GB/s) γ (TCOP/s)</figDesc><table><row><cell>GPU V100</cell><cell>125</cell><cell>900</cell><cell>15.7</cell></row><row><cell>GPU A100</cell><cell>312</cell><cell>1555</cell><cell>19.5</cell></row><row><cell>TPU V3</cell><cell>126</cell><cell>858</cell><cell>4.0</cell></row><row><cell>TPU V4</cell><cell>274</cell><cell>1144</cell><cell>4.3</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Dataset properties and the benchmark results</figDesc><table><row><cell>Glove1.2M</cell><cell>Sift1M</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_0"><p>Here we mean data structures like tree, graph, locality sensitive hash etc.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_1"><p>Readers can find these numbers from the accelerators' specification sheets.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_2"><p>Released in Apache license 2.0.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="5" xml:id="foot_3"><p>Released in CC0 public domain.</p></note>
+		</body>
+		<back>
+
+			
+			<div type="acknowledgement">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Acknowledgments and Disclosure of Funding</head><p>We would like to thank the XLA team for the continuous effort on developing the state-of-the-art compiler and the full support on enabling our new op: approx_max_k. We are also grateful to the</p></div>
+			</div>
+
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>The algorithm principle is the same on every platform, except that the block factor and vectorization sizes are platform-dependent. We refer readers to <ref type="bibr" target="#b15">(Golub and Van Loan, 2013)</ref> for more details.</p><p>Estimate memory transfers In Algorithm 2, memory transfer for each portion of the data is listed below:</p><p>• Query is only transferred once. Takes 4M D bytes.</p><p>• Database is transferred M ib times. Takes 4N D M ib bytes.</p><p>• Outputs are transferred once. Takes 2 × 4M L bytes.</p><p>The precise formulation for memory arithmetic intensity is</p><formula xml:id="formula_22">I MEM = 2M N D 4 M D + MN D ib + 2M L ,<label>(20)</label></formula><p>which would approach O(min(M, N )) as long as L ≪ min(M, N ) and the compiler chooses a large enough ib to minimize the database transfer.</p><p>Estimate COPs used The PartialReduce kernel listed in Algorithm 1 and 2 only use C = 3 per dot-product. However, there are two cases that would increase the number of COPS on TPU due to the implementation constraints:</p><p>1. When the dimension D is not multiple of 128, C increases by 1.</p><p>2. When the database size N is not power-of-2, C increases by 1.</p><p>See Appendix A.5 on how it affects the real world benchmarks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.4 Lower bound approximation of the number of bins</head><p>We care about the number of bins L in the high recall region. Let the target recall r = 1 -ǫ, we have</p><formula xml:id="formula_23">L ≥ 1 1 -r 1/(K-1)<label>(21)</label></formula><formula xml:id="formula_24">= 1 1 -(1 -ǫ) 1/(K-1)<label>(22)</label></formula><formula xml:id="formula_25">≈ 1 1 -exp[ ǫ K-1 ]<label>(23)</label></formula><formula xml:id="formula_26">= 1 1 -(1 -ǫ K-1 + o(ǫ))<label>(24)</label></formula><formula xml:id="formula_27">≈ K -1 ǫ . (<label>25</label></formula><formula xml:id="formula_28">)</formula><p>The approximation in (23) follows from (1 -ǫ) a = (1 -ǫ)</p><p>1 -ǫ (-ǫa) → e -ǫa as ǫ → 0, and (24) follows from the Taylor expansion.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.5 Benchmark details</head><p>Table <ref type="table">2</ref> summarizes the dimensions and kernel properties for the two benchmarks. The memory arithmetic intensity I MEM is reported by the TPU profiler, and the instruction throughput intensity I COP is manually derived. The following show how we derive C (COPs per dot-product) for each dataset.</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">M</forename><surname>Abadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Barham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Brevdo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Citro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">S</forename><surname>Corrado</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Davis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dean</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Devin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ghemawat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Goodfellow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Harp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Irving</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Isard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Jozefowicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kudlur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Levenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Mané</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Monga</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Moore</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Murray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Olah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Schuster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shlens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Steiner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Talwar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Tucker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Vanhoucke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Vasudevan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Viégas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Warden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Wattenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Wicke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zheng</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note>TensorFlow: Large-scale machine learning on heterogeneous systems. Software available from tensorflow.org</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Practical and optimal lsh for angular distance</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Andoni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Indyk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Laarhoven</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Razenshteyn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Schmidt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page">28</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Ann-benchmarks: A benchmarking tool for approximate nearest neighbor algorithms</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Aumüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Bernhardsson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Faithfull</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Information Systems</title>
+		<imprint>
+			<biblScope unit="volume">87</biblScope>
+			<biblScope unit="page">101374</biblScope>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">The inverted multi-index</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Babenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Lempitsky</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="1247" to="1260" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Efficient indexing of billion-scale datasets of deep descriptors</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Babenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Lempitsky</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="2055" to="2063" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Revisiting the inverted indices for billion-scale approximate nearest neighbors</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Baranchuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Babenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Malkov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the European Conference on Computer Vision (ECCV)</title>
+		<meeting>the European Conference on Computer Vision (ECCV)</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="202" to="216" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">When is &quot;nearest neighbor&quot; meaningful?</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Beyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Goldstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ramakrishnan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Shaft</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on database theory</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="1999">1999</date>
+			<biblScope unit="page" from="217" to="235" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Borgeaud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mensch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hoffmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Rutherford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Millican</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">V D</forename><surname>Driessche</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J.-B</forename><surname>Lespiau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Damoc</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Clark</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2112.04426</idno>
+		<title level="m">Improving language models by retrieving from trillions of tokens</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">J</forename><surname>Bradbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Frostig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Hawkins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">J</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Leary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Maclaurin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Necula</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Paszke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Vanderplas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wanderman-Milne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Zhang</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note>JAX: composable transformations of Python+NumPy programs</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">D</forename><surname>Cer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S.-Y</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Hua</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Limtiaco</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">S</forename><surname>John</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Constant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Guajardo-Cespedes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Tar</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.11175</idno>
+		<title level="m">Universal sentence encoder</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Spann: Highlyefficient billion-scale approximate nearest neighborhood search</title>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="5199" to="5212" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">A roofline model of energy</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">W</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Bedard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Fowler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Vuduc</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2013 IEEE 27th International Symposium on Parallel and Distributed Processing</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="661" to="672" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Random projection trees and low dimensional manifolds</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Dasgupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Freund</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the fortieth annual ACM symposium on Theory of computing</title>
+		<meeting>the fortieth annual ACM symposium on Theory of computing</meeting>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+			<biblScope unit="page" from="537" to="546" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">An instruction roofline model for gpus</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Williams</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<publisher>IEEE</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">A set of level 3 basic linear algebra subprograms</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">J</forename><surname>Dongarra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Du Croz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Hammarling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">S</forename><surname>Duff</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Mathematical Software (TOMS)</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="1" to="17" />
+			<date type="published" when="1990">1990</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">H</forename><surname>Golub</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">F</forename><surname>Van Loan</surname></persName>
+		</author>
+		<title level="m">Matrix computations</title>
+		<imprint>
+			<publisher>JHU press</publisher>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Statistical analysis of nearest neighbor methods for anomaly detection</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Akoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rinaldo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Accelerating large-scale inference with anisotropic vector quantization</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Lindgren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Geng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Simcha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Chern</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kumar</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="3887" to="3896" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<author>
+			<persName><forename type="first">K</forename><surname>Guu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Tung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Pasupat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M.-W</forename><surname>Chang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2002.08909</idno>
+		<title level="m">Realm: Retrieval-augmented language model pre-training</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">The complexity of k-sat</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Impagliazzo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Paturi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings. Fourteenth Annual IEEE Conference on Computational Complexity (Formerly: Structure in Complexity Theory Conference</title>
+		<meeting>Fourteenth Annual IEEE Conference on Computational Complexity (Formerly: Structure in Complexity Theory Conference</meeting>
+		<imprint>
+			<publisher>IEEE Computer Society</publisher>
+			<date type="published" when="1999">1999</date>
+			<biblScope unit="page" from="237" to="237" />
+		</imprint>
+	</monogr>
+	<note type="report_type">Cat. No. 99CB36317</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Diskann: Fast accurate billion-point nearest neighbor search on a single node</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Jayaram Subramanya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Devvrit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">V</forename><surname>Simhadri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Krishnawamy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Kadekodi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="page">32</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Product quantization for nearest neighbor search</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jegou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Schmid</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="117" to="128" />
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Scaling up visual and vision-language representation learning with noisy text supervision</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y.-T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Parekh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Pham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y.-H</forename><surname>Sung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Duerig</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="4904" to="4916" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Billion-scale similarity search with gpus</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jégou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Big Data</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="535" to="547" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">In-datacenter performance analysis of a tensor processing unit</title>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">P</forename><surname>Jouppi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Young</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Patil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Patterson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Agrawal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Bajwa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bates</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bhatia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Boden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Borchers</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 44th annual international symposium on computer architecture</title>
+		<meeting>the 44th annual international symposium on computer architecture</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1" to="12" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Efficient training of retrieval models using negative cache</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Lindgren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Reddi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kumar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="page">34</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Learning to rank for information retrieval</title>
+		<author>
+			<persName><forename type="first">T.-Y</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Foundations and Trends® in Information Retrieval</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="225" to="331" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Exploring gpu performance, power and energyefficiency bounds with cache-aware roofline modeling</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Lopes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Pratas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Sousa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ilic</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2017 IEEE International Symposium on Performance Analysis of Systems and Software (ISPASS)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="259" to="268" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Efficient and robust approximate nearest neighbor search using hierarchical navigable small world graphs</title>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">A</forename><surname>Malkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">A</forename><surname>Yashunin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">42</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="824" to="836" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Nvidia tensor core programmability, performance &amp; precision</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Markidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">W</forename><surname>Der Chien</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Laure</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">B</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">S</forename><surname>Vetter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2018 IEEE international parallel and distributed processing symposium workshops (IPDPSW)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="522" to="531" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Randomized selection on the gpu</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Monroe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wendelberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Michalak</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGGRAPH Symposium on High Performance Graphics</title>
+		<meeting>the ACM SIGGRAPH Symposium on High Performance Graphics</meeting>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="page" from="89" to="98" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Scalable nearest neighbor algorithms for high dimensional data</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Muja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">G</forename><surname>Lowe</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<biblScope unit="page" from="2227" to="2240" />
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">On symmetric and asymmetric lshs for inner product search</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Neyshabur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Srebro</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="1926" to="1934" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">The design process for google&apos;s training chips: Tpuv2 and tpuv3</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Norrie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Patil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">H</forename><surname>Yoon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Kurian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Laudon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Young</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Jouppi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Patterson</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<publisher>IEEE Micro</publisher>
+			<biblScope unit="volume">41</biblScope>
+			<biblScope unit="page" from="56" to="63" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Machine learning techniques for anomaly detection: an overview</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Omar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ngadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">H</forename><surname>Jebur</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Computer Applications</title>
+		<imprint>
+			<biblScope unit="volume">79</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Glove: Global vectors for word representation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Pennington</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Empirical Methods in Natural Language Processing (EMNLP)</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="1532" to="1543" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Hm-ann: Efficient billion-point nearest neighbor search on heterogeneous memory</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="10672" to="10684" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Hardness of approximate nearest neighbor search</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rubinstein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 50th annual ACM SIGACT symposium on theory of computing</title>
+		<meeting>the 50th annual ACM SIGACT symposium on theory of computing</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1260" to="1268" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Recommender systems for largescale e-commerce: Scalable neighborhood formation using clustering</title>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">M</forename><surname>Sarwar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Karypis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Konstan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Riedl</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the fifth international conference on computer and information technology</title>
+		<meeting>the fifth international conference on computer and information technology</meeting>
+		<imprint>
+			<publisher>Citeseer</publisher>
+			<date type="published" when="2002">2002</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="291" to="324" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Efficient top-k query processing on massively parallel hardware</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Shanbhag</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Pirk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Madden</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 International Conference on Management of Data</title>
+		<meeting>the 2018 International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1557" to="1570" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<monogr>
+		<author>
+			<persName><forename type="first">N</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mirhoseini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Maziarz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Davis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dean</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1701.06538</idno>
+		<title level="m">Outrageously large neural networks: The sparsely-gated mixture-of-experts layer</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">Dimensionality reduction: a comparative</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Der Maaten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Postma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Van Den Herik</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">J Mach Learn Res</title>
+		<imprint>
+			<biblScope unit="volume">10</biblScope>
+			<biblScope unit="issue">66-71</biblScope>
+			<biblScope unit="page">13</biblScope>
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Learning to hash for indexing big data-a survey</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S.-F</forename><surname>Chang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the IEEE</title>
+		<imprint>
+			<biblScope unit="volume">104</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="34" to="57" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<monogr>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">T</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ji</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename></persName>
+		</author>
+		<idno type="arXiv">arXiv:1408.2927</idno>
+		<title level="m">Hashing for similarity search: A survey</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Time-based roofline for deep learning performance analysis</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+			<affiliation>
+				<orgName type="collaboration">DLS</orgName>
+			</affiliation>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Yang</surname></persName>
+			<affiliation>
+				<orgName type="collaboration">DLS</orgName>
+			</affiliation>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Farrell</surname></persName>
+			<affiliation>
+				<orgName type="collaboration">DLS</orgName>
+			</affiliation>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+			<affiliation>
+				<orgName type="collaboration">DLS</orgName>
+			</affiliation>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kurth</surname></persName>
+			<affiliation>
+				<orgName type="collaboration">DLS</orgName>
+			</affiliation>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Williams</surname></persName>
+			<affiliation>
+				<orgName type="collaboration">DLS</orgName>
+			</affiliation>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE/ACM Fourth Workshop on Deep Learning on Supercomputers</title>
+		<imprint>
+			<biblScope unit="page" from="10" to="19" />
+			<date type="published" when="2020">2020. 2020</date>
+			<publisher>IEEE</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Roofline: an insightful visual performance model for multicore architectures</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Williams</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Waterman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Patterson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Communications of the ACM</title>
+		<imprint>
+			<biblScope unit="volume">52</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="65" to="76" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Hierarchical roofline performance analysis for deep learning applications</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kurth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Farrell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Williams</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Intelligent Computing</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="473" to="491" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Song: Approximate nearest neighbor search on gpu</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2020 IEEE 36th International Conference on Data Engineering (ICDE)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="1033" to="1044" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Recommending what video to watch next: a multitask ranking system</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Andrews</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kumthekar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Sathiamoorthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Yi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chi</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 13th ACM Conference on Recommender Systems</title>
+		<meeting>the 13th ACM Conference on Recommender Systems</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="43" to="51" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,645 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">GPU Accelerated Exhaustive Search for Optimal Ensemble of Black-Box Optimization Algorithms</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Jiwei</forename><surname>Liu</surname></persName>
+							<email>jiweil@nvidia.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">Nvidia RAPIDS Pittsburgh</orgName>
+								<address>
+									<region>PA</region>
+									<country key="US">USA</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Bojan</forename><surname>Tunguz</surname></persName>
+							<email>btunguz@nvidia.com</email>
+							<affiliation key="aff1">
+								<orgName type="institution">Nvidia RAPIDS Greencastle</orgName>
+								<address>
+									<region>IN</region>
+									<country key="US">USA</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Gilberto</forename><surname>Titericz</surname></persName>
+							<email>gtitericz@nvidia.com</email>
+							<affiliation key="aff2">
+								<orgName type="institution">Nvidia RAPIDS Curitiba</orgName>
+								<address>
+									<country key="BR">Brazil</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">GPU Accelerated Exhaustive Search for Optimal Ensemble of Black-Box Optimization Algorithms</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">2F490D2C0F4424F22C871CA7BA2BE7E2</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:51+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Black-box optimization is essential for tuning complex machine learning algorithms which are easier to experiment with than to understand. In this paper, we show that a simple ensemble of black-box optimization algorithms can outperform any single one of them. However, searching for such an optimal ensemble requires a large number of experiments. We propose a Multi-GPU-optimized framework to accelerate a brute force search for the optimal ensemble of black-box optimization algorithms by running many experiments in parallel. The lightweight optimizations are performed by CPU while expensive model training and evaluations are assigned to GPUs. We evaluate 15 optimizers by training 2.7 million models and running 541,440 optimizations. On a DGX-1, the search time is reduced from more than 10 days on two 20-core CPUs to less than 24 hours on 8-GPUs. With the optimal ensemble found by GPU-accelerated exhaustive search, we won the 2 nd place of NeurIPS 2020 black-box optimization challenge 1 .</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Black-box optimization (BBO) has become the state-of-the-art methodology for parameter tuning of complex machine learning models <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b1">2]</ref>. The optimization process is considered black-box because the details of the underlying machine learning models, datasets and the objective functions are hidden from the optimizer. The optimizer finds best hyper-parameters by experimenting with the machine learning models and observing the performance scores <ref type="bibr" target="#b2">[3]</ref>. Popular BBO algorithms include random search <ref type="bibr" target="#b3">[4]</ref> and Bayesian optimization <ref type="bibr" target="#b4">[5]</ref>. Random search is proven to be more effective than brute-force grid search <ref type="bibr" target="#b3">[4]</ref>. Bayesian optimization (BO), on the other hand, utilizes probabilistic models to find better hyper-parameters and it outperforms random search consistently <ref type="bibr" target="#b4">[5]</ref>. Many advanced BO algorithms have been proposed to improve its scalability <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b1">2]</ref>. Popular BBO libraries such as Optuna <ref type="bibr" target="#b6">[7]</ref> and Hyperopt <ref type="bibr" target="#b7">[8]</ref> adopt the Tree of parzen estimators (TPE) <ref type="bibr" target="#b8">[9]</ref> algorithm and efficient pruning techniques.</p><p>As advances made in BBO improve accuracy, efficiency and usability, they also become increasingly complicated and opaque to users, just like another black box. The NeurIPS BBO challenge <ref type="bibr" target="#b9">[10]</ref> provides a great opportunity to study and improve them. We made the following observations from what we learned:</p><p>• BBO algorithms excel in different machine learning models, datasets and objective functions.</p><p>• The overall execution time is dominant by model evaluation, which could cost 100x time of the actual optimization.</p><p>Table <ref type="table">1</ref>: Bayesmark Overview Optimizers hyperopt <ref type="bibr" target="#b7">[8]</ref>, opentuner <ref type="bibr" target="#b13">[14]</ref>, pysot <ref type="bibr" target="#b14">[15]</ref>, skopt <ref type="bibr" target="#b15">[16]</ref>, turbo [2] Models <ref type="bibr" target="#b12">[13]</ref> DT, MLP-adam, MLP-sgd, RF, SVM, ada, kNN, lasso, linear Dataset <ref type="bibr" target="#b12">[13,</ref><ref type="bibr" target="#b16">17]</ref> breast, digits, iris, wine, boston, diabetes Metrics <ref type="bibr" target="#b12">[13,</ref><ref type="bibr" target="#b16">17]</ref> nll, acc, mse, mae These insights inspire us to treat BBO algorithms as black-boxes and search for an ensemble of BBO algorithms that outperforms the best single BBO algorithm. A simple exhaustive search is proven to be effective and it is enabled by accelerating massive parallel model evaluations on GPUs. Specifically we made the following contributions:</p><p>• An ensemble algorithm that allows multiple BBO algorithms to collectively make suggestions and share observations, within the same time budget as a single BBO algorithm.</p><p>• A multi-GPU optimized exhaustive search framework to find BBO candidates for the optimal ensemble.</p><p>• A suite of GPU-optimized cuML <ref type="bibr" target="#b10">[11]</ref> models including scikit-learn counterparts, MLPs and Xgboost <ref type="bibr" target="#b11">[12]</ref> are added to the Bayesmark toolkit to accelerate single model evaluation.</p><p>• A comprehensive evaluation and empirical analysis of both individual and ensemble optimization algorithms.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Overview of Bayesmark and Provided Optimizers</head><p>Bayesmark <ref type="bibr" target="#b2">[3]</ref> is the framework for the BBO challenge, which has scikit-learn <ref type="bibr" target="#b12">[13]</ref> (sklearn) models and datasets built-in to evaluate BBO algorithms. The Bayesmark provides 6 optimization algorithms, 9 machine learning models and 6 datasets, which are summarized in table <ref type="table">1</ref>.</p><p>Machine learning models are from scikit-learn toolkit <ref type="bibr" target="#b12">[13]</ref> and each model has two variants for classification and regression, respectively. In the competition, each function is optimized in N _ST EP = 16 iterations with batch size of N _BAT CH = 8 per iteration. The optimizer for Bayesmark implements an suggest-observe interface as shown in Algorithm 1 (Left). Each iteration the optimizer suggests N_BATCH new guesses for evaluating the function. Once the evaluation is done, the scores are passed back as observations to update the optimizers. The function to be optimized is simply the cross validation score of a machine learning model on a dataset with a loss function.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Motivation Study</head><p>We study the performance of given optimizers with N _ST EP = 16, N _BAT CH = 8 and repeat 3 times (N _REP EAT = 3). Experiments are run using the default script [18] for all sklearn models, datasets and metrics.</p><p>Table <ref type="table" target="#tab_0">2</ref> shows the optimization timing breakdown averaged per iteration and function for each optimizer. The time budget for optimization, which is the limit for the total time of "suggest" and "observe", cannot exceed 40 seconds at each iteration. It is apparent that the time budget is more than enough to run multiple optimizations, suggesting an opportunity for an ensemble of optimizers.</p><p>Table <ref type="table" target="#tab_1">3</ref> summarizes the normalized mean score <ref type="bibr" target="#b17">[19]</ref> of each optimizer over all sklearn models (lower the better). The score is normalized to (-1, 1) w.r.t the random search where 1 means random search level performance and 0 means the optimum found by random search <ref type="bibr" target="#b17">[19]</ref>. We make two observations:</p><p>• Overall turbo is the best optimizer and RandomSearch is the worst optimizer, in terms of number of models with which the optimizer achieves the lowest loss.</p><p>• Each optimizer is good at different models, which also presents a chance of an ensemble of optimizers. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">A Heuristic Ensemble Algorithm for Optimizers.</head><p>We propose a heuristic algorithm for an ensemble of two optimizers, which can be easily generalized to multiple optimizers. In Algorithm 1 (Right), two optimizers opt_1 and opt_2 are initialized. At each iteration, the optimizer is supposed to suggest N _BAT CH guesses. Instead, opt_1 and opt_2 each contribute half of the N _BAT CH guesses. A key design choice is that when the evaluation scores return, they are passed to both optimizers so that the two optimizers can learn from each other's suggestions.</p><p>opt = Some_Optimizer() for iter_id = 1 to N_STEP do params_list = opt.suggest(N_BATCH) scores = evaluate(params_list) opt.observe(scores) end opt_1 = Some_Optimizer() opt_2 = Another_Optimizer() for iter_id = 1 to N_STEP do params_list_1 = opt1.suggest(N_BATCH/2) params_list_2 = opt2.suggest(N_BATCH/2) # concatenate two lists params_list = params_list_1 + params_list_2 scores = evaluate(params_list) opt_1.observe(scores) opt_2.observe(scores) end Algorithm 1: Left: workflow of a single optimizer. Right: A heuristic ensemble algorithm for two optimizers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">GPU Accelerated Exhaustive Search</head><p>A key question is which two optimizers to choose for the ensemble. Based on the motivation study in Table <ref type="table" target="#tab_1">3</ref>, we believe that an exhaustive search of all possible combinations is the most reliable method. However, using the default models and datasets of Bayesmark has the following downsides:</p><p>• The data size is small. The number of samples of built-in toy dataset ranges from 150 to 1797. Small dataset introduces randomness and it is prone to overfitting.</p><p>• Evaluating scikit-learn models on the CPU is slow. For example, the total running time to obtain the results of Table <ref type="table" target="#tab_1">3</ref> is 42 hours using the default scripts. It should be noted that this experiment is performed on the small sklearn toy data. Running additional data will be even more time consuming.</p><p>To make the experiments more representative and robust, We add three new real-world datasets: California housing, hotel booking and Higgs Boson. Each dataset is down-sampled to 10000 samples to make experiments faster. To accelerate the experiments, we implement the entire evaluation pipeline on GPU utilizing the RAPIDS GPU data science framework. Data loading and preprocessing are boosted by cuDF [20] while scikit-learn models and scorers are replaced with their GPU counterparts in cuML library <ref type="bibr" target="#b10">[11]</ref>. Xgboost <ref type="bibr" target="#b11">[12]</ref> is also added to the benchmark suite, which supports both GPU and CPU modes. We also implemented a GPU-optimized MLP using pytorch <ref type="bibr" target="#b18">[21]</ref> where data loader is implemented with cupy <ref type="bibr" target="#b19">[22]</ref> and DLPACK <ref type="bibr" target="#b20">[23]</ref> to keep data on GPU.</p><p>Another benefit of moving function evaluation onto GPUs is workload partitioning as shown in Figure <ref type="figure" target="#fig_0">1(a)</ref>. The more computing intensive workloads are on GPU while the relatively lightweight optimization is on the CPU. This also facilitates parallel experiments when multiple GPUs are available. The workloads are distributed to each GPU in round robin order until each GPU has N jobs to execute concurrently. For Bayesmark with cuML workloads, we experiment with several values for N and set N = 4 for optimal GPU utilization and memory consumption.</p><p>6 Experiments and Results</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">Hardware Configuration</head><p>The experiments are performed on a DGX-1 workstation with 8 NVIDIA V100 GPUs and two 20-core Intel Xeon CPUs. An exhaustive search is implemented for all M 2 combinations of M provided optimizers. In this case, M = 5 so there are 10 ensembles and 5 single optimizers to experiment. We exclude RandomSearch because it has the worst performance and crashes randomly in ensemble for GPU estimators <ref type="bibr" target="#b2">[3]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Evaluation of the Ensemble of Optimizers</head><p>Figure <ref type="figure" target="#fig_1">2</ref> summarizes the performance of each optimization algorithm. In Bayesmark, the data is split into training data and hold-out test data. The cross validation score of the training data is visible to optimizers and it is the score optimized. The validation score of the hold-out test data represents the generalization capability of the optimizers to new data. We argue that the generalization score is more important because the hidden models and dataset in the competition must be different. For example, turbo has some degree of overfitting since it is the best optimizer for cross validation but it is not in top 5 in terms of generalization. Based on these results, we believe the best three optimizers overall are turbo -hyperopt, pysot and turbo -skopt.  <ref type="bibr" target="#b17">[19]</ref> and lower is better. The top 5 optimizers are highlighted in each sub-figure Figure <ref type="figure" target="#fig_2">3</ref> shows the iterative performance of each optimization algorithm. Since the cross validation score is visible to the optimizers and the cumulative minimum is used, the curve always goes down. It is clear that optimizer turbo (purple) outperforms every other optimizer by a large margin as shown in Figure <ref type="figure" target="#fig_2">3(a)</ref>. However, Figure <ref type="figure" target="#fig_2">3(b)</ref> shows a different pattern. The turbo -hyper (brown diamond) and turbo -skopt (yellow square) converge faster than other optimizers including the best single optimizer pysot (green). We believe that it is due to the diversity of ensemble compared to a single optimizer.</p><p>Figure <ref type="figure">4</ref> shows the performance breakdown of each optimizer on each of the cuML models, in terms of the generalization score. The optimizer pysot has the best performance for two tree based models: random forest and xgboost. The ensemble optimizer turbo -skopt shines at M LP -adam, the most widely used deep learning model in the benchmark suite. It is also interesting to note that the best ensemble optimizer turbo -hyper does not achieve the best performance for any model particularly.</p><p>Based on these results, we believe the best three optimizers overall are turbo -hyperopt, pysot and turbo -skopt, which can be good submissions to the competition. We chose turbo -skopt as Table <ref type="table" target="#tab_2">4</ref> summarizes the performance of our final submission turbo -skopt. Our ensemble method (LB 92.9 ranking 2 nd ) improves significantly upon the single optimizers it consists of, namely turbo (LB 88.9 ranking 24 th ) and skopt (LB 88.08 ranking 36 th ) on the final leaderboard. Similar improvement is also evident in our local validation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3">GPU Speedup</head><p>The proposed multi-GPU implementation is the key to finish the exhaustive search in reasonable time. We define a job as one invocation of "bayesmark.experiment()" or one "bayesmark-launch" command with one model, one dataset, one metric and one optimizer. As shown in Figure <ref type="figure" target="#fig_3">5</ref>(a), it takes 1.8 hours on GPUs to examine the optimizer turbo over all models, datasets and metrics, where 32 jobs run concurrently on GPUs. In contrast, the multi-core CPUs can't take advantage of parallelism as shown in Figure <ref type="figure" target="#fig_3">5</ref>(a) due to two reasons:</p><p>• Some models utilize multi-thread training by default such as xgboost and MLP. The multiple cores of CPUs are already busy even when running with one job at a time.   • The optimizers also run on CPUs so both models and optimizers are competing for CPU resources and slow down the overall performance.</p><p>In contrast, the multi-GPU implementation naturally isolates the workloads: models are on GPUs while optimizers are on CPUs. Each GPU is also isolated without any contention with other GPUs.</p><p>Overall the proposed multi-GPU implementation achieves 10x speedup of the CPU counterpart and all the experiments (Figure <ref type="figure" target="#fig_1">2</ref>, 3 and 4) finish in 24 hours which consists of 4,230 jobs, 2.7 million model trainings and 541,440 optimizations. The same workload would take at least 10 days on CPUs.</p><p>Figure <ref type="figure" target="#fig_5">6</ref> shows the detailed run time comparison of cuML models and sklearn models. Since the dataset in this experimentation is small, cuML models such as knn and xgb could be slower than their sklearn counterparts on CPU when only one job is training. When launching many jobs, cuML achieves significant speedup on all of the models.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Conclusion</head><p>In this paper, we propose a fast multi-GPU accelerated exhaustive search to find the best ensemble of optimization algorithms. The ensemble algorithm can be generalized to multiple optimizers and the proposed framework also scales with multiple GPUs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Bibliography</head></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: GPU acceleration of BBO. (a) GPUs are used to execute computing intensive function evaluations with cuDF and cuML libraries. (b) Parallel execution of function evaluation and optimization on multiple GPUs.</figDesc><graphic coords="4,137.70,173.52,336.60,116.86" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Performance of optimization algorithms in terms of (a) cross validation score that is visible to and minimized by optimizers and (b) holdout validation score which represents the generalization ability of the optimizer. The y-axis is normalized mean score<ref type="bibr" target="#b17">[19]</ref> and lower is better. The top 5 optimizers are highlighted in each sub-figure</figDesc><graphic coords="5,117.90,72.00,376.21,218.91" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Performance of optimization algorithms per iteration: (a) cross validation score that is visible to optimizers. (b) holdout validation score which represents the generalization ability.</figDesc><graphic coords="5,117.90,355.85,376.20,139.40" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 (</head><label>5</label><figDesc>b) shows that the function evaluation time of CPU with N _JOBS = 32 almost scales linearly with respect to CPU with N _JOBS = 1, indicating there is no speedup.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: (a) Running time comparison between the proposed multi-GPU implementation and multi-core CPU implementation. (b) The breakdown of execution time per iteration.</figDesc><graphic coords="6,117.90,600.99,376.19,88.06" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Run time comparison of cuML vs sklearn models.</figDesc><graphic coords="7,109.98,72.00,392.04,151.13" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 2 :</head><label>2</label><figDesc>Average optimization time breakdown per iteration: seconds. The budget is 40 seconds per iteration.</figDesc><table><row><cell cols="4">hyperopt Random Search opentuner pysot skopt turbo</cell></row><row><cell>suggest 0.008</cell><cell>0.009</cell><cell>0.038</cell><cell>0.026 0.345 0.385</cell></row><row><cell cols="2">observe 0.00006 0.009</cell><cell>0.005</cell><cell>0.001 0.185 0.004</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 3 :</head><label>3</label><figDesc>Average minimum loss of each optimizer over all scikit-learn models. The lowest loss from each model (per row) is highlighted.</figDesc><table><row><cell></cell><cell cols="4">hyperopt Random Search opentuner pysot</cell><cell>skopt</cell><cell>turbo</cell></row><row><cell>DT</cell><cell>0.049</cell><cell>0.161</cell><cell>0.11</cell><cell>-0.01</cell><cell cols="2">-0.015 -0.007</cell></row><row><cell cols="2">MLP-adam 0.011</cell><cell>0.023</cell><cell>0.039</cell><cell>0.016</cell><cell>0.037</cell><cell>-0.007</cell></row><row><cell>MLP-sgd</cell><cell>0.035</cell><cell>0.059</cell><cell>0.084</cell><cell>0.016</cell><cell>0.026</cell><cell>-0.008</cell></row><row><cell>RF</cell><cell>0.006</cell><cell>0.033</cell><cell>0.081</cell><cell>-0.02</cell><cell cols="2">-0.024 0.007</cell></row><row><cell>SVM</cell><cell>0.035</cell><cell>0.074</cell><cell>0.039</cell><cell>0.025</cell><cell>0.035</cell><cell>0.012</cell></row><row><cell>ada</cell><cell>0.132</cell><cell>0.125</cell><cell>0.069</cell><cell>0.101</cell><cell>0.104</cell><cell>0.099</cell></row><row><cell>kNN</cell><cell>0.022</cell><cell>0.065</cell><cell>0.0</cell><cell>0.047</cell><cell>0.056</cell><cell>0.045</cell></row><row><cell>lasso</cell><cell>0.027</cell><cell>0.068</cell><cell>0.03</cell><cell>0.041</cell><cell>0.062</cell><cell>0.034</cell></row><row><cell>linear</cell><cell>0.012</cell><cell>0.06</cell><cell>0.065</cell><cell cols="2">-0.001 0.022</cell><cell>0.013</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>Final Submission. Higher leaderboard score is better. Figure 4: Generalization performance of optimizers on each cuML model. The best optimizer for each model (per row) is highlighted.our final submission because 1) it has a Top-3 generalization score; 2) it converges faster than single optimizers and 3) it achieves best performance for a representative deep learning model. Using this simple ensemble, we won the 2 nd place of NeurIPS 2020 black-box optimization challenge.</figDesc><table><row><cell>turbo skopt turboskopt</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Source code: https://github.com/daxiongshu/rapids-ai-BBO-2nd-place-solution 34th Conference on Neural Information Processing Systems (NeurIPS</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_1"><p>2020), Vancouver, Canada.</p></note>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Google vizier: A service for black-box optimization</title>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Daniel Golovin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Subhodeep</forename><surname>Solnik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Greg</forename><surname>Moitra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Kochanski</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Karro</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Sculley</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 23rd ACM SIGKDD international conference on knowledge discovery and data mining</title>
+		<meeting>the 23rd ACM SIGKDD international conference on knowledge discovery and data mining</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1487" to="1495" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Scalable global optimization via local bayesian optimization</title>
+		<author>
+			<persName><forename type="first">David</forename><surname>Eriksson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Pearce</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Gardner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><forename type="middle">D</forename><surname>Turner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Poloczek</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="5496" to="5507" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Uber</surname></persName>
+		</author>
+		<ptr target="https://github.com/uber/bayesmark" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Random search for hyper-parameter optimization</title>
+		<author>
+			<persName><forename type="first">James</forename><surname>Bergstra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoshua</forename><surname>Bengio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="281" to="305" />
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Taking the human out of the loop: A review of bayesian optimization</title>
+		<author>
+			<persName><forename type="first">Bobak</forename><surname>Shahriari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Swersky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><forename type="middle">P</forename><surname>Adams</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nando</forename><forename type="middle">De</forename><surname>Freitas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the IEEE</title>
+		<imprint>
+			<biblScope unit="volume">104</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="148" to="175" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Parallel and distributed thompson sampling for large-scale accelerated exploration of chemical space</title>
+		<author>
+			<persName><forename type="first">José</forename><surname>Miguel Hernández-Lobato</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Requeima</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alán</forename><surname>Edward O Pyzer-Knapp</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Aspuru-Guzik</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1706.01825</idno>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Optuna: A next-generation hyperparameter optimization framework</title>
+		<author>
+			<persName><forename type="first">Takuya</forename><surname>Akiba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shotaro</forename><surname>Sano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Toshihiko</forename><surname>Yanase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Takeru</forename><surname>Ohta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masanori</forename><surname>Koyama</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 25rd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</title>
+		<meeting>the 25rd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Making a science of model search: Hyperparameter optimization in hundreds of dimensions for vision architectures</title>
+		<author>
+			<persName><forename type="first">James</forename><surname>Bergstra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Yamins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Cox</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="115" to="123" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Algorithms for hyperparameter optimization</title>
+		<author>
+			<persName><forename type="first">Rémi</forename><surname>James S Bergstra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoshua</forename><surname>Bardenet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balázs</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kégl</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="page" from="2546" to="2554" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">Find the best black-box optimizer for machine learning</title>
+		<ptr target="https://bbochallenge.com/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Machine learning in python: Main developments and technology trends in data science, machine learning, and artificial intelligence</title>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Raschka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joshua</forename><surname>Patterson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Corey</forename><surname>Nolet</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2002.04803</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">XGBoost: A scalable tree boosting system</title>
+		<author>
+			<persName><forename type="first">Tianqi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlos</forename><surname>Guestrin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, KDD &apos;16</title>
+		<meeting>the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, KDD &apos;16<address><addrLine>New York, NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="785" to="794" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Scikit-learn: Machine learning in Python</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Pedregosa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varoquaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gramfort</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Michel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Thirion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Grisel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Blondel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Prettenhofer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Weiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Dubourg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Vanderplas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Passos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Cournapeau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Brucher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Perrot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Duchesnay</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page" from="2825" to="2830" />
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Opentuner: An extensible framework for program autotuning</title>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Ansel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shoaib</forename><surname>Kamil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kalyan</forename><surname>Veeramachaneni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Ragan-Kelley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Bosboom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Una-May O'</forename><surname>Reilly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saman</forename><surname>Amarasinghe</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Parallel Architectures and Compilation Techniques</title>
+		<meeting><address><addrLine>Edmonton, Canada</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2014-08">Aug 2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">pysot and poap: An event-driven asynchronous framework for surrogate optimization</title>
+		<author>
+			<persName><forename type="first">David</forename><surname>Eriksson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Bindel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christine</forename><forename type="middle">A</forename><surname>Shoemaker</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1908.00420</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><surname>Scikit-Optimize</surname></persName>
+		</author>
+		<ptr target="https://scikit-optimize.github.io/stable/" />
+		<title level="m">Sequential model-based optimization in python</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<ptr target="https://github.com/uber/bayesmark#launch-the-experiments" />
+		<title level="m">bayesmark data and metrics</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<ptr target="https://bayesmark.readthedocs.io/en/latest/scoring.html#mean-scores" />
+		<title level="m">How scoring works</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Pytorch: An imperative style, highperformance deep learning library</title>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Paszke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sam</forename><surname>Gross</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Francisco</forename><surname>Massa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Lerer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Bradbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gregory</forename><surname>Chanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Trevor</forename><surname>Killeen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeming</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Natalia</forename><surname>Gimelshein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luca</forename><surname>Antiga</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alban</forename><surname>Desmaison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Kopf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zachary</forename><surname>Devito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Raison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alykhan</forename><surname>Tejani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sasank</forename><surname>Chilamkurthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benoit</forename><surname>Steiner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junjie</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Soumith</forename><surname>Chintala</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<editor>
+			<persName><forename type="first">H</forename><surname>Wallach</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">H</forename><surname>Larochelle</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">A</forename><surname>Beygelzimer</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">F</forename><surname>Alché-Buc</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">E</forename><surname>Fox</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">R</forename><surname>Garnett</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="page" from="8024" to="8035" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<title level="m" type="main">Cupy: A numpy-compatible library for nvidia gpu calculations</title>
+		<author>
+			<persName><forename type="first">Shohei</forename><surname>Royud Nishino</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Crissman</forename><surname>Hido</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Loomis</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<author>
+			<persName><surname>Dlpack</surname></persName>
+		</author>
+		<ptr target="https://github.com/dmlc/dlpack" />
+		<title level="m">Open in memory tensor structure</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

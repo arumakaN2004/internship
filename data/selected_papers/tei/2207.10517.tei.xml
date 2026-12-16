@@ -1,0 +1,852 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">MQRetNN: Multi-Horizon Time Series Forecasting with Retrieval Augmentation</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2022-09-09">September 9, 2022</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Sitan</forename><surname>Yang</surname></persName>
+							<email>sitanyan@amazon.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Carson</forename><surname>Eisenach</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Dhruv</forename><surname>Madeka</surname></persName>
+						</author>
+						<title level="a" type="main">MQRetNN: Multi-Horizon Time Series Forecasting with Retrieval Augmentation</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2022-09-09">September 9, 2022</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">9C49EB1688DF7566A1EFFC2059ED21BB</idno>
+					<idno type="arXiv">arXiv:2207.10517v2[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:52+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Multi-horizon probabilistic time series forecasting has wide applicability to real-world tasks such as demand forecasting. Recent work in neural time-series forecasting mainly focus on the use of Seq2Seq architectures <ref type="bibr" target="#b25">Sutskever et al. (2014)</ref>. For example, MQTransformer (Eisenach et al., 2020) -an improvement of MQCNN (Wen et al., 2017)  -has shown the state-of-the-art performance in probabilistic demand forecasting. In this paper, we consider incorporating crossentity information to enhance model performance by adding a cross-entity attention mechanism along with a retrieval mechanism to select which entities to attend over. We demonstrate how our new neural architecture, MQRetNN, leverages the encoded contexts from a pretrained baseline model on the entire population to improve forecasting accuracy. Using MQCNN as the baseline model (due to computational constraints, we do not use MQTransformer), we first show on a small demand forecasting dataset that it is possible to achieve ∼3% improvement in test loss by adding a cross-entity attention mechanism where each entity attends to all others in the population. We then evaluate the model with our proposed retrieval methods -as a means of approximating an attention over a large population -on a large-scale demand forecasting application with over 2 million products and observe ∼1% performance gain over the MQCNN baseline.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Multi-horizon probabilistic time series forecasting has many important applications in real-world tasks <ref type="bibr" target="#b5">Capistrán et al. (2010)</ref>; <ref type="bibr" target="#b28">Wen et al. (2017)</ref>; <ref type="bibr" target="#b4">Böse et al. (2017)</ref>; <ref type="bibr" target="#b18">Lim (2018)</ref>; <ref type="bibr" target="#b21">Madeka et al. (2018)</ref>; <ref type="bibr" target="#b9">Eisenach et al. (2020)</ref>. For example, consider a retailer who wishes to optimize their purchasing decisions. In order to make optimal decisions, they require forecasts of consumer demand at multiple time steps in the future. In the domain of multi-horizon, probabilistic time-series forecasting, deep neural networks (DNNs), especially those of the Seq2Seq variety <ref type="bibr" target="#b25">Sutskever et al. (2014)</ref>, have increasingly been studied recently <ref type="bibr" target="#b28">Wen et al. (2017)</ref>; <ref type="bibr" target="#b10">Flunkert et al. (2017)</ref>; <ref type="bibr" target="#b19">Lim et al. (2019)</ref>; <ref type="bibr" target="#b9">Eisenach et al. (2020)</ref>; <ref type="bibr" target="#b23">Olivares et al. (2021)</ref>. They have various advantages over traditional time series models including the ability to easily handle a complex mix of historic covariates and the potential to incorporate recent advances in Seq2Seq learning. Like many other machine learning tasks, the canonical formulation of a forecasting model in this case considers time series for N entities -e.g. N products in the case of demand forecasting -and forecasts are produced using features specific to that entity. Models are trained using shared weights for each entity. Seq2Seq architectures consist of an encoder, which typically summarizes time-series covariates for an entity i into time specific representations, whch we denote as h i,t and a decoder which takes the encoded context and produces the output sequence (in this case, probabilistic forecasts). For an entity i and time t, we expect h i,t to be more relevant to the forecast target in inference than h j,t for any other j = i. That does not mean, however, that the encoded contexts of other entities contain no relevant information. As an example, consider forecasting demand for soda from two competing brands (brand A and brand B) -these products may be substitutes, and when the demand goes down for one, the other increases. In this way, information from brand A may be useful for forecasting for brand B, and vice-versa. Traditional Seq2Seq neural architectures such as RNN (Recurrent Neural Network), LSTM (Long Short-Term Memory network) and CNN (Convolution Neural Network) fail to capture such cross-entity information.</p><p>In natural language processing (NLP), a recent advance is retrieval-based language models Guu et al. ( <ref type="formula">2020)</ref> Inspired by these studies, we introduce a cross-entity attention mechanism along with a retrieval mechanism to the state-of-the art MQ-Forecaster framework <ref type="bibr" target="#b28">Wen et al. (2017)</ref>; <ref type="bibr" target="#b27">Wen and Torkkola (2019)</ref>; <ref type="bibr" target="#b9">Eisenach et al. (2020)</ref> for probabilistic time series forecasting. In particular, we build this work on the MQCNN model <ref type="bibr" target="#b28">Wen et al. (2017)</ref> but our methods can be naturally extended to any generic Seq2Seq time series forecaster. For retrieval methods, in addition to the commonly used k-NN search, we also propose using an arbitrary submodular function to select a relevant set of entities to attend over and motivate the use of a submodular function to approximate an attention mechanism.</p><p>Our work is one of the first architectures to leverage cross-entity information with retrievalaugmentation, and to the best of our knowledge, is the first to do so in the domain of time-series forecasting. Our main contributions are the following:</p><p>1. MQRetNN -a retrieval-based Seq2Seq architecture for multi-horizon time series forecasting.</p><p>The model builds on the encoder-decoder architecture of MQCNN, and utilizes an offline database of entity representations which the model attends over during training and inference. We also incorporate a retrieval mechanism to efficiently select which entities to attend over so that the methodology can scale to large datasets. We show that our model brings noticeable accuracy gains over the MQCNN baseline on both a small-scale and large-scale demand forecasting problem.</p><p>2. A new retrieval method that uses a submodular scoring function to efficiently summarize all contexts from the offline database rather than searching for nearest neighbors of each example as commonly used in the literature. As we show in the results section, this method achieves comparable performance to the k-NN search in our applications.</p><p>The rest of the paper is organized as follows: in Section 2, we provide an overview of the multi-horizon time series forecasting problem and related work. In Section 3 we describe our proposed methods in detail. In Section 4 we present the experimental results. We show that on our target application -demand forecasting -it is possible to achieve a 3% improvement over the baseline when attending over all other entities in the population on a small dataset (approximately 10K products). We then evaluate several retrieval mechanisms that scale the model to a much larger population (around 2M products) and allow us to obtain an improvement of approximately 1% over the baseline.</p><p>2 Background and Related Work</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Time-Series Forecasting</head><p>We consider the high-dimensional regression problem with a mix of inputs where at each time t and for each entity i, we forecast the distribution of y over the next H periods:</p><formula xml:id="formula_0">p y i,t+1 , . . . , y i,t+H |y i,:t , x (h) i,:t , x (f ) i,t: , x (s) i ,<label>(1)</label></formula><p>where y i,• denotes the target time series of entity i, x</p><p>i,:t are historic covariates up through time t, x  <ref type="formula">2020</ref>) have considered this forecasting problem. In this paper, our application of interest is demand forecasting for a large e-commerce retailer and downstream applications require only specific quantiles, not the full distribution. Accordingly, we focus on producing quantile forecasts similar to other recent works <ref type="bibr" target="#b28">Wen et al. (2017)</ref>; <ref type="bibr" target="#b19">Lim et al. (2019)</ref>; <ref type="bibr" target="#b9">Eisenach et al. (2020)</ref>. Our model architecture builds off of the MQCNN architecture introduced in <ref type="bibr" target="#b28">Wen et al. (2017)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Attention Mechanisms</head><p>Attention mechanisms <ref type="bibr" target="#b1">Bahdanau et al. (2014)</ref>; <ref type="bibr" target="#b11">Galassi et al. (2019)</ref> compute an alignment between a set of queries and keys to extract a value. Formally, let q 1 , . . . , q t , k 1 , . . . , k t and v 1 , . . . , v t be a series of queries, keys and values, respectively. The s th attended value is defined as</p><formula xml:id="formula_2">c s = t i=1 score(q s , k t )v t ,</formula><p>where score is a scoring function -commonly score(u, v) := u v. Often, one takes q s = k s = v s = h s , where h s is the hidden state at time s.</p><p>The transformer architecture was first proposed in <ref type="bibr" target="#b26">Vaswani et al. (2017)</ref> and achieved state-ofthe-art performance in language modeling. In the vanilla transformer, each encoder layer consists of a multi-headed attention block followed by a feed-forward sub-layer. For each head i, the attention score between query q s and key k t is defined as follows</p><formula xml:id="formula_3">A h s,t = q s W h, q W h k k t .<label>(2)</label></formula><p>This architecture design has been successfully adopted in many subsequent studies with various extensions such as Transformer-XL <ref type="formula">Dai et al. (2019</ref>), Reformer Kitaev et al. (2020) and most recently Retrieval-Enhanced Transformer Borgeaud et al. (2021).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Retrieval Mechanisms</head><p>Information retrieval is a classic topic for language modeling and a recent advance is the retrievalbased models. Several latest works have demonstrated the benefit of adding an explicit retrieval step to neural networks.</p><p>In Khandelwal et al. (2019), kNN-LM is proposed to enhance a language model through a nearest neighbor search in suitable text collections. Guu et al. (2020) introduces REALM which augments language model pretraining with a latent knowledge retriever. More recently, RETRO Borgeaud et al. (2021) enhances the model architecture not by increasing the number of parameters or the size of training data, but rather through the retrieval of information relevant for each sample. Similarly, Bonetta et al. (2021) uses memorized similarity information from the training data for retrieval at at inference time.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Data Summarization and Submodular Functions</head><p>Data summarization has gained a lot of interest in recent years with the application of so called Submodular Functions. Applications range from exemplar-based clustering <ref type="bibr" target="#b8">Dueck and Frey (2007)</ref> to document summarization <ref type="bibr" target="#b7">Dasgupta et al. (2013)</ref>; <ref type="bibr" target="#b20">Lin and Bilmes (2011)</ref>. The goal is to select representative subsets of elements from a large-scale dataset through a pre-defined optimization process. The key component of the optimization formulation is a submodular function which serves as a scoring function for any particular subset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Definition 1 (Submodular Function).</head><p>Let Ω be a finite set. A function f : 2 Ω → R is said to be submodular if for any S ⊆ T ⊆ Ω and any</p><formula xml:id="formula_4">x ∈ Ω \ S f (S ∪ {x}) -f (S) ≥ f (T ∪ {x}) -f (T ).</formula><p>The essential property of submodular functions is known as submodularity, an intuitive diminishing returns condition that allows the search for nearly-optimal solutions in linear time and fits well into the purpose of subset selection. The formal definition is given as Definition 1 and we direct the reader to <ref type="bibr" target="#b16">Krause and Golovin (2014)</ref> for a thorough overview of submodular functions and their optimization. Many recent applications of submodular optimization focus on scaling up traditional algorithms to dealing with massive amounts of data or data streams. Proposed methods include distributed algorithms <ref type="bibr" target="#b22">Mirzasoleiman et al. (2013)</ref>; <ref type="bibr" target="#b17">Kumar et al. (2015)</ref> and streaming algorithms <ref type="bibr" target="#b0">Badanidiyuru et al. (2014)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Methodology</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Problem Formulation</head><p>As mentioned in Section 2, we aim to estimate the distribution of the target variable y i as presented in Equation (1) over the next H horizons at each time t. We train a quantile regression model to minimize the total quantile loss, summed over all forecast creation times (FCTs) T with Q quantiles and H horizons t q h L q y i,t+h , y</p><p>i,t+h ,</p><p>where L q (y, y) = q(y -y) + + (1 -q)( y -y) + , (•) + is the positive part operator, t denotes a FCT, q denotes a quantile, and h denotes the horizon. In this paper, we adopt the multi-horizon forecasting setting described in <ref type="bibr" target="#b28">Wen et al. (2017)</ref>; <ref type="bibr" target="#b19">Lim et al. (2019)</ref>; <ref type="bibr" target="#b9">Eisenach et al. (2020)</ref> with the output of the 50th and 90th percentiles (P50 and P90) at each time step, and thus the model is trained to jointly minimize the P50 and P90 quantile loss.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Model Architecture</head><p>We design our model to be capable of leveraging an offline database constructed using the encoded representations from a frozen, pre-trained base model. In this paper, we use <ref type="bibr">MQCNN Wen et al. (2017)</ref> as the base architecture rather than the state-of-the-art MQTransformer Eisenach et al. ( <ref type="formula">2020</ref>) as the latter one requires substantially more GPU memory and, as discussed below, we are already memory bound. Further, we expect that our retrieval mechanism offers an improvement that is orthogonal to those in MQTransformer, and the two sets of improvements could be combined in future work. Generally our model adopts the Seq2Seq structure of MQCNN with an encoder that produces an encoded context at time t h i,t := encoder(y i,:t , x (h) i,:t , x</p><p>i ), and a decoder that differs from MQCNN in that we include an additional "cross-entity context", which we denote as h i,t . Formally, the decoder computes</p><formula xml:id="formula_8">Y i,t := decoder(h i,t , h i,t , x (f ) i,t: )</formula><p>where Y i,t is a matrix of shape H × Q for forecast quantiles of different horizons. We also denote H := {h i,t |∀i, t} and H := { h i,t |∀i, t}. Ideally, H would be computed by attending all other entities in the database, but for large datasets this may become infeasible. Thus we add a retrieval mechanism to select an informative subset of entities to attend across at each time step, which we provide more details in the next section.</p><p>To generate H, we add a time series cross-attention layer after the encoder to extract the cross-entity information through attention between the retrieved contexts and examples during training. The attention is computed only at each time step across different entities, and no cross time (temporal) attention is currently considered. Proper masking is used to make sure the attended and attending entities are aligned as shown in Figure <ref type="figure" target="#fig_3">2</ref>. We find in our experiments that this process increases the GPU memory consumption of the model because the retrieved contexts are loaded with each mini-batch during training. This in turn limits the total number of elements contained in these contexts, which makes the retrieval mechanism necessary on large datasets.</p><p>The overall architecture of our model, MQRetNN, is depicted in Figure <ref type="figure" target="#fig_2">1</ref>, and we adopt a similar mechanism to incorporate cross-entity information for NLP tasks as shown in Figure <ref type="figure" target="#fig_3">2</ref> of <ref type="bibr" target="#b3">Borgeaud et al. (2021)</ref>. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Retreival Mechanisms</head><p>In this paper, retrieval mechanisms play a key role in scaling up the model to large datasets. In particular, we denote the offline database as H 0 := {h 0 i,t |∀i, t} which consists of the encoded contexts produced by a pre-trained MQCNN encoder. The retrieval calculations are only based on H 0 to determine which entities for each example to attend over during training.</p><p>Broadly, we consider two types of retrieval mechanisms:</p><p>1. Entity-specific retrieval of relevant entities defined as nearest neighbors.</p><p>2. A shared set of entities from the population that are "maximally relevant" and used to produce the cross entity context for each entity.</p><p>See Figure <ref type="figure" target="#fig_3">2</ref> for a visualization of the two different approaches.</p><p>Entity-Specific Nearest Neighbors For each entity i, we consider searching for the nearest nearest neighbors in our offline database. This can be formulated as: argmax</p><formula xml:id="formula_9">S;|S|=K j∈S,j =i f (h 0 i,t , h 0 j,t ), ∀i, t. (<label>4</label></formula><formula xml:id="formula_10">)</formula><p>Here we find a set of K elements that maximize some similarity metric between example i and elements in S, and we search for such set at each time step t; that is, we find a time-specific set of k nearest neighbors. We can take f (•, •) to be any similarity metric, and in this paper we consider the Pearson correlation -which is essentially equivalent to the dot-product attention -and is computed as</p><formula xml:id="formula_11">f (h 0 i,t , h 0 j,t ) = &lt; h 0,c i,t , h 0,c j,t &gt; h 0,c i,t h 0,c j,t</formula><p>where h 0,c j,t denotes the centered version of h 0 j,t .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Global Set via Submodular Maximization Denote by L(θ; S)</head><p>the loss in Equation ( <ref type="formula" target="#formula_6">3</ref>) evaluated for a model with parameters θ and set of S of entities to attend over, and let A denote the set of all entities. We would like to select a set S of size K such that argmin</p><formula xml:id="formula_12">S⊆A:|S|≤K min θ L(θ; S).</formula><p>Solving the outer minimization above is not tractable, so instead we consider using a submodular proxy objective to select the set S. Specifically we formulate this as follows for each time t:</p><formula xml:id="formula_13">argmax S;|S|&lt;k i∈A max j∈S,j =i f (h 0 i,t , h 0 j,t ). (<label>5</label></formula><formula xml:id="formula_14">)</formula><p>Here we use the same similarity metric f as in Equation ( <ref type="formula" target="#formula_9">4</ref>). In general, the form of Equation <ref type="formula" target="#formula_13">5</ref>is referred to as the Facility Location problem in <ref type="bibr" target="#b16">Krause and Golovin (2014)</ref>, and it is a classic example of optimizing submodular function.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Time-Specific vs. Time-Agnostic Retrieval</head><p>Equation ( <ref type="formula" target="#formula_9">4</ref>) and (5) require the retrieval calculation to be carried out at each time step, both for model training and inference. The advantage is that the retrieval process can then be adaptive to each time step (e.g., nearest neighbors can be different for each time step) and is performed on-the-fly at the inference time. But it can be computationally expensive. Alternatively we propose using v</p><formula xml:id="formula_15">0 i := T t=1 h 0 i,t instead of h 0 i,t as follows argmax S;|S|=k j∈S,j =i f (v 0 i , v 0 j ) (<label>6</label></formula><formula xml:id="formula_16">) argmax S;|S|&lt;k i∈A max j∈S,j =i f (v 0 i , v 0 j )<label>(7)</label></formula><p>i.e., we define the retrieved set S to be time-agnostic by considering all time steps in the training window rather than time-specific as done previously. In this case, we use the exact same set of entities (but with different contexts for the test period) for model inference and no more retrieval calculation is needed. Note that this does not lead to any information leakage as no computation is done on the test set. We compare the performance of these two types of retrieval mechanisms in the next section.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Results</head><p>In this section we evaluate on a large demand forecasting dataset using two different experimental setups. The dataset comes from a large e-commerce retailer and includes time series features such as demand, promotions, holidays and detail page views as well as static metadata features such as catalog information. Similar datasets with the same set of features but generated in different time windows have been used in <ref type="bibr" target="#b28">Wen et al. (2017)</ref>; <ref type="bibr" target="#b9">Eisenach et al. (2020)</ref>. Here we have four years <ref type="bibr">(2015)</ref><ref type="bibr">(2016)</ref><ref type="bibr">(2017)</ref><ref type="bibr">(2018)</ref><ref type="bibr">(2019)</ref> of data for approximately over 2 million products. The task is to forecast the 50th and 90th quantiles of demand for each of the next 52 weeks at each forecast creation time t.</p><p>Each model is trained using up to 8 NVIDIA V100 Tensor Core GPUs, on three years of data (2015-2018) and one year is held out for evaluation (2019). In the "small scale" setup, we consider only 10,000 different products (entities) so that we can directly attend over a representation of all products rather than use any retrieval method. In the "large scale" setup, we have too many to directly attend over all of them simultaneously. Instead, we demonstrate our model can scale up to the entire dataset using retrieval methods, which we ablate and compare the resulting model performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Small Scale</head><p>In this experiment we choose the 10K products with the largest total units sold during the training period, and we compare four different architectures:</p><p>• MQCNN: baseline MQCNN model</p><p>• MQCNN-L: MQCNN with the increased model capacity</p><p>• MQRet-Full: MQCNN with cross entity context h i,t produced by attending the frozen context across all other entities at time t (i.e. from the database H 0 ).</p><p>• MQRet-Random: Same as above, but where all h i,t are randomly generated.</p><p>By comparing MQRet-Full with other models, we can better understand how much improvement is possible by augmenting the model with the cross-entity context generated from the entire population. We include two ablations to confirm that the improvement in performance is due to extracting useful cross-entity information. In particular, for testing whether increasing model capacity can lead to performance gain, we consider MQCNN-L which expands MQCNN's capacity by increasing the number of filters of the CNN layer, so that MQRet-Full and MQCNN-L have the same number of parameters. We also consider MQRet-Random, which has the same architecture as MQRet-Full but with randomly generated (non-informative) contexts. We train each model to 100 epochs using batch size of 256, and optimize using ADAM <ref type="bibr" target="#b14">(Kingma and Ba, 2015)</ref>. Table <ref type="table" target="#tab_0">1</ref> gives the number of parameters in each trained model. Table <ref type="table" target="#tab_1">2</ref> shows the (rescaled) quantile loss results (P50, P90 and overall) for the four models described above. We calculate these results based on three different runs of each model and average the performance metrics. As expected, we observe no accuracy gains from MQRet-Random, as there is no signal to extract. MQCNN-L yields very slight improvement by simply increasing the model capacity. By contrast, MQRet-Full brings relatively substantial improvements in overall performance, improving P50 by 3.2% and P90 by 2.2%. Thus, the model seems to be extracting useful signal from other entities.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Large Scale</head><p>For this experiment, we use the whole dataset of over 2 million products. The training and test split is kept the same as in the first experiment.</p><p>We evaluate the architecture in Figure <ref type="figure" target="#fig_2">1</ref> with both retrieval mechanisms described previously, and consider both time-specific and time-agnostic variants. For the nearest neighbor method, we use FAISS <ref type="bibr" target="#b13">Johnson et al. (2017)</ref>, an open source library for fast nearest neighbor retrieval in high dimensional spaces, and we set k = 10. For the submodular method, we use Apricot <ref type="bibr" target="#b24">Schreiber et al. (2019)</ref> which provides efficient submodular optimization tools. In this case, we choose k = 10000 for the size of the global set. We selected these values for K to maximize utilization of available GPU memory.</p><p>Overall, we consider the following MQRet model variants:</p><p>• MQCNN: baseline MQCNN model</p><p>• MQRet-KNN: with time-agnostic, nearest neighbor retrieval.</p><p>• MQRet-Subm: with time-agnostic, submodular retrieval.</p><p>• MQRet-KNN-t: with time-specific, nearest neighbor retrieval.</p><p>• MQRet-Subm-t: with time-specific, submodular retrieval.</p><p>We train each model for 100 epochs with a batch size of 512. Test results are summarized in Table <ref type="table" target="#tab_2">3</ref>. We include the model performance aggregated across all horizons (52 weeks) as well as for horizons h ≤ 10. We observe that all MQRet variants improve the overall performance by around 1% but the gains are smaller than the full cross-entity attention in Table <ref type="table" target="#tab_1">2</ref>. Larger performance improvements are observed for all models when aggregated over shorter horizons. The performance of time-specific models are generally similar to that of time-agnostic ones. The best variant -MQRet-KNN -improves by 1.3% over the baseline MQCNN model for all horizons, and by 1.5% when restricted to only shorter horizons (h ≤ 10).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Conclusion</head><p>In this paper we demonstrated that incorporating cross-entity information can improve the predictive accuracy of time-series forecasting models. On our target application, we showed approximately a 3% improvement over the baseline model when we attended over all other entities in the population. The gains on the large scale dataset were smaller -approximately over 1% improvement on the baseline. Accordingly, a future directions of interest is training a model that can attend across all entities during each forward pass -will require model parallelism across multiple machines.</p><p>Another interesting direction of future inquiry is using pretrained graphs between entities to select the nearest neighbors.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>;<ref type="bibr" target="#b13">Khandelwal et al. (2019)</ref>;<ref type="bibr" target="#b3">Borgeaud et al. (2021)</ref> that directly search and utilize information from a large corpus, such as Wikipedia, to help inform predictions. For example, Retrieval-Enhanced Transformer (RETRO) introduced in<ref type="bibr" target="#b3">Borgeaud et al. (2021)</ref> imprtoves language model performance not by scaling up model parameters or training data size, but via learning on information retrieved from a task-related database. The key idea is to apply attention<ref type="bibr" target="#b1">Bahdanau et al. (2014)</ref> over representations of other entities in the population. Because the size of the population can be quite large, the authors propose using a k-nearest neighbors (k-NN) search similar to<ref type="bibr" target="#b13">Khandelwal et al. (2019)</ref> to lookup up the most relevant entities and attend only over those.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><figDesc>: are covariates that are known apriori (such as calendar information), and x Wen et al. (2017); Lim et al. (2019); Eisenach et al. (</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: An overview of the architecture; adapted from Borgeaud et al. (2021).</figDesc><graphic coords="6,156.28,187.07,295.80,212.10" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 2 :</head><label>2</label><figDesc>Figure2: The left diagram depicts nearest neighbor retrieval, the right diagram depicts retrieval using a shared global set. The output of the retrieval step is concatenated to the input embedding vector.</figDesc><graphic coords="7,72.00,72.00,187.20,171.02" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>The number of parameters used in the four different architectures of the small scale experiment.</figDesc><table><row><cell>Model</cell><cell>Number of Parameters</cell></row><row><cell>MQCNN</cell><cell>0.86 × 10 6</cell></row><row><cell>MQCNN-L</cell><cell>1.22 × 10 6</cell></row><row><cell>MQRet-Random</cell><cell>1.21 × 10 6</cell></row><row><cell>MQRet-Full</cell><cell>1.21 × 10 6</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Experiment results on 10K products. All results are rescaled so they are relative improvements over the baseline MQCNN model, lower is better.</figDesc><table><row><cell>Model</cell><cell>P50</cell><cell cols="2">P90 Overall</cell></row><row><cell>MQCNN</cell><cell cols="2">1.000 1.000</cell><cell>1.000</cell></row><row><cell>MQCNN-L</cell><cell cols="2">0.990 0.996</cell><cell>0.993</cell></row><row><cell cols="3">MQRet-Random 1.008 1.007</cell><cell>1.008</cell></row><row><cell>MQRet-Full</cell><cell cols="2">0.968 0.978</cell><cell>0.973</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Experiment results on the whole dataset. Results are rescaled so they are relative improvements over the baseline MQCNN model, lower is better.</figDesc><table><row><cell></cell><cell>Model</cell><cell>P50</cell><cell>P90 Overall</cell></row><row><cell>All Horizons</cell><cell cols="3">MQCNN MQRet-KNN MQRet-KNN-t 0.991 0.986 1.000 1.000 0.999 0.973 MQRet-Subm 0.993 0.996 MQRet-Subm-t 0.991 0.988</cell><cell>1.000 0.987 0.989 0.994 0.990</cell></row><row><cell></cell><cell>MQCNN</cell><cell cols="2">1.000 1.000</cell><cell>1.000</cell></row><row><cell>h ≤ 10</cell><cell cols="3">MQRet-KNN MQRet-KNN-t 0.986 0.993 0.995 0.971 MQRet-Subm 0.983 0.989</cell><cell>0.984 0.989 0.986</cell></row><row><cell></cell><cell cols="3">MQRet-Subm-t 0.985 0.991</cell><cell>0.985</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Streaming submodular optimization: Massive data summarization on the fly</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Badanidiyuru</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mirzasoleiman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Karbasi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Krause</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM Conference on Knowledge Discovery in Databases (KDD)</title>
+		<meeting>ACM Conference on Knowledge Discovery in Databases (KDD)</meeting>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Neural machine translation by jointly learning to align and translate</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Bahdanau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bengio</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1409.0473</idno>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Retrieval-augmented transformerxl for close-domain dialog generation</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Bonetta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Cancelliere</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Vozila</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2112.04426</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">S</forename><surname>Borgeaud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mensch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hoffmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Rutherford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Millican</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">V D</forename><surname>Driessche</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J.-B</forename><surname>Lespiau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Damoc</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">D L</forename><surname>Casas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Guy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Menick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ring</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Hennigan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Maggiore</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Cassirer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Brock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Paganini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Irving</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Osindero</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Simonyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">W</forename><surname>Rae</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Elsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Sifre</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2112.04426</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note>Improving language models by retrieving from trillions of tokens</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Probabilistic demand forecasting at scale</title>
+		<author>
+			<persName><forename type="first">J.-H</forename><surname>Böse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Flunkert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gasthaus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Januschowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Lange</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Salinas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Schelter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Seeger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">B</forename><surname>Wang</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2017">2017. 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Multi-horizon inflation forecasts using disaggregated data</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Capistrán</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Constandse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ramos-Francia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Economic Modelling</title>
+		<imprint>
+			<biblScope unit="volume">27</biblScope>
+			<biblScope unit="page" from="666" to="677" />
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Transformer-XL: Attentive Language Models Beyond a Fixed-Length Context</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Carbonell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Salakhutdinov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACL</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Summarization through submodularity and dispersion</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dasgupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ravi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 51st Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 51st Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Long Papers</publisher>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="volume">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Non-metric affinity propagation for unsupervised image categorization</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Dueck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">J</forename><surname>Frey</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE</title>
+		<imprint>
+			<biblScope unit="page" from="1" to="8" />
+			<date type="published" when="2007">2007. 2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">MQTransformer: Multi-Horizon Forecasts with Context Dependent and Feedback-Aware Attention</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Eisenach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Madeka</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2009.14799</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Deepar: Probabilistic forecasting with autoregressive recurrent networks</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Flunkert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Salinas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gasthaus</surname></persName>
+		</author>
+		<idno>CoRR abs/1704.04110</idno>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Attention, please! a critical review of neural attention models in natural language processing</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Galassi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lippi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Torroni</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1902.02181</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">REALM: retrieval-augmented language model pre-training</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Guu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Tung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Pasupat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chang</surname></persName>
+		</author>
+		<idno>CoRR abs/2002.08909</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Billion-scale similarity search with gpus</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jégou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Khandelwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Levy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Jurafsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lewis</surname></persName>
+		</author>
+		<idno>CoRR abs/1911.00172</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Generalization through memorization: Nearest neighbor language models</title>
+		<imprint>
+			<date type="published" when="2017">2017. 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Adam: A Method for Stochastic Optimization</title>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">P</forename><surname>Kingma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ba</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note>In ICLR</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">Reformer: The efficient transformer</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kitaev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Levskaya</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2001.04451" />
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Submodular function maximization</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Krause</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Golovin</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+	<note>In Tractability</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Fast greedy algorithms in mapreduce and streaming</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Moseley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Vassilvitskii</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vattani</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Trans. Parallel Comput. 2</title>
+		<imprint>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="page">22</biblScope>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Forecasting treatment responses over time using recurrent marginal structural networks</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Lim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">31</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">B</forename><surname>Lim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">O</forename><surname>Arik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Loeff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Pfister</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1912.09363</idno>
+		<title level="m">Temporal Fusion Transformers for Interpretable Multi-horizon Time Series Forecasting</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">A class of submodular functions for document summarization</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Bilmes</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 49th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 49th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Human Language Technologies</publisher>
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Sample path generation for probabilistic demand forecasting</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Madeka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Swiniarski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Foster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Razoumov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Torkkola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML workshop on Theoretical Foundations and Applications of Deep Generative Models</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Distributed submodular maximization: Identifying representative elements in massive data</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mirzasoleiman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Karbasi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Sarkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Krause</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<editor>
+			<persName><forename type="first">C</forename><surname>Burges</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">L</forename><surname>Bottou</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">M</forename><surname>Welling</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Z</forename><surname>Ghahramani</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">K</forename><surname>Weinberger</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="volume">26</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">G</forename><surname>Olivares</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Meetei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Reddy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Cao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2110.13179</idno>
+		<title level="m">Probabilistic hierarchical forecasting with deep poisson mixtures</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">apricot: Submodular selection for data summarization in python</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schreiber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Bilmes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">S</forename><surname>Noble</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Sequence to sequence learning with neural networks</title>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+	<note>In NIPS</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Attention is all you need</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Polosukhin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">NIPS</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Deep Generative Quantile-Copula Models for Probabilistic Forecasting</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Torkkola</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML Time Series Workshop</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">A multi-horizon quantile recurrent forecaster</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Torkkola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Narayanaswamy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Madeka</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="s">NIPS Time Series Workshop</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>
