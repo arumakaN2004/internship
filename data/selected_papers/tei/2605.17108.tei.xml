@@ -1,0 +1,1146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Parallel Recursive LSTM</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Tristan</forename><surname>Gaudreault</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">School of Electrical Engineering and Computer Science</orgName>
+								<orgName type="institution">University of Ottawa Ottawa</orgName>
+								<address>
+									<region>ON</region>
+								</address>
+							</affiliation>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Yongyi</forename><surname>Mao</surname></persName>
+							<email>ymao@uottawa.ca</email>
+							<affiliation key="aff1">
+								<orgName type="department">School of Electrical Engineering and Computer Science</orgName>
+								<orgName type="institution">University of Ottawa Ottawa</orgName>
+								<address>
+									<region>ON</region>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Parallel Recursive LSTM</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">0089A45E9D8FA1B7241E3B031CE3FA0D</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:51+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Transformers have become the dominant architecture for sequence modeling by using self-attention to enable expressive and highly parallel processing. However, the resulting quadratic time and memory costs limit efficiency in long-context settings. Recurrent models such as LSTMs provide explicit nonlinear state updates and strong state-tracking capabilities, yet their strictly sequential computation limits parallelism. We introduce the Parallel Recursive LSTM (PR-LSTM), a hierarchical recurrent architecture that replaces left-to-right recurrence with recursive nonlinear state composition over a balanced computation tree. Tokens are first mapped independently to latent states, which are then recursively merged by a learned gated composition block. This structure uses the reduction pattern underlying parallel scans as a fixed execution schedule, rather than assuming an associative recurrence. As a result, PR-LSTM retains nonlinear gated state representations while reducing recurrent parallel depth from linear to logarithmic. Empirically, PR-LSTM achieves strong sequence-length generalization on formal-language benchmarks, solving more tasks than standard RNN, LSTM, and Transformer baselines, while avoiding the quadratic scaling of attention. These results suggest that recurrent computation can be reorganized hierarchically to expose parallelism without restricting the transition dynamics to linear or associative forms. Code is available at <ref type="url" target="https://github.com/tristangaudreault/pr-lstm">https://github.com/tristangaudreault/pr-lstm</ref>.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Modern deep learning systems have achieved unprecedented scale and capability, most prominently in the form of Transformer-based large language models (LLMs) <ref type="bibr">(Vaswani u. a., 2017)</ref>. These architectures use self-attention to model pairwise interactions between tokens across the full context while enabling highly parallel computation. By stacking multiple layers, they construct rich hierarchical representations and capture long-range dependencies. This combination of expressive power and hardware efficiency has established Transformers as the dominant paradigm for modern sequence modeling.</p><p>Despite their empirical success, Transformers depart fundamentally from the stateful dynamics that characterized earlier recurrent approaches. Rather than maintaining a persistent hidden state that evolves over time, they repeatedly recompute representations at every layer. This design incurs quadratic computational and memory complexity in sequence length, limiting efficiency in long-context settings. More conceptually, attending to all inputs simultaneously contrasts with the sequential nature of human language processing and can be limiting for tasks that require stepwise reasoning or incremental information accumulation (Katharopoulos u. a., 2020). In addition, models with persistent hidden states provide an explicit object for analyzing how information evolves over time, a perspective used in prior work on visualizing and interpreting recurrent hidden state dynamics <ref type="bibr">(Strobelt u. a., 2017;</ref><ref type="bibr" target="#b15">Ming u. a., 2017)</ref>.</p><p>Classical recurrent neural networks (RNNs) such as Long Short-Term Memory (LSTM) <ref type="bibr">(Hochreiter und Schmidhuber, 1997)</ref> and Gated Recurrent Unit (GRU) (Cho u. a., 2014) networks process input tokens sequentially, incrementally updating a fixed-size hidden state via nonlinear gating mechanisms. The sequential application incurs only linear computational complexity in sequence length, but inherently limits parallelization. Nonetheless, the sequential application remains beneficial for tasks that require state tracking <ref type="bibr">(Delétang u. a., 2023)</ref>.</p><p>Recent work has sought to reconcile the computational efficiency of state-space models with the parallelism of Transformers. A central mechanism underlying many of these approaches is the associative scan <ref type="bibr" target="#b1">(Blelloch, 1990)</ref>, which enables sequence processing in logarithmic depth. However, the algorithm requires an associative transition operator, making it incompatible with the nonlinear state dependencies of RNNs. One prominent response to this limitation is the development of structured state space models such as S4 <ref type="bibr">(Gu u. a., 2022)</ref>, which formulate sequence modeling through discretized linear dynamical systems with convolutional representations and structured parameterizations for efficient long-context processing. Subsequent variants, including S5 (Smith u. a., 2023), DSS <ref type="bibr">(Gupta u. a., 2022)</ref>, and Mamba <ref type="bibr">(Gu und Dao, 2024;</ref><ref type="bibr">Dao und Gu, 2024)</ref>, further improve scalability through simplified parameterizations, input-dependent state transitions, and hardware-aware implementations that retain linear-time scaling while improving throughput and memory efficiency. In parallel, hybrid recurrent architectures such as RWKV <ref type="bibr">(Peng u. a., 2023)</ref> and RetNet <ref type="bibr">(Sun u. a., 2023)</ref> reinterpret attention-like computation through recurrent or retention-based updates, seeking to approximate the contextual flexibility of attention while preserving recurrentstyle inference efficiency. Other efficient sequence modeling approaches include linear attention mechanisms (Katharopoulos u. a., 2020; Choromanski u. a., 2020), which approximate softmax attention through kernel feature maps, reducing the quadratic complexity. Convolutional architectures such as Hyena <ref type="bibr">(Poli u. a., 2023)</ref> instead employ implicit long convolutions and data-controlled gating to efficiently model long-range interactions. More recently, architectures such as xLSTM <ref type="bibr">(Beck u. a., 2024)</ref> revisit classical gated recurrence at scale, demonstrating that carefully structured recurrent updates can remain competitive with modern sequence models. Despite their differing formulations, these methods generally obtain efficiency by imposing linear, simplified, or otherwise constrained transition dynamics, potentially limiting their ability to represent the rich nonlinear and context-dependent computations available to fully gated recurrent networks or unconstrained attention mechanisms <ref type="bibr" target="#b15">(Merrill und Sabharwal, 2023;</ref><ref type="bibr">Merrill u. a., 2024)</ref>.</p><p>We introduce the Parallel Recursive LSTM (PR-LSTM), a hierarchical recurrent architecture that achieves logarithmic parallel depth through a work-efficient balanced reduction structure. Rather than processing information sequentially, PR-LSTM recursively composes neighboring state pairs using a learned LSTM encoder. Lower levels of the hierarchy capture local interactions, while higher levels progressively aggregate broader contextual information. PR-LSTM adopts the reduction structure of associative scans purely as a parallel execution strategy for a learned non-associative composition operator. In practice, this pattern can be implemented with scan primitives that accept user-defined binary operators, such as jax.lax.associative scan in JAX, provided that the result is interpreted as a fixed balanced-tree computation rather than as an associative prefix computation. Empirically, PR-LSTM shows strong formal-language generalization, succeeding on more tasks than both Transformer and sequential LSTM baselines under the protocol of Delétang u. a. (2023). These results suggest that PR-LSTM retains key recurrent capabilities, including counting and long-term state tracking. It also exposes substantially more parallelism than standard recurrent models, while preserving linear total work in sequence length and avoiding the quadratic activation growth of attention. Together, these findings position PR-LSTM as a middle ground between strictly sequential recurrence and fully attention-based sequence modeling. While our experiments focus on formal-language generalization, they provide evidence that nonlinear recurrent computation can be reorganized to better exploit parallel hardware.</p><p>Our contributions are:</p><p>• We introduce PR-LSTM, a recurrent architecture that restructures LSTM-style computation into a balanced hierarchy of state updates, rather than a strictly sequential chain.</p><p>• We propose a multi-stage LSTM-based encoder that merges neighboring latent states through nonlinear gated updates, enabling recurrent computation over a balanced hierarchy.</p><p>• We use the parallel scan reduction pattern as an execution schedule, exposing parallelism without assuming an associative recurrence.</p><p>• We show that PR-LSTM achieves strong formal-language length generalization while reducing recurrent parallel depth and avoiding the quadratic scaling of attention.</p><p>2 Related work</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Parallel sequence models</head><p>Many efficient sequence models achieve parallelism by imposing structure on the state transition. In structured state-space models and related recurrent architectures, linear or associative update rules make parallel scan algorithms applicable, enabling logarithmic-depth sequence processing. However, these constraints can limit the range of sequence-processing tasks that such models can reliably solve <ref type="bibr" target="#b15">(Merrill und Sabharwal, 2023;</ref><ref type="bibr">Merrill u. a., 2024)</ref>. Rather than requiring the transition rule itself to be associative, PR-LSTM moves the source of parallelism from the transition rule to the computation graph.</p><p>A separate line of work parallelizes nonlinear recurrence through iterative solvers. Recent approaches <ref type="bibr">(Danieli u. a., 2025;</ref><ref type="bibr">Lim u. a., 2024;</ref><ref type="bibr">Gonzalez u. a., 2024)</ref> cast RNN evaluation as a global nonlinear system and solve it in parallel using Newton iterations. These methods enable parallel sequence evaluation, but typically depend on convergence assumptions and structured approximations that avoid forming full Jacobians. In contrast, PR-LSTM defines parallel nonlinear recurrence directly through hierarchical state composition rather than iterative global optimization. Parallelism is therefore built into the architecture while retaining nonlinear gated state transitions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Hierarchical recurrence</head><p>Recursive Neural Networks <ref type="bibr">(Socher u. a., 2011)</ref> process hierarchical structures such as syntactic parse trees. Tree-LSTM architectures (Tai u. a., 2015) extend this idea with gated memory updates. In these models, the recursive computation graph is typically provided by an external linguistic or semantic hierarchy. PR-LSTM instead constructs its hierarchy for parallel execution, using the work-efficient balanced reduction pattern of associative scans as its computation graph.</p><p>Our recursive composition block is inspired by the binary Tree-LSTM cell, but adapted for parallel sequence composition. Input-dependent dynamics are delegated to a separate state embedding module, allowing the recursive block to focus on latent state merging and transformation. After each binary composition, PR-LSTM applies a refinement stage, yielding a structure that echoes the multi-stage organization of Transformer encoder blocks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Approach</head><p>In this work, the dimensionality of a vector v is denoted by d v . Let an input sequence be written as [x 1 , x 2 , . . . , x T ], x t ∈ R dx where T ∈ N + denotes the sequence length.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Parallel Recursive LSTM</head><p>The Parallel Recursive LSTM (PR-LSTM) is a hierarchical recurrent architecture that replaces strictly sequential recurrence with recursive state composition over a work-efficient balanced computation graph. Input tokens are first mapped independently to latent states by a state embedding module, allowing this stage to be computed fully in parallel across the sequence. The proposed LSTM encoder is then applied recursively to neighboring state pairs according to the balanced reduction schedule illustrated in Figure <ref type="figure" target="#fig_0">1a</ref>. Although the LSTM encoder is not assumed to be associative, we use the scan reduction pattern only as a fixed execution schedule, interpreting the result as a particular balanced-tree computation rather than as an associative prefix computation. In practice, this pattern</p><p>s 8 x 1 x 2 x 3 x 4 x 5 x 6 x 7 x 8 s 7 s 6 s 5 s 4 s 3 s 2 s 1 (a) Embedded token states are recursively composed over a balanced scan-style graph, yielding logarithmic parallel depth. Red cells denote the state embedding module, while grey cells denote the nonlinear LSTM encoder. h' c' Two-State Gates h c Forget, Add &amp; Activate One-State Gates Forget, Add &amp; Activate Two States Higher-level State Refine Compose Multi-Head Attention Add &amp; Norm Feed Forward Add &amp; Norm Outputs Embedded Tokens (b) The LSTM encoder (left) performs binary state composition followed by unary refinement, loosely paralleling the two-stage organization of a Transformer encoder (right). can be implemented with scan-style primitives that accept user-defined binary operators, such as jax.lax.associative scan in JAX, or analogous framework-specific implementations.</p><p>Rather than reproducing the exact dynamics of a sequential RNN, PR-LSTM learns hierarchical state compositions over the input sequence. Lower levels of the tree capture local interactions between neighboring representations, while higher levels progressively aggregate broader contextual information. The resulting representations are therefore shaped jointly by the recursive computation graph and the nonlinear gating dynamics of the encoder. In addition, the balanced tree structure shortens the effective communication path between distant tokens. In a sequential RNN, information from two positions separated by distance t must propagate through O(t) recurrent transitions. In PR-LSTM, the recursive computation reduces this path length to O(log t), potentially improving long-range information flow.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">LSTM encoder</head><p>The LSTM encoder is the nonlinear composition operator applied at each internal node of the recursive computation structure. Each state is a pair (h, c), where h ∈ R d h denotes the hidden state and c ∈ R d h denotes the cell state. As shown in Figure <ref type="figure" target="#fig_0">1b</ref>, the encoder combines two incoming states into a higher-level state through binary composition followed by unary refinement. The corresponding update equations are given in Figure <ref type="figure">2</ref>.</p><p>The composition stage computes gates from the two incoming hidden states and applies a forget/add/activate update. Forget gates modulate the two cell states, while input and update terms introduce new content derived from the interaction between hidden states.</p><p>The refinement stage further transforms the composed state using single-state gating and another forget/add/activate update. This stage can be stacked to increase nonlinear depth, or omitted for a leaner architecture.</p><p>The design is loosely inspired by Transformer encoder blocks, as reflected by the color correspondence in Figure <ref type="figure" target="#fig_0">1b</ref>. However, the two architectures aggregate information differently. Self-attention mixes information over a variable-size context in a single layer, whereas the LSTM encoder combines only </p><formula xml:id="formula_0">Given h ′ ∈ R 2d h , return [f 1 , f 2 , i, o] := σ Linear 4d h (h ′ ) ,<label>(1)</label></formula><formula xml:id="formula_1">u := tanh Linear d h (h ′ ) . (2) Forget, Add &amp; Activate Given {(f j , c j )} n j=1 with f j , c j ∈ R d h and i, u, o ∈ R d h , return c := i ⊙ u + n j=1 f j ⊙ c j ,<label>(3)</label></formula><formula xml:id="formula_2">h := o ⊙ tanh(c).<label>(4)</label></formula><p>One-State Gates</p><formula xml:id="formula_3">Given h ∈ R d h , return [f 1 , i, o] := σ (Linear 3d h (h)) ,<label>(5)</label></formula><formula xml:id="formula_4">u := tanh (Linear d h (h)) .<label>(6)</label></formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>State Embedding</head><p>Given x ∈ R dx , compute</p><formula xml:id="formula_5">[i, o] := σ (Linear 2d h (x)) ,<label>(7)</label></formula><formula xml:id="formula_6">u := tanh (Linear d h (x)) ,<label>(8)</label></formula><p>and return</p><formula xml:id="formula_7">c := i ⊙ u,<label>(9)</label></formula><formula xml:id="formula_8">h := o ⊙ tanh(c).<label>(10)</label></formula><p>Figure <ref type="figure">2</ref>: Definitions of the color-coded LSTM encoder modules used in Figure <ref type="figure" target="#fig_0">1</ref>.</p><formula xml:id="formula_9">Linear d (•)</formula><p>denotes a learned affine map with output dimension d, different occurrences do not share parameters.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Computational properties</head><p>We analyze parallel runtime using Brent's theorem <ref type="bibr" target="#b12">(Gustafson, 2011)</ref>. Given an algorithm's total work τ 1 and parallel depth τ N , its runtime on p processors satisfies</p><formula xml:id="formula_10">τ p = O τ N + τ 1 p .<label>(11)</label></formula><p>Intuitively, runtime is depth-limited before processor resources are saturated, and work-limited thereafter. For long sequences under a limited processor budget, this bound favors PR-LSTM, as it preserves the linear work of an RNN while reducing recurrent depth from O(T ) to O(log T ).</p><p>The same structural distinction is relevant for memory. Because PR-LSTM composes states over a balanced reduction graph rather than through all-pairs token interactions, it avoids the quadratic activation growth associated with attention-based sequence mixing.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Limitations</head><p>PR-LSTM also introduces several limitations. First, the balanced recursive structure imposes a fixed hierarchical inductive bias that may not align with the dependency structure of every sequence modeling task. Unlike attention mechanisms, which dynamically route information between arbitrary tokens, PR-LSTM aggregates information through a predetermined reduction topology. As a result, tasks with strongly sequential or order-sensitive dynamics may require the model to preserve and propagate an increasingly large set of latent possibilities throughout the recursive aggregation process.</p><p>Second, although the architecture exposes substantial parallelism, it also introduces overhead relative to strictly sequential recurrence. The recursive reduction adds internal composition operations and implementation complexity, even while reducing the parallel depth to logarithmic. Moreover, the proposed LSTM encoder uses 14 weight matrices, so its parameter count scales quadratically with the hidden dimension with a larger constant factor than the 4 matrices used in a conventional LSTM cell. Reconstructing token-level contextual states from the recursive hierarchy may also introduce additional implementation and memory-management complexity relative to standard recurrent architectures.</p><p>Finally, our empirical evaluation is limited to formal-language tasks. While these settings isolate key aspects of sequence processing and compositional reasoning, evaluating PR-LSTM on large-scale language modeling, multimodal learning, and long-context reasoning benchmarks remains future work. These results should therefore be interpreted as evidence about controlled length generalization and state-tracking behavior, rather than as direct evidence of competitiveness on open-ended language modeling.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Experiments</head><p>We evaluate PR-LSTM on the formal-language benchmark of Delétang u. a. (2023), which compares sequence models across 15 tasks: 4 regular languages (R), 4 deterministic context-free languages (DCF), and 7 context-sensitive languages (CS). Unless otherwise stated, we follow the experimental protocol and hyperparameter settings of the original study. We state all deviations from this setup in the corresponding experimental descriptions. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Main results</head><p>We first evaluate whether hierarchical nonlinear recurrence preserves the long-range state-tracking and compositional generalization capabilities typically associated with recurrent architectures. Models are trained on sequence lengths T ∼ Uniform({1, 2, . . . , 40}) and evaluated on longer sequences with T ∈ {41, 42, . . . , 500}. Following Delétang u. a. (2023), performance is measured by averaging accuracy across all test lengths, and a model is considered to successfully generalize if score ≥ 90%.</p><p>As shown in Table <ref type="table" target="#tab_1">2</ref>, PR-LSTM successfully generalizes on more tasks (6/15) than any non-memoryaugmented baseline, including LSTM (5/15), RNN (4/15), and Transformer (2/15). These results suggest that balanced hierarchical recurrence can expose substantially more parallel execution than strictly sequential recurrence while retaining state-based mechanisms that support length generalization in the evaluated formal-language setting.</p><p>At the task level, PR-LSTM solves Missing Duplicate, a task otherwise only solved by the memoryaugmented Tape RNN. This suggests that the recursive hierarchy can support at least some forms of long-range information retrieval. PR-LSTM also preserves the counting behavior required for Bucket Sort and the finite-state tracking needed for regular grammar tasks. Its main weaknesses appear on Modular Arithmetic and Solve Equation, where it generalizes substantially worse than the LSTM and RNN baselines, although it still outperforms the Transformer encoder.</p><p>Beyond generalization performance, we evaluate whether the hierarchical computation structure yields practical efficiency gains during training. Figure <ref type="figure" target="#fig_1">3</ref> compares training loss as a function of wall-clock time across six tasks, with full results provided in Appendix A. The endpoint of each curve, marked with a dot, indicates the total time required to train for 40,000 iterations.</p><p>Across most tasks, PR-LSTM reaches low training loss faster than the LSTM and Transformer encoder baselines, while also taking less total training time. The Transformer encoder follows the original experimental setup, with 5 layers, each containing one attention layer and two feed-forward layers. As a result, it is a substantially heavier baseline in this setting, which is reflected in its slower training. These results indicate that the parallelism exposed by the recursive computation structure translates into practical wall-clock gains in this benchmark setting.  A △ marks termination due to exceeding the inference-time threshold τ p ≥ 500ms, while a □ marks termination due to GPU memory exhaustion. Measurements were collected on two hardware environments: a cluster job allocation with an NVIDIA H100, 1 CPU core, and 35 GB of system memory, and a local workstation with an NVIDIA RTX 4070, 20 CPU cores, and 32 GB of system memory.</p><p>Finally, Figure <ref type="figure" target="#fig_3">4</ref> evaluates the scaling behavior described in Section 3.3. We measure average inference time and memory consumption while increasing sequence length. Results are averaged over 100 batches, each containing 1024 samples. Each curve terminates when the corresponding model either exceeds the inference-time threshold τ p ≥ 500ms, marked with a triangle, or exhausts available memory, marked with a square.</p><p>Across both the NVIDIA H100 and RTX 4070 environments, PR-LSTM exhibits substantially lower inference-time growth than the sequential LSTM baseline, consistent with its logarithmic recurrent depth. Its memory consumption grows approximately linearly with sequence length, as expected from its linear total work. In contrast, the Transformer encoder initially benefits from parallel execution, but its all-pairs attention mechanism leads to faster growth in both runtime and memory consumption. Consequently, the Transformer reaches the memory limit at shorter sequence lengths, whereas the LSTM and PR-LSTM runs terminate by exceeding the inference-time threshold.</p><p>Taken together, these results suggest that hierarchical nonlinear recurrence can preserve important recurrent computational behaviors while exposing substantially greater parallelism than strictly sequential recurrent architectures.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Ablations</head><p>We perform ablations to isolate which components of PR-LSTM contribute to its generalization behavior. In particular, we examine whether the gains are explained by increased parameter count, whether additional refinement depth improves recursive composition, and whether gated state updates are necessary for stable hierarchical recurrence. Across all variants, the balanced recursive computation graph is kept fixed, allowing us to separate the effect of the hierarchy itself from the state-processing mechanism used at each node.</p><p>Parameter count. The proposed PR-LSTM encoder has more parameters than a conventional LSTM cell, since it uses 14 hidden-dimension-scaling weight matrices instead of 4. To examine whether the observed gains are solely due to this increased parameter budget, we construct a parametermatched variant by reducing the hidden dimension by a factor of 14/4. In our experimental setup, this changes the hidden size from 256 to 137, yielding an approximate match to the parameter count of the LSTM baseline. As shown in Table <ref type="table" target="#tab_2">3</ref>, the parameter-matched PR-LSTM preserves similar generalization behavior to the full model, solving the same number of tasks and retaining the distinctive success on Missing Duplicate. This provides evidence that the recursive hierarchy contributes to these behaviors beyond the effect of increased parameter count.</p><p>Encoder depth. We next evaluate the contribution of refinement depth by comparing the baseline model against variants with 0 and 2 refining stages. As shown in Table <ref type="table" target="#tab_2">3</ref>, the 0 stage variant fails to generalize on several tasks where the deeper variants succeed, including Modular Arithmetic (Simple), Cycle Navigation, and Missing Duplicate. This suggests that additional nonlinear processing after each binary composition helps the model form useful higher-level states, rather than merely passing forward a shallow pairwise merge. However, increasing the depth beyond the baseline does not yield consistent improvements across tasks. We therefore use the baseline depth as a tradeoff between expressivity and parameter efficiency.</p><p>State-processing architecture. Finally, we test whether the LSTM-style gating mechanism is essential, or whether the recursive hierarchy alone is sufficient. We replace the LSTM-based encoder with stacked ReLU transformations, defining both composition and refinement stages as FC(h) := ReLU(Wh + b).</p><p>In this PR-RNN variant, the cell state is removed and each node carries only a hidden state vector. Binary composition concatenates the two incoming hidden states before applying the ReLU transformation, while refinement applies the same form to a single hidden state. This keeps the recursive computation graph fixed while isolating the effect of removing gated memory dynamics. As shown in Table <ref type="table" target="#tab_2">3</ref>, these variants generalize on substantially fewer tasks than their depth-matched PR-LSTM counterparts. The degradation is most pronounced on tasks requiring long-range state tracking and compositional reasoning. For example, PR-RNN variants fail to match PR-LSTM on Bucket Sort. The addition of refining stages improves performance on Missing Duplicate, but collapses performance on Modular Arithmetic (Simple). These results suggest that the recursive hierarchy benefits from an explicit gated memory state rather than hidden state transformations alone.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Conclusion</head><p>We introduced PR-LSTM, a hierarchical recurrent architecture that replaces the strictly sequential chain of LSTM updates with recursive composition over a balanced computation tree. This design exposes logarithmic parallel depth for nonlinear gated transitions. On formal-language tasks, PR-LSTM retains several important recurrent capabilities, including finite-state tracking, counting, and long-range retrieval, while improving parallel depth relative to standard sequential recurrence. These results suggest that nonlinear recurrence can remain a promising foundation for scalable sequence modeling when its computation is reorganized hierarchically.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Overview of PR-LSTM.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: Training dynamics across six tasks. Training loss (y-axis) as a function of wall-clock training time (x-axis), with all runs trained for 40,000 iterations on a cluster job allocation with an NVIDIA H100, 1 CPU core, and 35 GB of system memory. Endpoint markers show completion times for this fixed training budget, highlighting relative training speed.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><figDesc>Local workstation with NVIDIA RTX 4070.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Scaling behavior of inference time and memory consumption with increasing sequence length. Colors follow Figure 3. Results are averaged over 100 batches, each containing 1024 samples.A △ marks termination due to exceeding the inference-time threshold τ p ≥ 500ms, while a □ marks termination due to GPU memory exhaustion. Measurements were collected on two hardware environments: a cluster job allocation with an NVIDIA H100, 1 CPU core, and 35 GB of system memory, and a local workstation with an NVIDIA RTX 4070, 20 CPU cores, and 32 GB of system memory.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Growth rates of parallel computation time.We consider input length T ∈ N + and number of available processors p ∈ N + .</figDesc><table><row><cell cols="4">Model RNN PR-LSTM Transformer</cell></row><row><cell>O(τ p )</cell><cell>T</cell><cell>log T + T p</cell><cell>1 + T 2 p</cell></row><row><cell cols="4">a fixed number of states at a time and therefore aggregates sequence-level information recursively</cell></row><row><cell>through the computation tree. 1</cell><cell></cell><cell></cell><cell></cell></row><row><cell>Two-State Gates</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Main Results. Score is accuracy averaged over test lengths T ∈ {41, 42, . . . , 500}, maximized over 10 seeds. Generalization is successful if score ≥ 90%. Baseline results from (Delétang u. a., 2023), we report new results for PR-LSTM. Grey shading highlights our method. SRNN denotes Stack-RNN, TRNN denotes Tape-RNN, and Transformer refers to the encoder-only Transformer baseline.</figDesc><table><row><cell>Level</cell><cell>Task</cell><cell cols="6">Score (%) RNN SRNN TRNN Transformer LSTM PR-LSTM</cell></row><row><cell></cell><cell>Even Pairs</cell><cell>100</cell><cell>100</cell><cell>100</cell><cell>96.4</cell><cell>100</cell><cell>100</cell></row><row><cell>R</cell><cell>Modular Arithmetic (Simple)</cell><cell>100</cell><cell>100</cell><cell>100</cell><cell>24.2</cell><cell>100</cell><cell>99.7</cell></row><row><cell></cell><cell>Parity Check</cell><cell>100</cell><cell>100</cell><cell>100</cell><cell>52.0</cell><cell>100</cell><cell>100</cell></row><row><cell></cell><cell>Cycle Navigation</cell><cell>100</cell><cell>100</cell><cell>100</cell><cell>61.9</cell><cell>100</cell><cell>100</cell></row><row><cell></cell><cell>Stack Manipulation</cell><cell>56.0</cell><cell>100</cell><cell>100</cell><cell>57.5</cell><cell>59.1</cell><cell>56.3</cell></row><row><cell>DCF</cell><cell>Reverse String Modular Arithmetic</cell><cell>62.0 41.3</cell><cell>100 96.1</cell><cell>100 95.4</cell><cell>62.3 32.5</cell><cell>60.9 59.2</cell><cell>55.9 36.4</cell></row><row><cell></cell><cell>Solve Equation</cell><cell>51.0</cell><cell>56.2</cell><cell>64.4</cell><cell>25.7</cell><cell>67.8</cell><cell>33.7</cell></row><row><cell></cell><cell>Duplicate String</cell><cell>50.3</cell><cell>52.8</cell><cell>100</cell><cell>52.8</cell><cell>57.6</cell><cell>54.7</cell></row><row><cell>CS</cell><cell>Missing Duplicate Odds First</cell><cell>52.3 51.0</cell><cell>55.2 51.9</cell><cell>100 100</cell><cell>56.4 52.8</cell><cell>54.3 55.6</cell><cell>100 55.0</cell></row><row><cell></cell><cell>Binary Addition</cell><cell>50.3</cell><cell>52.7</cell><cell>100</cell><cell>54.3</cell><cell>55.5</cell><cell>51.8</cell></row><row><cell></cell><cell cols="2">Binary Multiplication 50.0</cell><cell>52.7</cell><cell>58.5</cell><cell>52.2</cell><cell>53.1</cell><cell>52.9</cell></row><row><cell></cell><cell>Compute Sqrt</cell><cell>54.3</cell><cell>56.5</cell><cell>57.8</cell><cell>52.4</cell><cell>57.5</cell><cell>56.8</cell></row><row><cell></cell><cell>Bucket Sort</cell><cell>27.9</cell><cell>78.1</cell><cell>70.7</cell><cell>91.9</cell><cell>99.3</cell><cell>99.4</cell></row><row><cell></cell><cell>Tasks Solved</cell><cell>4</cell><cell>7</cell><cell>11</cell><cell>2</cell><cell>5</cell><cell>6</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Ablation Results. Score denotes the accuracy averaged over test lengths T ∈ {41, 42, . . . , 500}. Generalization is considered successful if score ≥ 90%. Our main architecture is shaded. The number of refining stages is denoted as R.</figDesc><table><row><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Score (%)</cell><cell></cell><cell></cell></row><row><cell>Level</cell><cell>Task</cell><cell>Parameter Matched</cell><cell></cell><cell cols="3">Processing Depth</cell><cell></cell></row><row><cell></cell><cell></cell><cell>PR-LSTM</cell><cell></cell><cell>PR-LSTM</cell><cell></cell><cell cols="2">PR-RNN</cell></row><row><cell></cell><cell></cell><cell>d h = 137</cell><cell>0R</cell><cell>1R</cell><cell>2R</cell><cell>0R</cell><cell>1R</cell><cell>2R</cell></row><row><cell></cell><cell>Even Pairs</cell><cell>100</cell><cell cols="6">100 100 100 100 100 100</cell></row><row><cell>R</cell><cell>Modular Arithmetic (Simple)</cell><cell>98.3</cell><cell cols="6">80.2 99.5 96.3 96.7 20.1 20.0</cell></row><row><cell></cell><cell>Parity Check</cell><cell>100</cell><cell cols="6">100 100 100 100 95.4 88.0</cell></row><row><cell></cell><cell>Cycle Navigation</cell><cell>97.4</cell><cell cols="6">48.4 94.4 100 100 99.9 100</cell></row><row><cell></cell><cell>Stack Manipulation</cell><cell>55.5</cell><cell cols="6">54.4 55.6 55.8 51.9 52.1 50.2</cell></row><row><cell>DCF</cell><cell>Reverse String Modular Arithmetic</cell><cell>54.7 35.8</cell><cell cols="6">55.9 55.5 54.8 54.9 50.1 50.0 33.0 35.6 36.7 22.0 25.1 25.3</cell></row><row><cell></cell><cell>Solve Equation</cell><cell>34.8</cell><cell cols="6">22.8 32.9 32.1 22.2 20.0 19.9</cell></row><row><cell></cell><cell>Duplicate String</cell><cell>52.9</cell><cell cols="6">53.4 53.5 54.0 50.9 51.1 50.1</cell></row><row><cell>CS</cell><cell>Missing Duplicate Odds First</cell><cell>100 53.4</cell><cell cols="6">54.0 100 100 52.8 99.8 97.6 53.5 54.3 54.2 51.1 50.7 50.0</cell></row><row><cell></cell><cell>Binary Addition</cell><cell>51.7</cell><cell cols="6">50.8 51.2 51.9 48.9 48.4 48.0</cell></row><row><cell></cell><cell>Binary Multiplication</cell><cell>52.6</cell><cell cols="6">51.8 52.2 52.2 49.9 46.7 49.7</cell></row><row><cell></cell><cell>Compute Sqrt</cell><cell>55.7</cell><cell cols="6">56.2 56.8 57.0 53.4 50.2 50.2</cell></row><row><cell></cell><cell>Bucket Sort</cell><cell>99.4</cell><cell cols="6">99.2 98.3 99.5 29.8 68.7 85.2</cell></row><row><cell></cell><cell>Tasks Solved</cell><cell>6</cell><cell>3</cell><cell>6</cell><cell>6</cell><cell>4</cell><cell>4</cell><cell>3</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>Preprint.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_1"><p>This work focuses on the two-input configuration. More generally, the encoder can be defined for larger fixed arities, yielding recursive computation trees with higher branching factors.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0" /><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 :</head><label>5</label><figDesc>Training dynamics across all fifteen tasks. Training loss (y-axis) as a function of wallclock training time (x-axis), with all runs trained for 40,000 iterations on a job allocation with an NVIDIA H100, 1 CPU core, and 35 GB of system memory.</figDesc></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Maximilian ; P</forename><surname>Beck</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Öppel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Korbinian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Markus</forename><forename type="middle">;</forename><surname>Spanring</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><forename type="middle">;</forename><surname>Auer</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Prudnikova</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Oleksandra</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kopp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Michael</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Klambauer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Günter</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Brandstetter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Johannes</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hochreiter</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2405.04517" />
+		<title level="m">Sepp: xLSTM: Extended Long Short-Term Memory. 2024</title>
+		<imprint/>
+	</monogr>
+	<note>Beck u. a. 2024</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Learning Phrase Representations using RNN Encoder-Decoder for Statistical Machine Translation</title>
+		<author>
+			<persName><forename type="first">;</forename><surname>Blelloch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guy</forename><forename type="middle">E</forename><surname>Blelloch</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Kyunghyun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bart</forename><surname>Merrienboer</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Van ; Gulcehre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Caglar</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bahdanau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Dzmitry</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bougares</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Fethi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Schwenk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Holger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoshua</forename><surname>Bengio</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1406.1078" />
+		<imprint>
+			<date type="published" when="1990-11">1990. November 1990. 2014. 2014</date>
+		</imprint>
+		<respStmt>
+			<orgName>Prefix Sums and Their Applications / School of Computer Science, Carnegie Mellon University</orgName>
+		</respStmt>
+	</monogr>
+	<note>CMU-CS-90-190)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Rethinking attention with performers</title>
+		<author>
+			<persName><forename type="first">Krzysztof</forename><forename type="middle">;</forename><surname>Choromanski</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Likhosherstov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Valerii</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">;</forename><surname>Dohan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Xingyou</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Gane</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Andreea</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tamas</forename><forename type="middle">;</forename><surname>Sarlos</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hawkins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Peter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jared</forename><forename type="middle">;</forename><surname>Davis</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Mohiuddin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Afroz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukasz</forename><forename type="middle">U A</forename><surname>Kaiser</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2009.14794</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+	<note>Choromanski u. a. 2020</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">ParaRNN: Unlocking Parallel Training of Nonlinear RNNs for Large Language Models</title>
+		<author>
+			<persName><forename type="first">Federico</forename><forename type="middle">;</forename><surname>Danieli</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rodriguez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Pau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Miguel</forename><forename type="middle">;</forename><surname>Sarabia</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Suau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Xavier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luca</forename><surname>Zappella</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2510.21450" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note>Danieli u. a. 2025</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Transformers are SSMs: generalized models and efficient algorithms through structured state space duality</title>
+		<author>
+			<persName><forename type="first">;</forename><surname>Dao Und Gu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Dao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Tri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Albert</forename><surname>Gu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 41st International Conference on Machine Learning</title>
+		<meeting>the 41st International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2024">2024. 2024</date>
+		</imprint>
+	</monogr>
+	<note>ICML&apos;24</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Del Étang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Grégoire</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ruoss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Anian</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Grau-Moya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Jordi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><forename type="middle">;</forename><surname>Genewein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><forename type="middle">K</forename><surname>Wenliang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Catt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Elliot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><forename type="middle">;</forename><surname>Cundy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marcus</forename><forename type="middle">;</forename><surname>Hutter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shane</forename><forename type="middle">;</forename><surname>Legg</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+	<note>Delétang u. a. 2023</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<author>
+			<persName><forename type="first">Joel</forename><forename type="middle">;</forename><surname>Veness</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pedro</forename><forename type="middle">A</forename><surname>Ortega</surname></persName>
+		</author>
+		<title level="m">11th International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note>Neural Networks and the Chomsky Hierarchy</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Towards Scalable and Stable Parallelization of Nonlinear RNNs</title>
+		<author>
+			<persName><forename type="first">Xavier</forename><forename type="middle">;</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">;</forename><surname>Warrington</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jimmy</forename><forename type="middle">T</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Scott</forename><surname>Linderman</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=hBCxxVQDBw" />
+	</analytic>
+	<monogr>
+		<title level="m">The Thirty-eighth Annual Conference on Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>Gonzalez u. a. 2024</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">;</forename><surname>Gu Und Dao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Albert</forename><forename type="middle">;</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tri</forename><surname>Dao</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2312.00752" />
+		<title level="m">Mamba: Linear-Time Sequence Modeling with Selective State Spaces. 2024</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Albert</forename><forename type="middle">;</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karan</forename><forename type="middle">;</forename><surname>Goel</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+	<note>Gu u. a. 2022</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Efficiently Modeling Long Sequences with Structured State Spaces</title>
+		<author>
+			<persName><forename type="first">R É</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<biblScope unit="page">2022</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Diagonal state spaces are as effective as structured state spaces</title>
+		<author>
+			<persName><forename type="first">Ankit</forename><forename type="middle">;</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Albert</forename><forename type="middle">;</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Berant</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 36th International Conference on Neural Information Processing Systems</title>
+		<meeting>the 36th International Conference on Neural Information Processing Systems<address><addrLine>Red Hook, NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Curran Associates Inc</publisher>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note>Gupta u. a. 2022</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Franc ¸ois: Transformers are RNNs: fast autoregressive transformers with linear attention</title>
+		<author>
+			<persName><forename type="first">;</forename><surname>Gustafson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">L</forename><surname>Gustafson</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hochreiter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Sepp</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Schmidhuber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Jürgen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Angelos</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Vyas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Apoorv</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Pappas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Nikolaos</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Fleuret</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/978-0-387-09766-4_80</idno>
+		<ptr target="https://doi.org/10.1007/978-0-387-09766-4_80" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 37th International Conference on Machine Learning</title>
+		<editor>
+			<persName><forename type="first">David</forename><surname>Padua</surname></persName>
+		</editor>
+		<meeting>the 37th International Conference on Machine Learning<address><addrLine>Boston, MA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Springer US</publisher>
+			<date type="published" when="1997">2011. 2011. 1997</date>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="page" from="1735" to="1780" />
+		</imprint>
+	</monogr>
+	<note>Katharopoulos u. a. 2020 KATHAROPOULOS Long Short-Term Memory Encyclopedia of Parallel Computing JMLR.org, 2020 (ICML&apos;20</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Parallelizing non-linear sequential models over the sequence length</title>
+		<author>
+			<persName><forename type="first">Yi</forename><forename type="middle">H</forename><surname>Lim</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Qi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joshua</forename><forename type="middle">;</forename><surname>Selfridge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><forename type="middle">F</forename><surname>Kasim</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=E34AlVLN0v" />
+	</analytic>
+	<monogr>
+		<title level="m">The Twelfth International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>Lim u. a. 2024</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">The illusion of state in state-space models</title>
+		<author>
+			<persName><forename type="first">William</forename><forename type="middle">;</forename><surname>Merrill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jackson</forename><forename type="middle">;</forename><surname>Petty</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Sabharwal</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 41st International Conference on Machine Learning</title>
+		<meeting>the 41st International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>Merrill u. a. 2024 ICML&apos;24</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">The Parallelism Tradeoff: Limitations of Log-Precision Transformers</title>
+		<author>
+			<persName><forename type="first">;</forename><surname>Merrill Und Sabharwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><forename type="middle">;</forename><surname>Merrill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashish</forename><forename type="middle">;</forename><surname>Sabharwal</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ming</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Shaozu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Ruixiang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Zhen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Yuanzhe</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Yangqiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huamin</forename><surname>Qu</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1710.10777" />
+	</analytic>
+	<monogr>
+		<title level="j">Transactions of the Association for Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="page" from="531" to="545" />
+			<date type="published" when="2017">2023. 2023. Ming u. a. 2017. 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">RWKV: Reinventing RNNs for the Transformer Era</title>
+		<author>
+			<persName><forename type="first">Bo</forename><forename type="middle">;</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><forename type="middle">;</forename><surname>Alcaide</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quentin</forename><forename type="middle">;</forename><surname>Anthony</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Albalak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">; Arcad-Inho</forename><surname>Alon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Samuel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stella</forename><forename type="middle">;</forename><surname>Biderman</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Huanqi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Xin</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Michael</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matteo</forename><forename type="middle">;</forename><surname>Grella</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Gv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kranthi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Xuzheng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Haowen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Jiaju</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kazienko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Przemyslaw</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jan</forename><forename type="middle">;</forename><surname>Kocon</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Jiaming</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Koptyra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Bartlomiej</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hayden</forename><forename type="middle">;</forename><surname>Lau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Krishna</forename><surname>Mantri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ferdinand</forename><forename type="middle">;</forename><surname>Mom</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Saito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Atsushi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Guangyu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Xiangru</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Bolun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Johan</forename><forename type="middle">S</forename><surname>Wind</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stanislaw</forename><forename type="middle">;</forename><surname>Wozniak</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Ruichong</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Zhenyuan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Qihang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Qinghua</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Jian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui-Jie</forename><surname>Zhu</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2305.13048" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note>Peng u. a. 2023</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Michael</forename><forename type="middle">;</forename><surname>Poli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefano</forename><forename type="middle">;</forename><surname>Massaroli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><forename type="middle">;</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">Y</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Dao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Tri</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Baccus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Stephen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Yoshua</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefano</forename><forename type="middle">;</forename><surname>Ermon</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+	<note>Poli u. a. 2023</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<author>
+			<persName><forename type="first">R É</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2302.10866" />
+		<title level="m">Hyena Hierarchy: Towards Larger Convolutional Language Models. 2023</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Simplified State Space Layers for Sequence Modeling</title>
+		<author>
+			<persName><forename type="first">Jimmy</forename><forename type="middle">T</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">;</forename><surname>Warrington</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Scott</forename><surname>Linderman</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=Ai8Hw3AXqks" />
+	</analytic>
+	<monogr>
+		<title level="m">The Eleventh International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note>Smith u. a. 2023</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Parsing natural scenes and natural language with recursive neural networks</title>
+		<author>
+			<persName><forename type="first">Richard</forename><forename type="middle">;</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cliff</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Chiung-Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">Y</forename><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 28th International Conference on International Conference on Machine Learning</title>
+		<meeting>the 28th International Conference on International Conference on Machine Learning<address><addrLine>Madison, WI, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Omnipress</publisher>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="page" from="129" to="136" />
+		</imprint>
+	</monogr>
+	<note>Socher u. a. 2011</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">LSTMVis: A Tool for Visual Analysis of Hidden State Dynamics in Recurrent Neural Networks</title>
+		<author>
+			<persName><forename type="first">Hendrik</forename><forename type="middle">;</forename><surname>Strobelt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><forename type="middle">;</forename><surname>Gehrmann</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Pfister</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Hanspeter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><forename type="middle">M</forename><surname>Rush</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1606.07461" />
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note>Strobelt u. a. 2017</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">Retentive Network: A Successor to Transformer for Large Language Models</title>
+		<author>
+			<persName><forename type="first">Yutao</forename><forename type="middle">;</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><forename type="middle">;</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Shaohan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Shuming</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Yuqing</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Jilong</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Jianyong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Furu</forename><surname>Wei</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2307.08621" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note>Sun u. a. 2023</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Improved Semantic Representations From Tree-Structured Long Short-Term Memory Networks</title>
+		<author>
+			<persName><forename type="first">Kai</forename><forename type="middle">S</forename><surname>Tai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><forename type="middle">;</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1503.00075" />
+		<imprint>
+			<date type="published" when="2015">2015. 2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">Attention is All you Need</title>
+		<author>
+			<persName><forename type="first">Ashish</forename><forename type="middle">;</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><forename type="middle">;</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niki</forename><forename type="middle">;</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><forename type="middle">;</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Llion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aidan</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ł</forename><forename type="middle">U</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Illia</forename><surname>Polosukhin</surname></persName>
+		</author>
+		<editor>GUYON, I.</editor>
+		<imprint/>
+	</monogr>
+	<note>Vaswani u. a. 2017</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">U</forename><forename type="middle">V</forename><surname>Luxburg</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bengio</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wallach</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">R</forename><surname>Fergus</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">S</forename><surname>Vishwanathan</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<author>
+			<persName><forename type="first">R</forename><surname>Garnett</surname></persName>
+		</author>
+		<ptr target="https://proceedings.neurips.cc/paper_files/paper/2017/file/3" />
+		<title level="m">Advances in Neural Information Processing Systems Bd</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+	<note>f5ee243547dee91fbd053c1c4a845aa-Paper.pdf</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

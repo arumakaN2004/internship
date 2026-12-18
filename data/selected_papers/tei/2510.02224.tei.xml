@@ -1,0 +1,627 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Efficiently Generating Correlated Sample Paths from Multi-step Time Series Foundation Models</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Ethan</forename><surname>Baron</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">New York University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Boris</forename><surname>Oreshkin</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">New York University &amp; Amazon</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Ruijun</forename><surname>Ma</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">New York University &amp; Amazon</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Hanyu</forename><surname>Zhang</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">New York University &amp; Amazon</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Kari</forename><surname>Torkkola</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">New York University &amp; Amazon</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Michael</forename><forename type="middle">W</forename><surname>Mahoney</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">New York University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Andrew</forename><surname>Gordon</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">New York University &amp; Amazon</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Tatiana</forename><surname>Konstantinova Amazon</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">New York University &amp; Amazon</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Efficiently Generating Correlated Sample Paths from Multi-step Time Series Foundation Models</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">57807DEFBDA649371C9C7B31E4C9365B</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:54+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Many time series applications require access to multi-step forecast trajectories in the form of sample paths. Recently, time series foundation models have leveraged multi-step lookahead predictions to improve the quality and efficiency of multi-step forecasts. However, these models only predict independent marginal distributions for each time step, rather than a full joint predictive distribution. To generate forecast sample paths with realistic correlation structures, one typically resorts to autoregressive sampling, which can be extremely expensive. In this paper, we present a copula-based approach to efficiently generate accurate, correlated sample paths from existing multi-step time series foundation models in one forward pass. Our copula-based approach generates correlated sample paths orders of magnitude faster than autoregressive sampling, and it yields improved sample path quality by mitigating the snowballing error phenomenon.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>In recent years, time series foundation models (TSFMs) have received significant attention, in some cases outperforming statistical and deep learning methods on some public time series forecasting benchmarks. One common characteristic of top-performing TSFMs, including TimesFM <ref type="bibr" target="#b6">[Das et al., 2024]</ref>, <ref type="bibr">Chronos-Bolt [Ansari et al., 2024]</ref>, and TiRex <ref type="bibr" target="#b2">[Auer et al., 2025]</ref>, is their ability to make multi-step predictions in a single forward pass. That is, given an input time series x 1:T , these multi-step models produce probabilistic forecasts p θ (x T +i | x 1:T ) simultaneously for multiple future horizons i = 1, 2, . . . , H. This feature has allowed recent TSFMs to make improved predictions over longer horizons, and it has increased the efficiency of both training and inference.</p><p>Multi-step TSFMs produce marginal predictive distributions p θ (x T +i | x 1:T ), rather than a full joint predictive distribution p(x T +1 : T +H | x 1:T ). This is an important limitation because in many practical scenarios, having access to a full joint distribution is crucial <ref type="bibr" target="#b14">[Wen et al., 2021]</ref>. For instance, a joint predictive distribution allows practitioners to estimate conditional probabilities, such as p(x T +4 | x T +2 &gt; c), and to estimate statistics over arbitrary aggregation windows, such as the 90th percentile estimate q 90 (x T +5 + x T +6 + x T +7 ). Joint distributions can also be represented implicitly via sample paths -possible forecast trajectories x T +i : T +K drawn from the predictive distribution. These sample paths are used as inputs in diverse downstream applications such as supply chain management <ref type="bibr" target="#b10">[Madeka et al., 2018]</ref>, reinforcement learning <ref type="bibr" target="#b11">[Moerland et al., 2023]</ref>, learning dynamic systems <ref type="bibr" target="#b8">[Hewing et al., 2020]</ref>, and energy systems <ref type="bibr" target="#b15">[Zhang et al., 2025]</ref>.</p><p>There are several possible approaches to extract a joint predictive distribution from multi-step TSFMs.</p><p>A naive approach is to use an independence assumption and set</p><p>* Work completed while at Amazon. Correspondence to eb4727@nyu.edu. NeurIPS 2025 Workshop on Recent Advances in Time Series Foundation Models (BERT 2 S).</p><p><ref type="url" target="https://arxiv.org/abs/2510.02224v1">arXiv:2510.02224v1 [cs.LG] 2 Oct 2025</ref> 0 10 20 30 40 Time 2 4 6 8 Naive (0.1 seconds) 0 10 20 30 40 Time Autoregressive (10.8 seconds) 0 10 20 30 40 Time</p><p>Ours -Copula (0.1 seconds)</p><p>Figure <ref type="figure">1</ref>: Mechanisms for generating sample paths from multi-step time series models. 100 sample paths are shown for each method, with three randomly-selected sample paths highlighted. The naive approach generates sample paths in O(1) time but produces jagged trajectories with unrealistic correlation structures. Autoregressive sampling produces smooth correlated trajectories, but takes O(N • H) forward passes, which can be prohibitive, and can result in snowballing errors. Our copula-based approach provides realistic correlated sample paths in O(1) time.</p><formula xml:id="formula_0">p(x T +1 : T +H | x 1:T ) = H i=1 p θ (x T +i | x 1:T ).</formula><p>This approach can be implemented efficiently as it requires only single forward pass of a TSFM. However, the independence assumption is problematic in time series forecasting, where x T +i typically has significant correlation with previous times. For example, if x T +1 is relatively high, we would expect x T +2 to also be relatively high. Since the naive approach does not account for these correlations, it results in highly unrealistic sample paths.</p><p>Alternatively, one could use an autoregressive sampling strategy by repeatedly sampling one step from the marginal predictive distribution: first sample xT +1 ∼ p θ (x T +1 |x 1:T ), then xT +2 ∼ p θ (x T +2 |x 1:T , xT +1 ), and so on. This autoregressive approach allows one to generate realistic sample paths with appropriate correlation structures, but is prohibitively expensive at scale: to generate N sample paths for a horizon length H we must perform O(N • H) forward passes of the model. It remains unclear how to efficiently produce realistic sample path forecasts with TSFMs.</p><p>In this paper, we present a method to generate realistic correlated sample paths from multi-step time series models in one forward pass. Our method is based on a copula decomposition of the joint predictive distribution, allowing us to leverage the accurate marginal predictive distributions of TSFMs and focus our efforts on learning a realistic correlation structure.</p><p>The sample paths generated with our method are competitive in quality to those generated autoregressively, but they are obtained significantly more cheaply (see Figure <ref type="figure">1</ref>). In fact, we find that the copula-based sample paths are often more accurate than autoregressive sampling, achieved by mitigating the snowballing error phenomenon <ref type="bibr" target="#b3">[Bachmann and Nagarajan, 2024]</ref>. Our copula-based approach allows time series practitioners to capitalize on advances in multi-step TSFMs for a wider variety of important use cases, greatly increasing the impact of TSFMs in practice.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Decomposing joint predictive distributions with copulas</head><p>The core idea of our approach leverages the fact that any joint distribution can be factored into a set of marginal distributions and a copula function controlling the correlation structure. Formally, consider a collection of random variables X 1 , . . . , X H with marginal CDFs F 1 , . . . , F H , such that F i (x) = p(X i ≤ x). Then, by Sklar's Theorem <ref type="bibr">[Sklar, 1959]</ref>, there exists a copula</p><formula xml:id="formula_1">C : [0, 1] H → [0, 1] such that p(X 1 ≤ x 1 , . . . , X H ≤ x H ) = C(F 1 (x 1 ), . . . , F d (x H )).</formula><p>Intuitively, the copula allows us to decompose the joint distribution of the random variables, modeling their correlation structure in quantile space while separately modeling their marginal distributions via F i . This copula decomposition is particularly compelling for multi-step time series forecasting. We already have access to high-quality marginal distributions F i obtained from multi-step TSFMs, so all that remains is to model the correlation structure via a copula C. Moreover, time series have somewhat predictable correlation structures, such as autocorrelation, which we leverage to obtain a simple yet effective parameterization for the copula. Several prior works <ref type="bibr" target="#b13">[Wen and Torkkola, 2019</ref><ref type="bibr" target="#b7">, Drouin et al., 2022</ref><ref type="bibr" target="#b1">, Ashok et al., 2024]</ref> use copulas for effective multivariate time series forecasting, whereas our focus is specifically on multi-step forecasting for univariate time series with TSFMs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">A copula-based approach for sample path generation</head><p>We propose a copula-based approach to efficiently generate correlated sample paths from multi-step TSFMs. Specifically, we use a TSFM to construct high-quality marginal predictive distributions for Switching from autoregressive sampling to our copula-based approach yields high-quality sample paths with realistic correlation structures, and significant improvements in CRPS for longer forecast horizons. Here, we plot the CRPS term at each horizon separately, rather than the cumulative sum.</p><p>each time step, and augment these marginals with a copula to impose a realistic correlation structure.</p><p>To generate sample paths with this approach, we first sample vectors of correlated quantiles from the copula and then map these quantiles to the time series space with the marginal predictive distributions.</p><p>For the correlation structure, we use a Gaussian copula. Formally, we have</p><formula xml:id="formula_2">C(F 1 (x 1 ), . . . , F d (x H )) = Φ Σ Φ -1 (F 1 (x 1 )), . . . , Φ -1 (F H (x H ))</formula><p>where Φ -1 is the inverse CDF of the standard normal distribution and Φ Σ is the joint CDF of the multivariate normal distribution with mean 0 and covariance matrix Σ. In this work, we parameterize Σ as a symmetric Toeplitz matrix with a simple AR(1) correlation structure, such that Σ ij = ρ |i-j| . This parameterization reflects the autocorrelation structure common in time series. We obtain the parameter ρ by computing the empirical autocorrelation coefficient for each series, Corr(x 1:T -1 , x 2:T ). In Appendix B, we consider instead learning the parameterization of Σ using a pre-trained lightweight neural network. We find that pre-trained neural networks can predict copula parameterizations that further improve the qualify of sample paths, opening a promising direction for further research.</p><p>Note that the TSFMs we consider in this paper do not provide full marginal predictive distributions F i , instead summarizing their marginal predictions to a pre-defined set of quantile knots such as Q = {0.1, 0.2, . . . , 0.9}. To convert these predictions to full marginal distributions, we adopt the incremental quantile function approach from <ref type="bibr" target="#b12">Park et al. [2022]</ref>. Specifically, we fit a full marginal CDF by linearly interpolating between the predicted quantile knots and using exponential decay extrapolation beyond the minimum/maximum knots. We set the decay towards 0 on the left as we exclusively consider non-negative time series in this paper, but this can be adapted for other settings. See Appendix C for an illustrative example.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Evaluating multi-step predictions via sample paths</head><p>To evaluate joint predictive distributions, we must capture both the accuracy of the marginal predictive distributions and the realism of the correlation structure across time steps. As is standard, we use the continuous ranked probability score (CRPS) to evaluate the marginal distributions. The CRPS for a joint predictive distribution p and observed vector x ∈ R H is defined as:</p><formula xml:id="formula_3">CRPS(p, x) = H i=1 E y∼p [|x i -y i |] - 1 2 E y,z∼p [|y i -z i |]</formula><p>To evaluate the correlation structure of the joint predictive, we use the variogram score (VS):</p><formula xml:id="formula_4">VS(p, x) = H i=1 H j=1 |x i -x j | 0.5 -E y∼p |y i -y j | 0.5 2</formula><p>Realistic multi-step predictions must achieve low scores on both CRPS and VS <ref type="bibr" target="#b16">[Ziel and Berk, 2019]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Efficiently generating sample paths with multi-step forecasting models</head><p>We generate 10 sample paths with each approach for time series in the M1, M3, M4, and Tourism collections from the Monash repository <ref type="bibr" target="#b7">[Godahewa et al., 2021]</ref>. These datasets include diverse domains, granularities, and forecast horizons. See Table <ref type="table">A1</ref> for more details on these datasets. To show that our copula-based approach can be effectively applied to a variety of backbone models, we evaluate performance using several TSFMs with varying architectures: the decoder-only transformer TimesFM <ref type="bibr" target="#b6">[Das et al., 2024]</ref>, the encoder-decoder transformer Chronos-Bolt Tiny <ref type="bibr" target="#b0">[Ansari et al., 2024]</ref>, and the xLSTM-based TiRex <ref type="bibr" target="#b2">[Auer et al., 2025]</ref>. While M4 data was included in TimesFM's training corpus, this does not affect our conclusions as we primarily contrast copula-based and autoregressive sampling for a given TSFM backbone.</p><p>In Figure <ref type="figure" target="#fig_0">2</ref>, we show the percent improvement in quality for the copula-based sample baths compared to those generated via autoregressive sampling for the M4 Daily dataset; we show similar patterns hold across other datasets in Appendix A. The copula-based methods produce sample paths with comparable or improved correlation structures compared to autoregressive sampling, as measured by VS. This finding confirms that our simple copula parameterization effectively captures the correlation structures prevalent in time series.</p><p>More surprisingly, the copula-based methods also improve the quality of the marginal predictive distributions, as measured by CRPS. We attribute this to the snowballing error phenomenon: biases appearing early in generation can amplify biases later on in the forecast horizon. This snowballing error phenomenon is one main argument in favor of multi-token prediction objectives in language modeling <ref type="bibr" target="#b3">[Bachmann and Nagarajan, 2024]</ref>.</p><p>In Figure <ref type="figure" target="#fig_1">3</ref>, we contrast autoregressive and copula-based sample paths for an input time series with an approximately linear increasing trend. The autoregressively-generated sample paths frequently deviate from the approximately linear trend of the input time series, such as failing to continue the monotonically increasing pattern, or introducing sudden exponential growth, a result of snowballing errors. In contrast, the copula-generated sample paths realistically approximate the true trajectory.</p><p>Lastly, recall that generating sample paths via autoregressive sampling takes O(N • H) time, whereas the copula-based approach allows us to generate arbitrarily-many sample paths in O(1) time. Unsurprisingly, we therefore observe that the speed of the copula-based methods is orders of magnitude faster than the autoregressive sampling approach. For example, for the M4 Daily dataset, copula-based sampling yielded speedups of 3.7x, 72.4x, and 100.4x for Chronos-Bolt, TiRex, and TimesFM respectively. Crucially, this speedup allows practitioners to adopt our approach for multistep sample path generation in large-scale production settings. For example, generating correlated sample paths for many time series with <ref type="bibr">TabPFN-TS [Hoo et al., 2025]</ref> would be prohibitively slow using autoregressive sampling, but becomes practical with our method.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>We present a copula-based technique to generate high-quality sample paths from multi-step TSFMs in one forward pass. We verify that our method produces realistic correlation structures and can even improve the accuracy of marginal predictive distributions compared to autoregressive sampling, at a fraction of the computational cost. This technique has potential to greatly accelerate the impact of TSFMs by extending their powerful capabilities to settings requiring joint predictive distributions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Full results for all datasets</head><p>In Figure <ref type="figure" target="#fig_2">A1</ref>, we contrast the quality of copula-based sample paths to those generated via autoregressive sampling for the M4 Daily dataset, while we show full results for other datasets in Figures <ref type="figure" target="#fig_0">A2</ref> and <ref type="figure" target="#fig_1">A3</ref>. The copula-based methods generally produce sample paths with comparable or improved correlation structures compared to autoregressive sampling, as measured by VS. The copula-based methods also frequently improve upon the marginal predictive distributions from autoregressive sampling, as measured by CRPS. The properties of these datasets are summarized in Table <ref type="table">A1</ref>. Table A1: Summary of dataset properties. Frequency Seasonality Horizon Series Min Length Max Length M1 Monthly 12 18 617 48 150 Quarterly 4 8 203 18 114 Yearly 1 6 181 15 58 M3 Other 1 8 174 71 104 Monthly 12 18 1428 66 144 Quarterly 4 8 756 24 72 Yearly 1 6 645 20 47 M4 Hourly 24 48 414 748 1008 Daily 7 14 4227 107 9933 Weekly 52 13 359 93 2610 Monthly 12 18 48000 60 2812 Quarterly 4 8 24000 24 874 Yearly 1 6 23000 19 841 Tourism Monthly 12 24 366 91 333 Quarterly 4 8 427 30 130 Yearly 1 4 518 11 47 0.65 0.70 0.75 0.80 0.65 0.70 0.75 0.80 0.85 0.6 0.7 0.8 0.9 0.65 0.70 0.5 0.6 0.7 0.8 0.7 0.8 0.9 0.7 0.8 0.9 0.4 0.5 0.6 0.7 0.8 0.4 0.5 0.6 0.7 0.8 0.5 0.6 0.7 0.8 0.35 0.40 0.45 0.50 0.55 0.5 0.6 0.7 0.8 0.9 1 10 100 1000 0.72 0.76 0.80 0.84 1 10 100 1000 0.75 0.80 0.85 0.90 0.95 1 10 100 1000 0.80 0.85 0.90 0.95 Sampling Time (s) CRPS ( ) M1 Monthly M1 Quarterly M1 Yearly M3 Monthly M3 Other M3 Quarterly M3 Yearly M4 Hourly M4 Monthly M4 Quarterly M4 Weekly M4 Yearly Tourism Monthly Tourism Quarterly Tourism Yearly Method Naive Autoregressive Copula Model Chronos-Bolt TiRex TimesFM Figure A2: Median CRPS results for other datasets. The copula approach yields sample paths with comparable or higher quality than autoregressive sampling but is significantly faster. 0.6 0.7 0.8 0.9 0.45 0.50 0.55 0.60 0.14 0.15 0.16 0.17 0.6 0.7 0.8 0.1 0.2 0.3 0.4 0.6 0.8 1.0 1.2 0.20 0.25 0.30 0.35 0.50 0.75 1.00 1.25 0.4 0.6 0.8 1.0 0.4 0.5 0.6 0.7 0.8 1.0 1.5 0.15 0.20 0.25 0.30 1 10 100 1000 0.7 0.8 0.9 1 10 100 1000 0.6 0.7 0.8 0.9 1.0 1 10 100 1000 0.2 0.3 0.4 Sampling Time (s) Variogram Score ( ) M1 Monthly M1 Quarterly M1 Yearly M3 Monthly M3 Other M3 Quarterly M3 Yearly M4 Hourly M4 Monthly M4 Quarterly M4 Weekly M4 Yearly Tourism Monthly Tourism Quarterly Tourism Yearly Method Naive Autoregressive Copula</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Model</head><p>Chronos-Bolt TiRex TimesFM</p><p>Figure <ref type="figure" target="#fig_1">A3</ref>: Median variogram score results for other datasets. The copula approach yields sample paths with comparable quality to autoregressive sampling but is significantly faster.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Pre-trained copula module</head><p>Above, we parameterize the Gaussian copula with a single parameter ρ, and obtain ρ by computing the autocorrelation coefficient for each time series ("Auto-ρ"). Here, we explore the idea of a pre-trained copula module, a lightweight neural network trained to predict the Gaussian copula parameters for a given time series. As the backbone of the neural network, we consider:</p><p>1. An MLP with hidden sizes 64 and 32. The MLP takes as input the last 30 time steps. 2. A Temporal Convolution Network (TCN) <ref type="bibr" target="#b4">[Bai et al., 2018]</ref> with hidden state size of 16, kernel size of 2, dilations of <ref type="bibr">[1,</ref><ref type="bibr">2,</ref><ref type="bibr">4,</ref><ref type="bibr">8]</ref>. The final hidden state is passed through an MLP with hidden size of 16 to predict the copula parameters. The TCN takes as input the last 30 time steps. 3. A Gated Recurrent Unit (GRU) <ref type="bibr" target="#b5">[Cho et al., 2014]</ref>, with hidden state size of 16. The final hidden state is passed through an MLP with hidden size of 16 to predict the copula parameters. The GRU takes at most the last 128 time steps as input and can handle shorter sequences as well.</p><p>For each backbone, we consider two possible parameterizations for the copula covariance matrix Σ:</p><p>1. Predicting ρ and setting Σ ij = ρ |i-j| as above.</p><p>2. Predicting ρ and β, and setting</p><formula xml:id="formula_5">Σ ij = (1 -β)ρ |i-j| + βδ ij .</formula><p>This parameterization is indicated with XXX-2.</p><p>We train the backbones for 10 epochs on M1 Monthly, M4 Hourly, M4 Daily, M4 Weekly, M4 Monthly, and Tourism Monthly. For each series, we generate 20 sample paths up to a horizon of H = 8 and minimize the variogram score using Adam with a learning rate of 0.001. We scale each input time series by dividing by its maximum value. During training, we use the marginal predictive distributions of Chronos-Bolt Tiny.</p><p>In Figure <ref type="figure" target="#fig_3">A4</ref>, we compare the performance of each pre-trained copula module in generating accurate correlation structures on the M3 datasets.</p><p>Auto-GRU GRU-2 MLP MLP-2</p><p>TCN TCN-2 0.60 0.63 0.66 0.69 Auto-GRU GRU-2 MLP MLP-2 TCN TCN-2 0.13 0.14 0.15 0.16 0.17 0.18 Auto-GRU GRU-2 MLP MLP-2 TCN TCN-2 0.48 0.52 0.56 Auto-GRU GRU-2 MLP MLP-2 TCN TCN-2 0.180 0.185 0.190 0.195 0.200 Copula Method Scaled Variogram Score M3 Monthly M3 Other M3 Quarterly M3 Yearly</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Model</head><p>Chronos-Bolt TiRex TimesFM The pre-trained copula modules sometimes yield improved sample paths compared to the "Auto-ρ" approach presented above. In particular, the GRU backbone seems most promising, improving performance on three of the four evaluation datasets, and is also capable of handling inputs with varying lengths. Interestingly, despite being trained solely on the marginal predictions of Chronos-Bolt Tiny, the pre-trained copula modules often yield similar improvements in performance when applied to the marginal predictive distributions of other models. This observation reinforces the promise of applying a pre-trained copula module to cheaply augment the predictions of any multi-step TSFM and produce correlated sample paths.</p><p>Lastly, while switching to the ρ, β parameterization provides more flexibility, in our experiments this does not translate into improved performance in practice. We suspect that more extensive pre-training of the modules, potentially including synthetic training data and longer forecast horizons, could address this shortcoming. Moreover, future research could explore more expressive parameterizations for Gaussian copulas, or even other types of copula structures.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Fitting empirical CDF to quantile predictions</head><p>The TSFMs we consider in this paper produce marginal predictions in the form of quantile predictions for Q = {0.1, 0.2, . . . , 0.9}. To convert these predictions to full marginal distributions, we adopt the incremental quantile function (IQF) approach from <ref type="bibr" target="#b12">Park et al. [2022]</ref>. In Figure <ref type="figure" target="#fig_4">A5</ref>, we show an example of an empirical CDF fit to quantile predictions from a TSFM. </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 :</head><label>2</label><figDesc>Figure2: Median percent improvement from copula-based method by horizon for M4 Daily dataset. Switching from autoregressive sampling to our copula-based approach yields high-quality sample paths with realistic correlation structures, and significant improvements in CRPS for longer forecast horizons. Here, we plot the CRPS term at each horizon separately, rather than the cumulative sum.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: Copula-based sampling mitigates snowballing errors in autoregressive sampling. For each method, we plot 3 random sample paths. The true future trajectory of the time series is shown in gray.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure A1 :</head><label>A1</label><figDesc>FigureA1: Sample path quality for M4 Daily dataset. Switching from autoregressive sampling to our copula-based approach yields improved sample paths with realistic correlation structures, at a fraction of the time. Points show the median performance across series after dividing by the corresponding score of the SeasonalNaive baseline. The x-axis indicates the time taken to generate 10 sample paths per time series on an A100 GPU.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure A4 :</head><label>A4</label><figDesc>FigureA4: Median variogram score results for M3 datasets with various pre-trained copula modules, normalized by the SeasonalNaive score. Since the MLP and TCN backbones have constraints for the input sequence lengths, their scores are not available for some datasets.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure A5 :</head><label>A5</label><figDesc>FigureA5: Example of empirical CDF fit to TSFM quantile predictions using IQF.</figDesc></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">Fast and accurate zero-shot forecasting with Chronos-Bolt and AutoGluon</title>
+		<author>
+			<persName><forename type="first">Abdul</forename><surname>Fatir Ansari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Caner</forename><surname>Turkmen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oleksandr</forename><surname>Shchur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lorenzo</forename><surname>Stella</surname></persName>
+		</author>
+		<ptr target="https://aws.amazon.com/blogs/machine-learning/fast-and-accurate-zero-shot-forecasting-with-chronos-bolt-and-autogluon/" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">TACTiS-2: Better, faster, simpler attentional copulas for multivariate time series</title>
+		<author>
+			<persName><forename type="first">Arjun</forename><surname>Ashok</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Étienne</forename><surname>Marcotte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Valentina</forename><surname>Zantedeschi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nicolas</forename><surname>Chapados</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Drouin</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=xtOydkE1Ku" />
+	</analytic>
+	<monogr>
+		<title level="m">The Twelfth International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">TiRex: Zero-shot forecasting across long and short horizons</title>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Auer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Podest</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Klotz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Böck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Günter</forename><surname>Klambauer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sepp</forename><surname>Hochreiter</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=cWrbpOZGRa" />
+	</analytic>
+	<monogr>
+		<title level="m">1st ICML Workshop on Foundation Models for Structured Data</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">The pitfalls of next-token prediction</title>
+		<author>
+			<persName><forename type="first">Gregor</forename><surname>Bachmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vaishnavh</forename><surname>Nagarajan</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=76zq8Wkl6Z" />
+	</analytic>
+	<monogr>
+		<title level="m">Forty-first International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">An empirical evaluation of generic convolutional and recurrent networks for sequence modeling</title>
+		<author>
+			<persName><forename type="first">Shaojie</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zico</forename><surname>Kolter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladlen</forename><surname>Koltun</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.01271</idno>
+		<ptr target="https://arxiv.org/pdf/1803.01271" />
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">On the properties of neural machine translation: Encoder-decoder approaches</title>
+		<author>
+			<persName><forename type="first">Kyunghyun</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bart</forename><surname>Van Merriënboer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dzmitry</forename><surname>Bahdanau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoshua</forename><surname>Bengio</surname></persName>
+		</author>
+		<idno type="DOI">10.3115/v1/W14-4012</idno>
+		<ptr target="https://aclanthology.org/W14-4012/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of SSST-8, Eighth Workshop on Syntax, Semantics and Structure in Statistical Translation</title>
+		<editor>
+			<persName><forename type="first">Dekai</forename><surname>Wu</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Marine</forename><surname>Carpuat</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Xavier</forename><surname>Carreras</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Eva</forename><forename type="middle">Maria</forename><surname>Vecchi</surname></persName>
+		</editor>
+		<meeting>SSST-8, Eighth Workshop on Syntax, Semantics and Structure in Statistical Translation<address><addrLine>Doha, Qatar</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2014-10">October 2014</date>
+			<biblScope unit="page" from="103" to="111" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">A decoder-only foundation model for timeseries forecasting</title>
+		<author>
+			<persName><forename type="first">Abhimanyu</forename><surname>Das</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weihao</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rajat</forename><surname>Sen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yichen</forename><surname>Zhou</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=jn2iTJas6h" />
+	</analytic>
+	<monogr>
+		<title level="m">Forty-first International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Transformer-attentional copulas for time series</title>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Drouin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Étienne</forename><surname>Marcotte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nicolas</forename><forename type="middle">Chapados</forename><surname>Tactis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wathsadini</forename><surname>Rakshitha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christoph</forename><surname>Godahewa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><forename type="middle">I</forename><surname>Bergmeir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rob</forename><surname>Webb</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pablo</forename><surname>Hyndman</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Montero-Manso</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=wEc1mgAjU" />
+	</analytic>
+	<monogr>
+		<title level="m">Thirty-fifth Conference on Neural Information Processing Systems Datasets and Benchmarks Track (Round 2)</title>
+		<imprint>
+			<date type="published" when="2021">2022. 2021</date>
+			<biblScope unit="page" from="5447" to="5493" />
+		</imprint>
+	</monogr>
+	<note>Monash time series forecasting archive ICML</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">On simulation and trajectory prediction with Gaussian process dynamics</title>
+		<author>
+			<persName><forename type="first">Lukas</forename><surname>Hewing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Elena</forename><surname>Arcari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukas</forename><forename type="middle">P</forename><surname>Fröhlich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Melanie</forename><forename type="middle">N</forename><surname>Zeilinger ; Alexandre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bayen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ali</forename><surname>Jadbabaie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Pappas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pablo</forename><forename type="middle">A</forename><surname>Parrilo</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+		<ptr target="https://proceedings.mlr.press/v120/hewing20a.html" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2nd Conference on Learning for Dynamics and Control</title>
+		<editor>
+			<persName><forename type="first">Benjamin</forename><surname>Recht</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Claire</forename><surname>Tomlin</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Melanie</forename><surname>Zeilinger</surname></persName>
+		</editor>
+		<meeting>the 2nd Conference on Learning for Dynamics and Control</meeting>
+		<imprint>
+			<date type="published" when="2020-06">Jun 2020</date>
+			<biblScope unit="volume">120</biblScope>
+			<biblScope unit="page" from="10" to="11" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">From tables to time: How TabPFN-v2 outperforms specialized time series forecasting models</title>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Shi Bin Hoo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Salinas</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hutter</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2501.02945</idno>
+		<ptr target="https://arxiv.org/pdf/2501.02945" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Sample path generation for probabilistic demand forecasting</title>
+		<author>
+			<persName><forename type="first">Dhruv</forename><surname>Madeka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lucas</forename><surname>Swiniarski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dean</forename><surname>Foster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leo</forename><surname>Razoumov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kari</forename><surname>Torkkola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruofeng</forename><surname>Wen</surname></persName>
+		</author>
+		<ptr target="https://milets18.github.io/papers/milets18_paper_14.pdf" />
+	</analytic>
+	<monogr>
+		<title level="m">4th Workshop on Mining and Learning from Time Series</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Model-based reinforcement learning: A survey</title>
+		<author>
+			<persName><forename type="first">Joost</forename><surname>Thomas M Moerland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aske</forename><surname>Broekens</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Plaat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Catholijn</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Jonker</surname></persName>
+		</author>
+		<idno type="DOI">10.1561/2200000086</idno>
+		<ptr target="https://www.doi.org/10.1561/2200000086" />
+	</analytic>
+	<monogr>
+		<title level="j">Foundations and Trends in Machine Learning</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="1" to="118" />
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Learning quantile functions without quantile crossing for distribution-free time series forecasting</title>
+		<author>
+			<persName><forename type="first">Youngsuk</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danielle</forename><surname>Maddix</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">François-Xavier</forename><surname>Aubet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kelvin</forename><surname>Kan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jan</forename><surname>Gasthaus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuyang</forename><surname>Wang</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+		<ptr target="https://proceedings.mlr.press/v151/park22a.h" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of The 25th International Conference on Artificial Intelligence and Statistics</title>
+		<editor>
+			<persName><forename type="first">J</forename><forename type="middle">R</forename><surname>Francisco</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Isabel</forename><surname>Ruiz</surname></persName>
+		</editor>
+		<editor>
+			<persName><surname>Valera</surname></persName>
+		</editor>
+		<meeting>The 25th International Conference on Artificial Intelligence and Statistics</meeting>
+		<imprint>
+			<date type="published" when="1959">28-30 Mar 2022. 1959</date>
+			<biblScope unit="volume">151</biblScope>
+			<biblScope unit="page" from="229" to="231" />
+		</imprint>
+	</monogr>
+	<note>In Gustau Camps-Valls Proceedings of Machine Learning Research tml. M Sklar. Fonctions de répartition à n dimensions et leurs marges</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Deep generative quantile-copula models for probabilistic forecasting</title>
+		<author>
+			<persName><forename type="first">Ruofeng</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kari</forename><surname>Torkkola</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1907.10697</idno>
+		<ptr target="https://arxiv.org/pdf/1907.10697" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">From predictions to decisions: The importance of joint predictive distributions</title>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ian</forename><surname>Osband</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiuyuan</forename><surname>Chao Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Morteza</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vikranth</forename><surname>Ibrahimi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Dwaracherla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Asghari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roy</forename><surname>Van</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2107.09224</idno>
+		<ptr target="https://arxiv.org/pdf/2107.09224" />
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Weather-informed probabilistic forecasting and scenario generation in power systems</title>
+		<author>
+			<persName><forename type="first">Hanyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Reza</forename><surname>Zandehshahvar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mathieu</forename><surname>Tanneau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pascal</forename><surname>Van Hentenryck</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.apenergy.2025.125369</idno>
+		<ptr target="https://www.sciencedirect.com/science/article/pii/S0306261925000996" />
+	</analytic>
+	<monogr>
+		<title level="j">Applied Energy</title>
+		<idno type="ISSN">0306-2619</idno>
+		<imprint>
+			<biblScope unit="volume">384</biblScope>
+			<biblScope unit="page">125369</biblScope>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Multivariate forecasting evaluation: On sensitive and strictly proper scoring rules</title>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Ziel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Berk</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1910.07325</idno>
+		<ptr target="https://arxiv.org/pdf/1910.07325" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

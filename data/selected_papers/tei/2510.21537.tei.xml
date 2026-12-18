@@ -1,0 +1,1405 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">EXCISION SCORE: EVALUATING EDITS WITH SURGICAL PRECISION</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2025-12-14">14 Dec 2025</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Nikolai</forename><surname>Gruzinov</surname></persName>
+							<email>nikolai.gruzinov@jetbrains.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">JetBrains Research</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Ksenia</forename><surname>Sycheva</surname></persName>
+							<email>ksenia.sycheva@jetbrains.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">JetBrains Research</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Earl</forename><forename type="middle">T</forename><surname>Barr</surname></persName>
+							<email>e.barr@ucl.ac.uk</email>
+							<affiliation key="aff1">
+								<orgName type="institution">University College London</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Alex</forename><surname>Bezzubov</surname></persName>
+							<email>alexander.bezzubov@jetbrains.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">JetBrains Research</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">EXCISION SCORE: EVALUATING EDITS WITH SURGICAL PRECISION</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2025-12-14">14 Dec 2025</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">7752E0523155E1F8B4014D1897F25035</idno>
+					<idno type="arXiv">arXiv:2510.21537v2[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:57+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Many tasks revolve around editing a document, whether code or text. We formulate the revision similarity problem to unify a wide range of machine learning evaluation problems whose goal is to assess a revision to an existing document. We observe that revisions usually change only a small portion of an existing document, so the existing document and its immediate revisions share a majority of their content. We formulate five adequacy criteria for revision similarity measures, designed to align them with human judgement. We show that popular pairwise measures, like BLEU, fail to meet these criteria, because their scores are dominated by the shared content. They report high similarity between two revisions when humans would assess them as quite different. This is a fundamental flaw we address. We propose a novel static measure, Excision Score (ES), which computes longest common subsequence (LCS) to remove content shared by an existing document with the ground truth and predicted revisions, before comparing only the remaining divergent regions. This is analogous to a surgeon creating a sterile field to focus on the work area. We use approximation to speed the standard cubic LCS computation to quadratic. In code-editing evaluation, where static measures are often used as a cheap proxy for passing tests, we demonstrate that ES surpasses existing measures. When aligned with test execution on HumanEvalFix, ES improves over its nearest competitor, SARI, by 12% Pearson correlation and by &gt;21% over standard measures like BLEU. The key criterion is invariance to shared context; when we perturb HumanEvalFix with increased shared context, ES' improvement over SARI increases to 20% and &gt;30% over standard measures. ES also handles other corner cases that other measures do not, such as correctly aligning moved code blocks, and appropriately rewarding matching insertions or deletions.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Editing is a core skill across countless professions, from writers refining drafts to scientists revising research papers. Example tasks from natural language processing (NLP) include sentiment and style transfer <ref type="bibr" target="#b35">Sudhakar et al. (2019)</ref>, text simplification Al-Thanyyan &amp; Azmi (2021), grammatical error correction <ref type="bibr" target="#b6">Bryant et al. (2023)</ref>, and updating factual information <ref type="bibr" target="#b22">Logan IV et al. (2022)</ref>. Nowhere is this more true than in software development, where code evolves through relentless incremental iteration -bug fixes, optimizations, and feature updates -making precise, efficient editing not just useful but essential. Indeed, many AI4Code tasks boil down to editing code: like automated program repair <ref type="bibr" target="#b23">Monperrus (2023)</ref>, next edit suggestion <ref type="bibr" target="#b10">Chen et al. (2025)</ref>, refactoring <ref type="bibr" target="#b30">Pomian et al. (2024)</ref>, and code commenting <ref type="bibr" target="#b28">Panthaplackel et al. (2020)</ref>, to name a few.</p><p>In this work, we focus on revision tasks, which we define as purposeful edits to a document, whether text or code, that preserve its core semantics. This distinguishes it from rewriting or summarisation, which can fundamentally change a document's thesis or structure. We therefore contend that a revision must, by definition, maintain a high degree of similarity to its source. Operationally, we posit that a revision alters a relatively small portion of a text. While the definition of "small" is necessarily task-dependent, we argue that establishing a practical threshold for tasks is feasible and that larger changes can often be decomposed into a sequence of smaller ones, aka revisions.</p><p>The LLM tsunami has led to the emergence of edit assistants for both text and code revision. Assessing these assistants introduces the revision similarity problem: defining a measure for the similarity of two revisions of an initial text (or code) that is aligned with human judgement. With such a measure, one can quantify an assistant's performance by how similar its revision is to the reference. For some tasks, building a golden set of references can be prohibitively expensive, calling for a symmetric measure of revision similarity, i.e. one that equally weights its input revisions, allowing it to better tolerate a noisy references. Another use for a symmetric measure is clustering revisions. For example, imagine being the maintainer of a Linux kernel subsystem. Rather than manually assess many patches, clustering them by revision similarity and only reviewing representative patches would save time.</p><p>Model performance on revision tasks cannot be assessed by humans at scale, so we need an automated measure. Crucially, we need a normalised measure, not a raw distance: if this is not immediate, consider how two operands can be arbitrarily distant in absolute terms, yet arbitrarily similar as a function of their length. Specifically, we want a similarity measure, one that returns a score in [0..1], where 0 denotes utter dissimilarity and 1 identity. This measure should be task-agnostic, interpretable, and lightweight.</p><p>These three properties rule out dynamic measures, notably pass@k, that rely on execution. Their executability constraint is crippling. Even ignoring NLP tasks, many AI4Code tasks do not produce executable code, like code summarization and commit message generation. Even executable code can be nontestable <ref type="bibr" target="#b38">Weyuker (1982)</ref>. Even considering only code generation, their utility falters in the face of incomplete codebases. Even restricted to tasks that produce testable code, dynamic measures under-approximate program behaviour <ref type="bibr" target="#b13">Dijkstra (1972)</ref>, which undermines their interpretability, and can be prohibitively computationally expensive. For example, <ref type="bibr" target="#b26">Neubig &amp; Wang (2024)</ref> report that evaluation on some 300 samples of SWE-Bench-like dataset took them 2 days; Adamczewski (2025) managed to reduce it to 1 hour per 500 dataset samples with powerful hardware and dedicated containerized environments optimized for the task.<ref type="foot" target="#foot_0">foot_0</ref> Thus, a static measure is an indispensable part of the evaluator's toolbox, necessary for scenarios where dynamic evaluation is infeasible or incomplete.</p><p>Existing static measures of textual similarity fall into three categories: lexical, edit-based, and semantic. Lexical measures decompose text into a multiset of predefined features, like n-grams, then calculate the similarity of two multisets by atomically comparing their elements. While their n-grams do capture local order, they are oblivious to global order. Edit-based measures, in contrast, operate on sequences, so they are inherently sensitive to order. BLEU, ROUGE, Jaccard (adapted to multisets), and TF-IDF are prominent examples of lexical measures. Normalised edit distance built using Levenshtein edit distance is the preeminent edit-based similarity measure. Canonical semantic measures are Word Mover's distance <ref type="bibr" target="#b19">Kusner et al. (2015)</ref> and <ref type="bibr">BERTScore Zhang* et al. (2020)</ref>. These measures struggle with rare words, domain-specific jargon, and nuanced linguistic phenomena like negation and sarcasm. Their scores are often hard to interpret, unlike counting matching n-grams; for example, the difference between scores of 0.7 and 0.8 may not be meaningful or consistent across different models and datasets. When applied to the revision problem, these measures are dominated by the underlying similarity of the revisions and the original text (Section 2).</p><p>In this work, we proposing the umbrella term "revision similarity" to unite all ML tasks that can be evaluated by three sequences, an original document and two revisions of it, one a golden reference, and the other, the hypothesis to evaluate. We specify five adequacy criteria that any measure of revision similarity should meet and show how many popular measures fail to meet them. We introduce a new measure -EXCISIONSCORE (ES) -that does. It is a static, task-agnostic, interpretable, and lightweight measure. ES aligns a candidate and a set of reference revisions with their source document to focus on their divergent regions, whose n-grams it compares. By constructing its underapproximation from a set of references, ES captures a different subspace of program behavior than dynamic measures, a semantic variability we formalize and explore in Section 3.2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">STORM CLOUDS IN A BLEU SKY</head><p>To assess revision quality, direct comparison seems natural. However, popular pairwise similarity measures, like normalised edit similarity, BLEU, ROUGE, METEOR, and chrF, tend to go wrong because revisions of the same initial version are usually inherently similar, while what matters is comparing their changes, not the shared context.</p><p>For example, suppose an LLM is asked to replace "anim" with "bar" and outputs "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniamfoo, quis . . . officia deserunt mollit anim id est laborum."</p><p>The LLM clearly failed the task: instead of replacing anim with bar, it incorrectly substituted veniam with foo. Most people would consider this edit wrong. Yet, popular pairwise metrics will all score close to their maximum value of 1, contradicting human judgment. We now generalise this example, then use it to show how BLEU goes wrong in such cases.</p><p>Example 1 (Similar strings). Let X, Y , Z and W be strings and let the original sequence be XY , the assistant's prediction be XW , and the reference revision be XZ. Let ED denote edit distance. Now imagine asking a language model to replace Y with Z while keeping the common prefix X but failing and instead replacing Y with W . Let us assume</p><formula xml:id="formula_0">ED(Y, Z) = ED(Y, W ) = ED(Z, W ) = |Y | = |W | = |Z| = l ≪ |X|.</formula><p>In this example, the assistant (i.e. an LLM) replaced Y with something completely wrong, so we expect a poor score from any measure well-aligned with human intuition. Consider BLEU applied to Example 1, viz. BLEU XW, {XZ} . On this example, BLEU's brevity penalty will be 1 and, in the limit as |X| → ∞, the ratios of matched n-grams to all n-grams in X will go to 1, ∀n, so BLEU XW, {XZ} = 1. In short, although the LLM clearly failed the task, BLEU awards a maximal score to tasks captured by Example 1. All other popular pairwise measures, like normalised edit similarity, ROUGE, METEOR, and chrF, fail in the same way: Like BLEU, in the limit as |X| increases with l fixed, all these metrics go to 1, the perfect match.</p><p>We are not the first to observe this problem. When <ref type="bibr" target="#b22">Logan IV et al. (2022)</ref> proposed a new benchmark for assessing LLM's ability to make factual updates to text, they observed "ROUGE is Problematic. We provide ROUGE F-scores [. . . ] In contrast to the previous results, we find that the simple copy source baseline attains a strong score of 77.4 despite making no updates. [. . . ] This illustrates the importance of evaluating on updates rather than the whole text." The fact that the authors even tried to apply ROUGE to the task where its use is, by their own admission, problematic highlights a blind spot in the community's view of how revision similarity-like problems should be evaluated.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">EXCISIONSCORE: MEASURING REVISION SIMILARITY</head><p>Popular pairwise similarity measures fail to solve the revision similarity problem when they are dominated by the shared context inherited from an origin string O. We formalize shared context in terms of three-way alignment (Definition 1), then propose 5 Adequacy Criteria, including invariance to shared context, required for a measure of revision similarity to align with human preference. In Section 3.3, we investigate whether existing measures satisfy these criteria. Finally, we define Excision Score and discuss some of its properties.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">CORE CONCEPTS AND UTILITIES</head><p>A sequence s is a revision of an original document O when ED(s, O) &lt; τ for some small τ . The specific threshold τ is task-dependent. Notably, closeness in terms of edit distance implies that a revision is necessarily of similar length. As τ approaches max{|s|, |O|}, the edits become so destructive that the resulting sequence is less of a refinement and more of a new document, even if it retains the original's core semantics, as in the case of summarizing verbose text. We take A, B to be revisions of the origin O.</p><p>Let Σ denote the set of tokens our documents constist of. Let -/ ∈ Σ be the dedicated gap symbol. Let Σ -:= Σ ∪ {-}. Let Σ * -and Σ * stand for the set of finite sequences with and without gaps, respectively.</p><p>Definition 1 (Three-Way Alignment). For three sequences A, B, O ∈ Σ * , a three-way alignment is a rectangular array R of three rows such that (1) each element of R lies in Σ -; (2) no column of R consists of gaps only; and (3) ungap(R 1 ) = A and ungap(R 2 ) = B and ungap(R 3 ) = O, where R i refers to the i-th row of the array R and ungap : Σ * -→ Σ * removes gaps from a sequence.</p><p>Unlike the standard definition <ref type="bibr">(Gusfield, 1997, §14)</ref>, our Definition 1 focuses on a special case of three sequences and explicitly rules out columns with all gaps, which can be useful when studying evolution or as a placeholder for missing data but are meaningless in our setting.</p><p>For an alignment table R, a column of R is conserved if all rows in it are identical. If a column is not conserved, it is divergent. A divergent region is, informally, a cluster of adjacent divergent columns.</p><p>Definition 2 (Divergent Region). For a three-way alignment array R, a non-empty sub-array d of R is called a divergent region if (1) d has three rows, same as R (it is a mini-alignment table <ref type="table">);</ref> (2) all columns of d are divergent and contiguous in R; and (3) there is no divergent column in R that would be adjacent to d (maximality).</p><p>An alignment can yield several, possibly no, divergent regions. Let Π div (R) = ⟨d 1 , . . . , d k ⟩ denote the divergent region projection that produces the list of the k divergent regions extracted from the alignment of A, B, O.</p><p>Example 2. Let A = CGT CAA, B = CGCACT , O = CT GCAAT T . Below is one possible alignment.</p><p>Although here we are using 4 letters with significance in biology for simplicity, note that alignment can operate at a coarser token level, e.g. Σ = English words.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C G T -C A A --C --G C A C T -C -T G C A A T T</head><p>1 A B O 2 3 4 5 6 7 9 8</p><p>In the example, columns 1, 5 and 6 are conserved, the others are divergent. Divergent columns can be understood as atomic edits performed on O by A and B. For example, column 2 shows that A and B both decided to remove G from O. There are two divergent regions, highlighted by the red rectangles, shown on the right:</p><formula xml:id="formula_1">Π div (R) = G T - --G -T G , A -- C T - A T T .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">ADEQUACY CRITERIA FOR REVISION SIMILARITY</head><p>Recall that A, the reference, and B, the hypothesis, are revisions of the original document O. We contend that all revision similarity measures should possess the following intuitive properties: Properties 1 and 2: Rewarding matches while penalizing mismatches is at the core of any ML evaluation task. Revision similarity is no exception, motivating these properties. The word "edits" implies existence of O, to which edits are applied, tying them to revision similarity. Despite apparent their simplicity, there are several interesting edge cases, one of which we examplify below. Example 3 (Agreeing on Deletions). Let D, K, R ∈ Σ * be non-overlapping and assume O = DKR where D is deleted by both revisions, K is kept unchanged and R is replaced. Assume that A and B utterly disagree on what to replace R with, i.e. A = KR A and B = KR B with R A sharing no overlap with R B . Although A and B differ in each replacing R with something different, they do agree on deleting D. Therefore a human would expect a partial similarity score.</p><p>In Section 2, we illustrated that measures that reward the shared context as match, violating Property 3, do not align with human judgement. We rely on the notions three-way alignment (Definition 1) and divergent regions (Definition 2) to formalize invariance to shared context.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Property 3 (Invariance to Shared Context). A revision similarity measure</head><formula xml:id="formula_2">m(A, B; O) is invariant to shared context iff ∀A, A ′ , B, B ′ , O, O ′ ∈ Σ * Π div (A, B, O) = Π div (A ′ , B ′ , O ′ ) =⇒ m(A, B; O) = m(A ′ , B ′ ; O ′ ).</formula><p>In words, if the divergent regions of (A, B, O) match those of (A ′ , B ′ , O ′ ), a measure m invariant to shared context must return identical scores on those two inputs.</p><p>Property 3 equates shared context with conserved columns. Ignoring shared context, i.e. adding or removing conserved columns, is thus equivalent to only considering the divergent regions. A special case of Property 3 is when (A, B, O) differs from (A ′ , B ′ , O ′ ) by a common prefix or suffix. For all sequences α, β that do not overlap any of A, B, O, measure m must satisfy m(A, B; O) = m(αAβ, αBβ; αOβ).</p><p>Another way to conceptualize invariance to shared context would be to constrain the values of m to inputs where the hypothesis revision matches the origin, B = O. You can think of this as evaluating a "do-nothing" baseline system that simply echoes the input to produce the output revision. Clearly, such a system should get a bad score, e.g. zero: m(O, B; O) = 0. A measure that ignores O has no way of identifying this baseline.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Property 4 (Origin-variant).</head><p>When A and B ̸ = A be fixed, while we edit O 1 to form a sequence of variants ⟨O 1 , O 2 , . . .⟩, where</p><formula xml:id="formula_3">ED(O i , A) = ED(O i , B) &lt; ED(O i+1 , A) = ED(O i+1 , B), m(A, B; O i ) &gt; m(A, B; O i+1 ) must hold.</formula><p>In contrast to Property 3, which constrains a measure's handling of added and removed conserved columns in the 3-way alignments, this property concerns changes to O's row. The strict inequality in the variant sequence restricts the changes to conserved columns. Let l i = ED(O i , B) = ED(O i , A), as O moves away from A and B. We argue that revision similarity should increase along with l i . Indeed, as O becomes more and more distant, A and B are implicitly and independently applying a larger and larger set of matching edits to O, increasing their mutual revision similarity.</p><p>Finally, Property 5 introduces dependence on the semantics of the origin document.</p><p>Standard reference-based evaluation relies on a set of references A to define the space of semantically acceptable revisions for a given task, a well-established practice in fields like Grammatical Error Correction (GEC) to account for valid alternative outputs <ref type="bibr">(Bryant et al., 2017, §6)</ref>. For instance, to evaluate a revision that adds a sort function, A would contain different correct sorting algorithms (e.g., quicksort, mergesort), thereby defining a range of semantic solutions deemed acceptable.</p><p>However, a single semantic solution can often be implemented with minor syntactic variances that do not alter its meaning. Examples include moving a function definition to a different, syntactically valid location within a code file, or applying semantics-preserving code transformations such as inlining (replacing a function call with its body) or outlining (extracting a code segment into a new function).</p><p>In text, analogous examples include adding a new step before any of its dependencies or changing the order of a bulleted list.</p><p>Requiring A to explicitly enumerate all possible variants of every acceptable solution is computationally expensive. For instance, to handle all possible locations for a single function definition across O(|O|) locations, one would need a reference for each. Comparing a candidate revision against this set involves a quadratic O(|O| 2 ) number of pairwise block comparisons to align the candidate's function with each reference's function. This cost is incurred for each such syntactic variance.</p><p>Therefore, a robust similarity measure should be efficient with respect to the reference set A for such semantics-preserving, syntactic variances. Property 5 requires that the measure, leveraging knowledge of the language and task, can recognize a candidate revision B as matching a reference A ∈ A even if B and A differ only by a variance of this kind, without requiring A to explicitly enumerate all possible variants. Moreover, the measure should acknowledge a partial match in case some of the edits B makes achieve the effect semantically equivalent to some of A's edits, even if A otherwise semantically differs from B. Example 4 (Tolerated Syntactic Variances). In the sort function task, the set A defines the acceptable semantic range (e.g., quicksort, mergesort). Property 5 ensures that if a candidate revision B places a correct quicksort implementation in a different location than the reference quicksort in A, it is still correctly identified as matching the quicksort semantics. This avoids the need for a separate reference for every possible function location, making the evaluation both practical and semantically grounded.</p><p>To formalize the notion of semantics-preserving syntactic variances, we first define a semantic equivalence relation between documents under a set of semantics-preserving transformations.</p><p>Definition 3 (Equivalence under Semantics-Preserving Transformations). Let s L denote the semantics of a string s in language L. Let ≡ L be a semantics-preserving syntactic equivalence relation on strings in L, such that A ≡ L B implies A L = B L . This relation is defined by a set of syntactic transformation rules (e.g., function relocation, inlining) that are known a priori to preserve semantics. Any practical measure uses a concrete ≡ L that under-approximates the full, undecidable semantic equivalence relation.</p><p>We now extend this concept to define semantic equivalence between sets of edits.</p><p>An atomic edit is a tuple defining a single, irreducible change to a sequence, e.g., of tokens or characters. It combines an operation (insert, delete, replace, swap, etc.), a target location index within the sequence, and an optional operand: a new element for insert/replace, an index for swap, ignored for delete. Let A be the revision produced by applying a set of atomic, nonoverlapping edits {a 1 , . . . , a n } to O, denoted A = {a 1 , . . . , a n }(O). Similarly, let B = {b 1 , . . . , b m }(O).</p><p>By nonoverlapping, we mean that the indices of distinct edits are distinct: formally, for a i = (_, x, _), a j = (_, y, _) ∈ {a 1 , . . . , a n }, i ̸ = j ⇒ x ̸ = y, where '_' denotes don't care. The edits in a nonoverlapping set can be applied simultaneously. For any subset of indices I ⊆ {1, . . . , n}, we denote by a I (O) = {a i } i∈I (O) the revision obtained by applying exactly those edits to O. For example, {}(O) = O and {a i } n i=1 (O) = A. Definition 4 (Semantically Equivalent Edits). For {a i } n</p><p>1 and {b i } m 1 , let I ⊆ 1..n, J ⊆ 1..m, Ī = 1..n \ I, J = 1..m \ J. Assume that the indices of the edits b J do not overlap with the indices of aĪ and indices of a I do not overlap with those of b J .</p><p>The subsets of edits a I = {a i | i ∈ I} and b J = {b j | j ∈ J} are semantically equivalent under ≡ L iff:</p><formula xml:id="formula_4">A ≡ L (b J ∪ aĪ )(O) ∧ B ≡ L (a I ∪ b J )(O)</formula><p>This relation is symmetric. It formalizes the condition that the edits in a I and b J are interchangeable syntactic variances for achieving the same semantic outcome within the context of their respective revisions; in other words, the edits are equivalent in the surrounding context of the other edits A and B apply. Finding the subsets I and J is, of course, undecidable in general, but, in practice, can be under-approximated with knowledge of the transformations that underlie a particular concretisation of ≡ L . Property 5 (Obliviousness to Semantically Equivalent Syntactic Variances). In the notation of Definition 4, a similarity measure m must satisfy: This property requires a revision similarity measure to be oblivious to the choice between syntactically different but semantically equivalent edit sets under some realisation of ≡ L . Our new measure, EXCISIONSCORE does so by being insensitive to the order of n-grams, as we show in Section 3.4. This accounts for semantically equivalent mismatches that can be fixed by reordering blocks of content, which we found to be common in our our evaluation datasets.</p><p>Humans care about more than mere semantics when comparing revisions. For instance, a human may prefer unobfuscated or well-refactored code or, in text, a paraphrase or a summary of some topic. Humans, to take another example, also vary greatly in terms of their code commenting preferences. Property 5 permits handling these aspects in two ways: either by defining ≡ L to consider them or by including examples of these aspects in the set of references. Using ≡ L to do so effectively makes the relevant aspects semantic.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">THE UNMET NEED FOR ADEQUATE REVISION SIMILARITY METRICS</head><p>An intuitive idea for solving the revision similarity problem is to locate and strip out a Longest Common Subsequence (LCS) between the origin O and the two revisions A, B originating from it before applying some pairwise similarity measure. Formally, let us denote the deletion of a subsequence by \ and the pairwise similarity measure by P : Σ * × Σ * → [0, 1], where P = 1 on exactly matching inputs and P = 0 if the inputs are utterly dissimilar. Then we define By removing the LCS, we introduced n-grams at the junctions that existed in neither A nor B which P might reward, if they happen to match. A metric named DiffBLEU was recently proposed by Bairi et al. (2024); Munson et al. (2022) in the context of code editing and is defined as BLEU(diff(O, B), diff(O, A)) where diff is the output of the diff program The IEEE and The Open Group (2018) with optional post-processing. Thanks to the clever application of pairwise diff, DiffBLEU adequately addresses the problem of shared content across three revisions. However, lumping deleted and inserted lines together and comparing the concatenated diffs, as opposed to treating them separately, is problematic. First of all, this approach rewards accidental n-gram matches across different operation types. For example, a word inserted by A would match a word deleted in O by B. Such matches do not correspond to what a human would perceive as similarity and thus should not be rewarded. Secondly, while rewarding agreement on deletions by letting BLEU match the deleted lines prefixed by -, DiffBLEU is prone to overrewarding it, as the following example shows. Example 5 (LHS/RHS Agreement Balance). Continuing Example 3, suppose that D is empty, so O = KR, A = KR A , and B = KR B . Replacements (R → R A ) and (R → R A ) can be viewed as two consecutive operations: first deleting R, then inserting R A or R B . In that view, A and B agree on deleting R, the left-hand side (LHS) of the replacement, but disagree on R A versus R B , the right-hand side (RHS). The high BLEU score given to the matching deleted lines will dominate the mismatch between the RHS's of the replacements, contradicting human judgment. SARI (System output Against References and against Input) is a text similarity measure that compares a system's edit (e.g., a simplification) to multiple references and the original input, evaluating the appropriateness of added, deleted, and kept n-grams via precision/recall/F1 scores Xu et al. (2016). SARI is defined as SARI(I, O, R) = 1 3 (F add + F keep + P del )</p><p>where F keep and F keep stand for F 1 score of the corresponding operation and P del stands for the precision of deletions, all three averaged over n-grams of order n=1..4. In the limit we described in Example 1, when the shared context dominates, F keep term of SARI is always greater than 1 -ϵ, where ϵ → 0. This narrows SARI's effective range of values down to [ 1 3 -ϵ, 1]. Although SARI does not fully step into the pitfall of pairwise measures and accounts for O, it is not invariant to shared context, failing Property 3. In the next subsection we describe EXCISIONSCORE that builds upon SARI and addresses that flaw.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">EXCISIONSCORE DEFINED</head><p>Armed with the insight that shared context should be removed and sidestepping the mistakes of SansLCS, we define EXCISIONSCORE (ES) as follows:</p><formula xml:id="formula_6">ES(A, B; O) ≜ SARI(A \ L, B \ L, O \ L) where L = LCS(A, B, O).<label>(3)</label></formula><p>After excising the LCS like SansLCS P does, ES applies SARI. Recall that P in SansLCS P was a pairwise measure, which made it impossible to reward agreement on deletions (Example 3). In contrast, SARI accepts all three documents A,B,O as arguments and has a special term P del (eq. ( <ref type="formula" target="#formula_5">2</ref>)) dedicated to that. In terms of three-way alignment, removing the LCS can be thought of as extracting divergent regions and concatenating them, then removing the gaps. When converting strings to a set of n-grams, we omit the n-grams that span several divergent regions, sidestepping the other flaw of SansLCS.</p><p>EXCISIONSCORE meets the revision similarity adequacy criteria. EXCISIONSCORE identifies edits as kept, added, or removed n-grams, correctly rewarding agreement on deletions, meeting Properties 1 and 2. We discussed that due to the F keep term, SARI is not invariant to shared context and can award a score of up to 1 3 on the "do-nothing" baseline (B = O ̸ = A). We fix this by excising the shared context and ensuring that the F keep term does not saturate. Thanks to that, ES correctly returns 0 on the do-nothing baseline and satisfies Property 3, if we neglect rare accidental matches that could happen with any n-gram-based measure even when computed on random sequences. ES meets Property 4: Changing a shared token in O while keeping A and B fixed turns a previously ignored conserved column into a new divergent region on which A and B agree, increasing P del and F add in Equation ( <ref type="formula" target="#formula_5">2</ref>). Finally, ES partially satisifises Property 5 by matching misplaced insertions, which we found to be a common case in CanItEdit dataset we use in Section 4. EXCISIONSCORE relies on LCS, which, if computed exactly, implies O(l 3 ) time complexity, l = |O|. For long |O|, this quickly becomes impractical, so we compute L in Equation (3) approximately. In our implementation, L is a not necessarily longest common subsequence computed as LCS(LCS(O, A), LCS(O, B)). Two-way LCS computed 3 times brings the time complexity down to O(l 2 ).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">EVALUATION: EXCISIONSCORE AS EXECUTION PROXY</head><p>Actively developed real-world codebases often include incomplete, non-compilable code for which tests have not yet been written. Even for compilable code in large systems, full build and test cycles can be prohibitively long, making rapid, lightweight static feedback essential. Equipping a dataset with extensive test coverage can be more difficult than mining ground truth solutions. For these reasons, static measures based on syntactic similarity to the reference solution persist as cheap proxies to expensive verification for AI-generated programs. Following widely accepted practice, we therefore explore how well ExcisionScore and other popular static measures correlate with test execution. Our evaluation approach answers the question: "When execution is possible, which static metric best predicts its outcome?".</p><p>Datasets We consider two code editing datasets, where each dataset item consists of a code snippet, a natural language edit instruction, a reference solution, and a test suite to verify correctness. HumanEvalFix <ref type="bibr" target="#b24">Muennighoff et al. (2023)</ref> contains 984 buggy code snippets across 6 programming languages (Python, JavaScript, Java, Go, C++, Rust). <ref type="bibr">CanItEdit Cassano et al. (2024)</ref> is a dataset of 120 Python programs. The instructions take two forms: "lazy", based on human-authored commit messages, and "descriptive", written by an LLM. In CanItEdit, the LLM is expected to edit, on average, around 21% of the original code in terms of normalized edit distance between the original code snippet and the reference solution. In constrast, expected edits in HumanEvalFix are more constrained (5%) as the bugs are usually small and well-localized. The two datasets also differ in the distribution of ground truth edits. In HumanEvalFix, |A| ≈ |O|, whereas CanItEdit's references are 20% longer than the original text, indicating prevalence of insertions.</p><p>Experiment Setup We obtain 3 LLM outputs for each item of each dataset, using 9 different models to multiply our sample size and the following prompt:</p><p>Edit the given code according to the instructions. You MUST output the complete revised version of the code with your edits. You MUST NOT add any comments. DO NOT explain you edits. ## Instructions {instruction} ## Input code {input_code} ## Edited code:</p><p>The LLMs used are: claude-sonnet-4 Anthropic (2025), Google's gemini-2.5-flash DeepMind (2025), OpenAI's gpt-4o-2024-11-20, gpt-4o-mini-2024-07-18, gpt-4.1-nano-2025-04-14 OpenAI (2025), Qwen2.5-Coder Instruct 1B and <ref type="bibr">5B Hui et al. (2024), DeepSeek Coder Instruct 1.3B and</ref><ref type="bibr">6.7B Guo et al. (2024)</ref>. For the Qwen and DeepSeek models, we use vLLM inference engine <ref type="bibr" target="#b20">Kwon et al. (2023)</ref> and the default sampling parameters. For the remaining (proprietary) models, we set temperature to 0.2 and top_p to 0.95.</p><p>This results in 26568 (3 × 9 × 984) data samples derived from HumanEvalFix dataset and 2835 (3 × 9 × 105) derived from CanItEdit. For each LLM output, we execute the tests and record a binary pass (1) or fail (0) score. In HumanEvalFix, 45% of the generated solutions pass the test, while for CanItEdit dataset this number is 40%. Finally, we report Pearson correlation coefficient between the 0/1 indicator of passing the test and ES along with various other static measures computed on the (origin, reference, prediction) triples, namely exact match, unnormalized Levenshtein distance (ED), NES, chrF, BLEU, CodeBLEU, DiffBLEU, and SARI.</p><p>(a) HumanEvalFix E S -T o k e n E S -L in e S A R I B L E U N E S C o d e B L E U C H R F D if f B L E U 0.40 0.45 0.50 0.55 0.60 0.65 0.70 Pearson Correlation Coefficient (95% CI) 0.643 0.599 0.572 0.531 0.513 0.502 0.487 0.412 (b) HumanEvalFix with shared prefix added E S -T o k e n E S -L in e S A R I C o d e B L E U B L E U C H R F D if f B L E U N E S 0.40 0.45 0.50 0.55 0.60 0.65 0.70 Pearson Correlation Coefficient (95% CI) 0.643 0.599 0.549 0.464 0.445 0.437 0.407 0.397 (c) CanItEdit S A R I E S -L in e D if f B L E U C o d e B L E U N E S B L E U E S -T o k e n C H R F 0.40 0.45 0.50 0.55 0.60 0.65 0.70 Pearson Correlation Coefficient (95% CI) 0.537 0.534 0.532 0.532 0.527 0.526 0.510 0.485 (d) CanItEdit with shared prefix added S A R I E S -L in e D if f B L E U E S -T o k e n N E S B L E U C o d e B L E U C H R F 0.40 0.45 0.50 0.55 0.60 0.65 0.70 Pearson Correlation Coefficient (95% CI) 0.536 0.534 0.533 0.510 0.489 0.479 0.467 0.446 We experiment with 2 implementations of ExcisionScore-ES-Line and ES-Token-differing in the granularity of LCS. ES-Line excises the shared lines of code, while ES-Token tokenizes the code strings with tree-sitter and excises tokens common to all three strings. Additionally, we remove comments that do not affect execution, before passing A, B, O to each measure.</p><p>To illustrate what happens if our datasets contained a larger proportion of shared context, we artificially expand it by prepeding a long shared prefix of random length to each A, B, O, similar to Example 1. Since the measures considered are semantics-agnostic, the exact content of the prefix is irrelevant. The prefix is sampled uniformly from characters abcdef, a whitespace, and a newline character to contain a total of 2000-3000 characters. A different prefix is generated for each individual dataset sample. We re-use the unperturbed pass/fail test execution data and compute the Pearson correlation coefficients. After these perturbations, the reference solution's coverage drops, on average, from 21% to 7% of the original code in CanItEdit and from 5% to only 0.5% in HumanEvalFix.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Results</head><p>The resulting correlation coefficients are in Figure <ref type="figure" target="#fig_3">1</ref>. On HumanEvalFix dataset, ES-Token takes the lead with a correlation coefficient of r = 0.643 (CI [0.636, 0.651]), followed by ES-Line r = 0.599 (CI [0.592, 0.607]), SARI r = 0.572 (CI [0.564, 0.58]), and others. Both ES-Token and ES-Line offer statistically significant improvement upon SARI, indicating that it is beneficial to remove shared context before applying SARI. When shared context dominates, the F keep term of SARI is always maxed out to 1. Intuitively, that means that one of the 3 degrees of freedom (F keep , F add , P del ) SARI has is permanently switched off, making SARI less sensitive. When a shared context is added to the HumanEvalFix dataset, SARI's correlation coefficient with pass@1 drops significantly: from 0.572 (CI [0.564, 0.58]) to 0.549 (CI [0.541, 0.558]). Extending shared context does not affect SARI's correlation with test execution on CanItEdit.</p><p>On the CanItEdit dataset, the differences in performance of different metrics, including pairwise ones, are insignificant. One possible explanation for that is the relative size of the edited region in CanItEdit (21%, not including the unexpected edits the LLM solution makes). Besides, CanItEdit expects 20% more insertions than deletions. Since the inserted tokens appear in either A or B but not in O, the benefits of taking O into account are reduced.</p><p>Our results indicate that granularity of computing LCS or alignment is important. In HumanEvalFix, the edits are often small, changing only a few tokens within a line, explaining why ES-Token surpasses ES-Line on this dataset. On CanItEdit, however, ES-Token loses to ES-Line by a barely significant margin. Manual inspection reveals that overly fine-grained alignment can lead to meaningless unintuitive artifacts. Similarly, line-granular DiffBLEU falls short on HumanEvalFix, while performing well on CanItEdit.</p><p>We found that 2% of LLM solutions for HumanEvalFix dataset and 5% for CanItEdit match the reference solution exactly. Excluding them from the data decreases all the correlation coefficients by 3-9%, leaving the ranking of different metrics unaffected on HumanEvalFix. Differences in correlation coefficients remain insignificant on CanItEdit.</p><p>Perturbing the data by adding a shared prefix does not affect ES and DiffBLEU scores, as ignoring this prefix was part of their design, neither does it affect unnormalized ED. In contrast, correlation coefficients of other pairwise measures with pass@1 on HumanEvalFix drop significantly: from [0.505, 0.52] to [0.439, 0.451] for BLEU, from [0.494, 0.51] to [0.457, 0.471] for CodeBLEU, from [0.48, 0.494] to [0.431, 0.444] for chrF, and from [0.505, 0.52] to [0.391, 0.403] for NES. We observe a similar effect on CanItEdit.</p><p>We critisized pairwise measures on the grounds that they reward dominating shared context as match, which reduces the effective range of values the similarity measure can take from [0, 1] to [x, 1], where x depends on how prevalent shared context is in the data. Some might object to this argument and suggest that dataset-specific re-normalization of the scores could be a trivial remedy. Namely, if s i are the pairwise similarity scores on the i-th dataset sample, one could consider s ′ i ≡ si-min si max si-min si , ensuring that s ′ i fully cover the expected [0..1] range. However, our empirical results suggest that such a re-normalization still does not yield a satisfactory measure. Pearson's correlation coefficient r is invariant under linear transformations of the variables. Thus, the renormalized scores would have the same low r as the original values we observed. Our superiority argument based on correlation coefficients holds independently of the arguments about suitable and interpretable range of values.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">RELATED WORK</head><p>Our adequacy criteria leverage global multiple sequence alignment (MSA, Definition 1), a technique well established in bioinformatics <ref type="bibr" target="#b9">Chatzou et al. (2015)</ref>.</p><p>Numerous measures assess the similarity of two strings in different contexts. We argue that they are ill-suited for the revision similarity problem, because they do not take the original document O string into account. Without O, pairwise measures cannot distinguish between revision similarity due to inheriting parts of O unchanged and that due to performing the same edits to O. As a result, pairwise measures reward shared context. Pairwise N-gram-based lexical measures include <ref type="bibr">BLEU Papineni et al. (2002)</ref>, <ref type="bibr">METEOR Banerjee &amp; Lavie (2005)</ref>, <ref type="bibr">ROUGE Lin (2004), and</ref><ref type="bibr">chrF Popović (2015)</ref>. BLEU has well-documented limitations, including its inability to address revision similarity -a gap we rigorously analyze in Section 2. For a systematic critique of BLEU's shortcomings (e.g., its insensitivity to paraphrasing and granular edits), we direct readers to <ref type="bibr" target="#b7">Callison-Burch et al. (2006)</ref> and <ref type="bibr" target="#b32">Reiter (2018)</ref>. Despite these flaws, BLEU persists as a de facto standard due to its simplicity, reproducibility, and historical inertia. Syntax-aware pairwise static measures for code include Tree Edit Distance <ref type="bibr" target="#b34">Schwarz et al. (2017)</ref> (TED), <ref type="bibr">RUBY Tran et al. (2019</ref><ref type="bibr">), CodeBLEU Ren et al. (2020</ref><ref type="bibr">), and CrystalBLEU Eghbali &amp; Pradel (2023)</ref>. They require the code to be parseable. TED is very interpretable but takes O(n 3 ) time, where n is the number of nodes in the syntax tree. CrystalBLEU removes 'shared' n-grams, but interprets 'shared' as frequent n-grams in the language, not unedited tokens inherited from O as in our work. Lastly, embedding-based measures such as cosine similarity, BERTScore <ref type="bibr">Zhang et al. (2020)</ref> and CodeBERTScore <ref type="bibr" target="#b42">Zhou et al. (2023)</ref>, while capturing semantic similarity, remain fundamentally pairwise and cannot account for the original document O.</p><p>Evaluating Grammatical Error Correction (GEC) techniques can be seen as an instance of the revision similarity problem. In GEC, edits are typically small and evaluation requires strict measures that are sensitive to word order. Alignment has been used to leverage these aspects in designing GEC metrics such as I- <ref type="bibr">Measure Felice &amp; Briscoe (2015)</ref> and M 2 (MaxMatch) <ref type="bibr" target="#b11">Dahlmeier &amp; Ng (2012)</ref>.</p><p>Evaluation of Text Simplification (TS) can, in some cases, also be viewed as revision similarity problem, provided that the simplifying changes do not rewrite the entire text. <ref type="bibr">SARI Xu et al. (2016)</ref> (defined in Equation ( <ref type="formula" target="#formula_5">2</ref>)) is an n-gram-based metric designed for text simplification.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>(1) Reward edits on A and B agree; (2) Penalize edits on which B disagrees with A; (3) Invariant to shared context (matches across all of A, B and O); (4) Origin-variant (O changing with A and B fixed); and (5) Reward semantically equivalent mismatches.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><figDesc>m(A, B; O) = m(A, (a I ∪ b J )(O); O), whenever the edits {a i | i ∈ I} and {b j | j ∈ J} are semantically equivalent under ≡ L .</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><figDesc>SansLCS P (A, B | O) ≜ P (A \ L, B \ L) where L = LCS(A, B, O) (1) Unlike pairwise measures, SansLCS P is invariant to shared context being added to O, A, B, satisfying Property 3. However, SansLCS P comes with flaws of its own. By stripping out the LCS and considering only A, B, we lost the information about what A and B deleted, making it impossible to partially reward agreement on deletions. In Example 3, LCS(A, B, O) = K and SansLCS P (A, B | O) = P (KR A \ K, KR B \ K) = P (R A , R B ) = 0. Additionally, SansLCS P introduces substring matches that were not possible when comparing A with B directly.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: Correlation of various static measures with test execution. The first row refers to Hu-manEvalFix dataset, and the second to CanItEdit. Error bars indicate 95% bootstrap confidence intervals. The plots in the right column pertain to the experiment where we prepend a large random prefix to A, B, O. We excluded ED and exact match as their coefficients were low, as expected.</figDesc></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Although these estimates include the time needed to run the inference of an LLM, we believe they exemplify the hardships connected with execution-based measures.</p></note>
+		</body>
+		<back>
+
+			
+			<div type="acknowledgement">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">REPRODUCIBILITY STATEMENT</head><p>We attach the collected LLM responses and test execution results as Supplementary Materials. In Section 4 we specify how it was obtained. The code used to process this data and compute the scores with their correlation coefficients is available anonymously under <ref type="url" target="https://anonymous.4open.science/r/excision-score-eval-B9AF/">https://anonymous.4open.science/r/excision-score-eval-B9AF/</ref> .</p></div>
+			</div>
+
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">How to run swe-bench verified in one hour on one machine. Blog post on epoch.ai</title>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Adamczewski</surname></persName>
+		</author>
+		<ptr target="https://epoch.ai/blog/swebench-docker" />
+		<imprint>
+			<date type="published" when="2025-07">July 2025</date>
+			<biblScope unit="page" from="2025" to="2029" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Automated text simplification: A survey</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Suha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aqil</forename><forename type="middle">M</forename><surname>Al-Thanyyan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Azmi</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3442695</idno>
+		<ptr target="https://doi.org/10.1145/3442695" />
+	</analytic>
+	<monogr>
+		<title level="j">ACM Computing Survey</title>
+		<idno type="ISSN">0360-0300</idno>
+		<imprint>
+			<biblScope unit="volume">54</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<date type="published" when="2021-03">March 2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<author>
+			<persName><surname>Anthropic</surname></persName>
+		</author>
+		<ptr target="https://www-cdn.anthropic.com/4263" />
+		<title level="m">System card: Claude opus 4 &amp; claude sonnet 4</title>
+		<imprint>
+			<date type="published" when="2025-05">May 2025</date>
+		</imprint>
+	</monogr>
+	<note>b940cabb546aa0e3283f35b686f4f3b2ff47.pdf</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Codeplan: Repository-level coding using llms and planning</title>
+		<author>
+			<persName><forename type="first">Ramakrishna</forename><surname>Bairi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Atharv</forename><surname>Sonwane</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><surname>Kanade</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">C</forename><surname>Vageesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arun</forename><surname>Iyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Suresh</forename><surname>Parthasarathy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sriram</forename><surname>Rajamani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ashok</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shashank</forename><surname>Shet</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3643757</idno>
+		<ptr target="https://doi.org/10.1145/3643757" />
+	</analytic>
+	<monogr>
+		<title level="j">Proc. ACM Softw. Eng</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<date type="published" when="2024-07">July 2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">METEOR: An automatic metric for MT evaluation with improved correlation with human judgments</title>
+		<author>
+			<persName><forename type="first">Satanjeev</forename><surname>Banerjee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alon</forename><surname>Lavie</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/W05-0909/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACL Workshop on Intrinsic and Extrinsic Evaluation Measures for Machine Translation and/or Summarization</title>
+		<editor>
+			<persName><forename type="first">Jade</forename><surname>Goldstein</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Alon</forename><surname>Lavie</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Chin-Yew</forename><surname>Lin</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Clare</forename><surname>Voss</surname></persName>
+		</editor>
+		<meeting>the ACL Workshop on Intrinsic and Extrinsic Evaluation Measures for Machine Translation and/or Summarization<address><addrLine>Ann Arbor, Michigan</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2005-06">June 2005</date>
+			<biblScope unit="page" from="65" to="72" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Building a written corpus of learner english with automatic linguistic annotation</title>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Bryant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mariano</forename><surname>Felice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 12th Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the 12th Workshop on Innovative Use of NLP for Building Educational Applications</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="61" to="68" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Grammatical error correction: A survey of the state of the art</title>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Bryant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Reza</forename><surname>Qorib</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hannan</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hwee Tou</forename><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<idno type="DOI">10.1162/coli_a_00478</idno>
+		<ptr target="https://doi.org/10.1162/coli_a_00478.section6" />
+	</analytic>
+	<monogr>
+		<title level="j">Computational Linguistics</title>
+		<idno type="ISSN">0891-2017</idno>
+		<imprint>
+			<biblScope unit="volume">49</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="643" to="701" />
+			<date type="published" when="2023-09">09 2023</date>
+		</imprint>
+	</monogr>
+	<note>Evaluation</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Re-evaluating the role of Bleu in machine translation research</title>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Callison-Burch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Miles</forename><surname>Osborne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Philipp</forename><surname>Koehn</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/E06-1032/" />
+	</analytic>
+	<monogr>
+		<title level="m">11th Conference of the European Chapter</title>
+		<editor>
+			<persName><forename type="first">Diana</forename><surname>Mccarthy</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Shuly</forename><surname>Wintner</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Trento, Italy</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2006-04">April 2006</date>
+			<biblScope unit="page" from="249" to="256" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">Federico</forename><surname>Cassano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luisa</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akul</forename><surname>Sethi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><surname>Shinn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abby</forename><surname>Brennan-Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Ginesin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><surname>Berman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Chakhnashvili</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anton</forename><surname>Lozhkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carolyn</forename><forename type="middle">Jane</forename><surname>Anderson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arjun</forename><surname>Guha</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2312.12450" />
+		<title level="m">Can it edit? evaluating the ability of large language models to follow code editing instructions</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Multiple sequence alignment modeling: methods and applications</title>
+		<author>
+			<persName><forename type="first">Maria</forename><surname>Chatzou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cedrik</forename><surname>Magis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jia-Ming</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carsten</forename><surname>Kemena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Giovanni</forename><surname>Bussotti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ionas</forename><surname>Erb</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cedric</forename><surname>Notredame</surname></persName>
+		</author>
+		<idno type="DOI">10.1093/bib/bbv099</idno>
+		<ptr target="https://doi.org/10.1093/bib/bbv099" />
+	</analytic>
+	<monogr>
+		<title level="j">Briefings in Bioinformatics</title>
+		<idno type="ISSN">1467-5463</idno>
+		<imprint>
+			<biblScope unit="volume">17</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page" from="1009" to="1023" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">An efficient and adaptive next edit suggestion framework with zero human instructions in ides</title>
+		<author>
+			<persName><forename type="first">Xinfang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyang</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xianying</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junhong</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dajun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yong</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Di</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2508.02473" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Better evaluation for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Dahlmeier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hwee Tou</forename><surname>Ng</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/N12-1067/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2012 Conference of the North American Chapter</title>
+		<editor>
+			<persName><forename type="first">Eric</forename><surname>Fosler-Lussier</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Ellen</forename><surname>Riloff</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Srinivas</forename><surname>Bangalore</surname></persName>
+		</editor>
+		<meeting>the 2012 Conference of the North American Chapter<address><addrLine>Montréal, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2012-06">June 2012</date>
+			<biblScope unit="page" from="568" to="572" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Gemini 2.5: Pushing the frontier with advanced reasoning, multimodality, long context, and next generation agentic capabilities</title>
+		<author>
+			<persName><forename type="first">Google</forename><surname>Deepmind</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2507.06261" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">The humble programmer</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Edsger</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Dijkstra</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/355604.361591</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Communications of the ACM</title>
+		<imprint>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="issue">10</biblScope>
+			<biblScope unit="page" from="859" to="866" />
+			<date type="published" when="1972">1972</date>
+		</imprint>
+	</monogr>
+	<note>The famous quote appears on p. 861. Originally presented as the 1972 ACM Turing Award Lecture</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Crystalbleu: Precisely and efficiently measuring the similarity of code</title>
+		<author>
+			<persName><forename type="first">Aryaz</forename><surname>Eghbali</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Pradel</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3551349.3556903</idno>
+		<ptr target="https://doi.org/10.1145/3551349.3556903" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 37th IEEE/ACM International Conference on Automated Software Engineering, ASE &apos;22</title>
+		<meeting>the 37th IEEE/ACM International Conference on Automated Software Engineering, ASE &apos;22<address><addrLine>New York, NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Towards a standard evaluation method for grammatical error detection and correction</title>
+		<author>
+			<persName><forename type="first">Mariano</forename><surname>Felice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<idno type="DOI">10.3115/v1/N15-1060</idno>
+		<ptr target="https://aclanthology.org/N15-1060/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2015 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<editor>
+			<persName><forename type="first">Rada</forename><surname>Mihalcea</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Joyce</forename><surname>Chai</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Anoop</forename><surname>Sarkar</surname></persName>
+		</editor>
+		<meeting>the 2015 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Denver, Colorado</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2015-06">May-June 2015</date>
+			<biblScope unit="page" from="578" to="587" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Deepseek-coder: When the large language model meets programming -the rise of code intelligence</title>
+		<author>
+			<persName><forename type="first">Qihao</forename><surname>Daya Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dejian</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenda</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wentao</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guanting</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiao</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">K</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fuli</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yingfei</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenfeng</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Liang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2401.14196" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Gusfield</surname></persName>
+		</author>
+		<title level="m">Algorithms on Strings, Trees, and Sequences: Computer Science and Computational Biology</title>
+		<imprint>
+			<publisher>Cambridge University Press</publisher>
+			<date type="published" when="1997">1997</date>
+			<biblScope unit="volume">11</biblScope>
+		</imprint>
+	</monogr>
+	<note>multi-sequence alignment</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyu</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaxi</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dayiheng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianyu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiajun</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keming</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Dang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yichang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">An</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Men</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yibo</forename><surname>Miao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shanghaoran</forename><surname>Quan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunlong</forename><surname>Feng</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2409.12186" />
+		<title level="m">Jingren Zhou, and Junyang Lin. Qwen2.5-coder technical report</title>
+		<meeting><address><addrLine>Xingzhang Ren, Xuancheng Ren</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">From word embeddings to document distances</title>
+		<author>
+			<persName><forename type="first">Matt</forename><surname>Kusner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nicholas</forename><surname>Kolkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kilian</forename><surname>Weinberger</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 32nd International Conference on Machine Learning (ICML)</title>
+		<meeting>the 32nd International Conference on Machine Learning (ICML)</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="957" to="966" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Efficient memory management for large language model serving with pagedattention</title>
+		<author>
+			<persName><forename type="first">Woosuk</forename><surname>Kwon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><forename type="middle">Hao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGOPS 29th Symposium on Operating Systems Principles</title>
+		<meeting>the ACM SIGOPS 29th Symposium on Operating Systems Principles</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">ROUGE: A package for automatic evaluation of summaries</title>
+		<author>
+			<persName><forename type="first">Chin-Yew</forename><surname>Lin</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/W04-1013/" />
+	</analytic>
+	<monogr>
+		<title level="m">Text Summarization Branches Out</title>
+		<meeting><address><addrLine>Barcelona, Spain</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2004-07">July 2004</date>
+			<biblScope unit="page" from="74" to="81" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<author>
+			<persName><forename type="first">L</forename><surname>Robert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">V</forename><surname>Logan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Passos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sameer</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming-Wei</forename><surname>Chang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2112.08634" />
+		<title level="m">Fruit: Faithfully reflecting updated information in text</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Living bibliography for automated program repair</title>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Monperrus</surname></persName>
+		</author>
+		<ptr target="https://program-repair.org/bibliography.html.Online" />
+		<imprint>
+			<date type="published" when="2023-12-16">2023. December 16, 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<author>
+			<persName><forename type="first">Niklas</forename><surname>Muennighoff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qian</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Armel</forename><surname>Zebaze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qinkai</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Terry</forename><surname>Yue Zhuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swayam</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangru</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leandro</forename><surname>Von Werra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shayne</forename><surname>Longpre</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Octopack</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2308.07124</idno>
+		<title level="m">Instruction tuning code large language models</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Exploring code style transfer with neural networks</title>
+		<author>
+			<persName><forename type="first">Karl</forename><surname>Munson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anish</forename><surname>Savla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chih-Kai</forename><surname>Ting</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Serenity</forename><surname>Wade</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kiran</forename><surname>Kate</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kavitha</forename><surname>Srinivas</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2209.06273" />
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title level="m" type="main">Evaluation of llms as coding agents on swe-bench (at 30x speed!)</title>
+		<author>
+			<persName><forename type="first">Graham</forename><surname>Neubig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingyao</forename><surname>Wang</surname></persName>
+		</author>
+		<ptr target="https://www.all-hands.dev/blog/evaluation-of-llms-as-coding-agents-on-swe-bench-at-30x-speed" />
+		<imprint>
+			<date type="published" when="2024-10">October 2024</date>
+		</imprint>
+	</monogr>
+	<note>All Hands AI Blog</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<author>
+			<persName><surname>Openai</surname></persName>
+		</author>
+		<ptr target="https://platform.openai.com/docs/models" />
+		<title level="m">Overview of available models in the OpenAI API, including capabilities and usage guidelines</title>
+		<imprint>
+			<date type="published" when="2025-09-10">September 2025. September 10, 2025</date>
+		</imprint>
+	</monogr>
+	<note>OpenAI API Models Documentation</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Learning to update natural language comments based on code changes</title>
+		<author>
+			<persName><forename type="first">Sheena</forename><surname>Panthaplackel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pengyu</forename><surname>Nie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Milos</forename><surname>Gligoric</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junyi</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jessy</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raymond</forename><surname>Mooney</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.acl-main.168</idno>
+		<ptr target="https://aclanthology.org/2020.acl-main.168/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</title>
+		<editor>
+			<persName><forename type="first">Dan</forename><surname>Jurafsky</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Joyce</forename><surname>Chai</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Natalie</forename><surname>Schluter</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Joel</forename><surname>Tetreault</surname></persName>
+		</editor>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2020-07">July 2020</date>
+			<biblScope unit="page" from="1853" to="1868" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Bleu: a method for automatic evaluation of machine translation</title>
+		<author>
+			<persName><forename type="first">Kishore</forename><surname>Papineni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salim</forename><surname>Roukos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Todd</forename><surname>Ward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Jing</forename><surname>Zhu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 40th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<date type="published" when="2002">2002</date>
+			<biblScope unit="page" from="311" to="318" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Next-generation refactoring: Combining llm insights and ide capabilities for extract method</title>
+		<author>
+			<persName><forename type="first">Dorin</forename><surname>Pomian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhiram</forename><surname>Bellur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Malinda</forename><surname>Dilhara</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zarina</forename><surname>Kurbatova</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Egor</forename><surname>Bogomolov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timofey</forename><surname>Bryksin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danny</forename><surname>Dig</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICSME58944.2024.00034</idno>
+	</analytic>
+	<monogr>
+		<title level="m">2024 IEEE International Conference on Software Maintenance and Evolution (ICSME)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="275" to="287" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">chrF: character n-gram F-score for automatic MT evaluation</title>
+		<author>
+			<persName><forename type="first">Maja</forename><surname>Popović ; Rajan Chatterjee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Federmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Barry</forename><surname>Haddow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Hokamp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Huck</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W15-3049</idno>
+		<ptr target="https://aclanthology.org/W15-3049/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Tenth Workshop on Statistical Machine Translation</title>
+		<editor>
+			<persName><forename type="first">Pavel</forename><surname>Varvara Logacheva</surname></persName>
+		</editor>
+		<editor>
+			<persName><surname>Pecina</surname></persName>
+		</editor>
+		<meeting>the Tenth Workshop on Statistical Machine Translation<address><addrLine>Lisbon, Portugal</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2015-09">September 2015</date>
+			<biblScope unit="page" from="392" to="395" />
+		</imprint>
+	</monogr>
+	<note>Ondřej Bojar</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">A structured review of the validity of BLEU</title>
+		<author>
+			<persName><forename type="first">Ehud</forename><surname>Reiter</surname></persName>
+		</author>
+		<idno type="DOI">10.1162/coli_a_00322</idno>
+		<ptr target="https://aclanthology.org/J18-3002/" />
+	</analytic>
+	<monogr>
+		<title level="j">Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">44</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="393" to="401" />
+			<date type="published" when="2018-09">September 2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">Codebleu: a method for automatic evaluation of code synthesis</title>
+		<author>
+			<persName><forename type="first">Daya</forename><surname>Shuo Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Long</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shujie</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Duyu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neel</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming</forename><surname>Sundaresan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ambrosio</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Blanco</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ma</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2009.10297" />
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">A new perspective on the tree edit distance</title>
+		<author>
+			<persName><forename type="first">Stefan</forename><surname>Schwarz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mateusz</forename><surname>Pawlik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikolaus</forename><surname>Augsten</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Similarity Search and Applications</title>
+		<editor>
+			<persName><forename type="first">Christian</forename><surname>Beecks</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Felix</forename><surname>Borutta</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Peer</forename><surname>Kröger</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Thomas</forename><surname>Seidl</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Cham</addrLine></address></meeting>
+		<imprint>
+			<publisher>Springer International Publishing</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="156" to="170" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">transforming&quot; delete, retrieve, generate approach for controlled text style transfer</title>
+		<author>
+			<persName><forename type="first">Akhilesh</forename><surname>Sudhakar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bhargav</forename><surname>Upadhyay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arjun</forename><surname>Maheswaran</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D19-1322</idno>
+		<ptr target="https://aclanthology.org/D19-1322/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)</title>
+		<editor>
+			<persName><forename type="first">Kentaro</forename><surname>Inui</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Jing</forename><surname>Jiang</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Vincent</forename><surname>Ng</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Xiaojun</forename><surname>Wan</surname></persName>
+		</editor>
+		<meeting>the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)<address><addrLine>Hong Kong, China</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019-11">November 2019</date>
+			<biblScope unit="page" from="3269" to="3279" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<monogr>
+		<author>
+			<persName><forename type="first">Ieee</forename><surname>The</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">The</forename><surname>Open</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Group</forename></persName>
+		</author>
+		<ptr target="https://pubs.opengroup.org/onlinepubs/9699919799/utilities/diff.html" />
+		<title level="m">diff -compare two text files</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1" to="2017" />
+		</imprint>
+	</monogr>
+	<note>IEEE Std 1003 Revision of IEEE Std 1003.1-2008</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Does bleu score work for code migration?</title>
+		<author>
+			<persName><forename type="first">Ngoc</forename><surname>Tran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hieu</forename><surname>Tran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Son</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hoan</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tien</forename><forename type="middle">N</forename><surname>Nguyen</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICPC.2019.00034</idno>
+		<ptr target="https://doi.org/10.1109/ICPC.2019.00034" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 27th International Conference on Program Comprehension, ICPC &apos;19</title>
+		<meeting>the 27th International Conference on Program Comprehension, ICPC &apos;19</meeting>
+		<imprint>
+			<publisher>IEEE Press</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="165" to="176" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">On testing non-testable programs</title>
+		<author>
+			<persName><forename type="first">Elaine</forename><forename type="middle">J</forename><surname>Weyuker</surname></persName>
+		</author>
+		<idno type="DOI">10.1093/comjnl/25.4.465</idno>
+	</analytic>
+	<monogr>
+		<title level="j">The Computer Journal</title>
+		<imprint>
+			<biblScope unit="volume">25</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="465" to="470" />
+			<date type="published" when="1982">1982</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Optimizing statistical machine translation for text simplification</title>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Courtney</forename><surname>Napoles</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ellie</forename><surname>Pavlick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quanze</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Callison-Burch</surname></persName>
+		</author>
+		<idno type="DOI">10.1162/tacl_a_00107</idno>
+		<ptr target="https://aclanthology.org/Q16-1029/" />
+	</analytic>
+	<monogr>
+		<title level="j">Transactions of the Association for Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page" from="401" to="415" />
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Bertscore: Evaluating text generation with bert</title>
+		<author>
+			<persName><forename type="first">Tianyi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">*</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Varsha</forename><surname>Kishore</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">*</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">*</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kilian</forename><forename type="middle">Q</forename><surname>Weinberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoav</forename><surname>Artzi</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=SkeHuCVFDr" />
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">Bertscore: Evaluating text generation with bert</title>
+		<author>
+			<persName><forename type="first">Tianyi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Varsha</forename><surname>Kishore</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kilian</forename><forename type="middle">Q</forename><surname>Weinberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoav</forename><surname>Artzi</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1904.09675" />
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<title level="m" type="main">Codebertscore: Evaluating code generation with pretrained models of code</title>
+		<author>
+			<persName><forename type="first">Shuyan</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Uri</forename><surname>Alon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sumit</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Graham</forename><surname>Neubig</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2302.05527" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

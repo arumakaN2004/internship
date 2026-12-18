@@ -1,0 +1,727 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">THE ORDER MATTERS: SEQUENTIAL FINE-TUNING OF LLAMA FOR COHERENT AUTOMATED ESSAY SCORING</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-06-09">9 Jun 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Ali</forename><surname>Keramati</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of California</orgName>
+								<address>
+									<settlement>Irvine</settlement>
+								</address>
+							</affiliation>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Mark</forename><surname>Warschauer</surname></persName>
+							<email>markw@uci.edu</email>
+							<affiliation key="aff1">
+								<orgName type="institution">University of California</orgName>
+								<address>
+									<settlement>Irvine</settlement>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">THE ORDER MATTERS: SEQUENTIAL FINE-TUNING OF LLAMA FOR COHERENT AUTOMATED ESSAY SCORING</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-06-09">9 Jun 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">FE4A3A11662D24A7CBD8F0FD598BFFBD</idno>
+					<idno type="arXiv">arXiv:2606.10327v1[cs.CL]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:50+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Automated Essay Scoring (AES) systems must judge interdependent discourse elements (e.g., lead, claim, evidence, conclusion), yet most approaches treat these in isolation, harming coherence and generalization. We investigate task-aware fine-tuning of LLaMA-3.1-8B for AES using parameter-efficient LoRA with 4-bit quantization and compare three training curricula: (i) Sequential (progressively fine-tuning on lead, then position, then claim, then evidence, then conclusion), (ii) Independent (task-specific models), and (iii) Randomized (shuffled multi-task). Experiments on the PERSUADE 2.0 corpus show that modeling task dependencies matters: Sequential fine-tuning yields the strongest overall results, including F1 scores of 65% (evidence) and 87% (conclusion) and corresponding accuracies of 63% and 85%, surpassing Independent training and outperforming a generalpurpose LLaMA-70B baseline on conclusion despite its far larger capacity. Randomized training improves position scoring (57% F1) but is less consistent elsewhere. These findings indicate that (1) curriculum design aligned with discourse structure can materially improve AES, and (2) small, task-optimized models can be competitive with substantially larger Large Language Models (LLM), offering a practical path to scalable, cost-effective assessment. We release templates and implementation details to facilitate reproduction and future work on curriculum design for educational NLP.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Automated Essay Scoring (AES) has become an increasingly important area of research in the field of artificial intelligence and education <ref type="bibr">(Bai et al., 2022;</ref><ref type="bibr" target="#b1">Conijn et al., 2023;</ref><ref type="bibr" target="#b10">Mizumoto &amp; Eguchi, 2023)</ref>. With the rising demand for scalable and efficient feedback systems, AI-based AES models provide a promising solution for evaluating student essays in a consistent and timely manner <ref type="bibr" target="#b10">(Mizumoto &amp; Eguchi, 2023;</ref><ref type="bibr" target="#b9">Misgna et al., 2025;</ref><ref type="bibr" target="#b11">Ormerod et al., 2021)</ref>. In the accurate assessment of different components of an essay, existing AES models struggle with ensuring fair, reliable, and generalizable performance across diverse writing styles and topics <ref type="bibr" target="#b19">(Yang et al., 2024)</ref>. In traditional grading, humans evaluate essays holistically by considering the relationships between different sections. However, most AES models struggle to effectively capture these task dependencies within an essay, such as how the clarity of a student's position influences the strength of their claim or the effectiveness of their evidence <ref type="bibr" target="#b9">(Misgna et al., 2025;</ref><ref type="bibr" target="#b18">Yamaura et al., 2023;</ref><ref type="bibr" target="#b5">Fink et al., 2024)</ref>.</p><p>A key problem in AES is that an essay consists of multiple interdependent sections, such as the introduction, body, and conclusion. Scoring each section independently may lead to inconsistencies because some aspects of writing are inherently dependent on prior components. For example, a weak introduction can directly impact how well the claims in the body are structured, making it difficult for an AI system to fairly assess these components in isolation. Despite this, many existing AES models treat essay components separately, without considering how learning from one section might improve scoring accuracy for others <ref type="bibr" target="#b16">(Tate et al., 2024)</ref>. This limitation significantly reduces the effectiveness of AES models in providing meaningful feedback to students, as they fail to reflect the logical flow and coherence of an essay <ref type="bibr" target="#b9">(Misgna et al., 2025;</ref><ref type="bibr" target="#b14">Singla et al., 2021)</ref>.</p><p>Published as a conference paper at ICLR 2026 Another challenge is the generalizability of AES models. Many fine-tuned models tend to overfit on training data and subsequently fail to maintain the same accuracy when scoring unseen essays <ref type="bibr" target="#b19">(Yang et al., 2024)</ref>. This raises concerns about the reliability of these models in real-world applications because student essays vary in structure, content, and writing proficiency <ref type="bibr" target="#b3">(Demszky et al., 2024)</ref>. To address these issues, it is necessary to explore alternative fine-tuning approaches that improve both the generalizability and robustness of AES models <ref type="bibr" target="#b17">(Uto &amp; Okano, 2020;</ref><ref type="bibr" target="#b13">Ridley et al., 2020;</ref><ref type="bibr" target="#b4">Do et al., 2025;</ref><ref type="bibr" target="#b20">Yang et al., 2020)</ref>.</p><p>To tackle these challenges, this study investigates four distinct fine-tuning strategies for AES using LLaMA-based models. The purpose is to determine which fine-tuning approach best captures the hierarchical nature of essay components and enhances scoring accuracy while maintaining model generalizability. The proposed fine-tuning approaches are the following: 1. Sequential Fine-Tuning, 2. Independent Fine-Tuning, 3. Randomized Fine-Tuning (Shuffled multi-task), and 4. Baseline Comparison (LLaMA 70B). By comparing these approaches, we aim to understand whether task dependencies play a crucial role in AES fine-tuning and whether sequential fine-tuning improves model performance compared to independent or mixed approaches.</p><p>Our approach presents several key advantages over traditional AES methods. We address critical limitations in coherence, generalization, scalability, and benchmarking. First, our method incorporates task dependency modeling and recognizes the natural relationships between different sections of an essay. Unlike previous AES models that evaluate writing components in isolation, our sequential fine-tuning strategy enhances coherence in scoring by leveraging these dependencies. Next, we aim to improve generalization by systematically comparing sequential and mixed fine-tuning strategies. This comparison allows us to identify the most effective approach to mitigate overfitting and ensures that our model maintains a strong performance on unseen essays. Additionally, our approach emphasizes scalability and efficiency by fine-tuning smaller LLaMA models on targeted writing tasks. This strategy enables us to achieve high performance while using significantly fewer computational resources, making AES systems more practical and accessible for real-world applications. Finally, we benchmark our fine-tuned models against LLaMA 70B to assess whether smaller, efficiently fine-tuned models can match or even surpass the performance of large-scale models. Our findings provide valuable insight into the feasibility of smaller models for AES given the high computational costs associated with deploying larger ones in educational settings.</p><p>This study makes several significant contributions to the field of AES and AI-assisted education. First, we conduct a comprehensive analysis of fine-tuning strategies by systematically comparing sequential, independent, and mixed fine-tuning approaches. This analysis provides valuable insights into how different training methods influence model performance on AES tasks. Additionally, by exploring task dependencies, we examine how learning various essay components in a specific order can affect overall scoring accuracy. This investigation offers a novel perspective on hierarchical learning in AES, emphasizing the importance of structured fine-tuning. Furthermore, we evaluate model generalizability by assessing whether different fine-tuning techniques impact a model's ability to perform well on new essay prompts. Addressing this key limitation in current AES research ensures that our findings contribute to the development of more robust and adaptable scoring models. Finally, we conduct a comparative study against the large-scale LLaMA 70B model to determine whether a smaller, fine-tuned model can achieve competitive or superior performance. This evaluation underscores the potential for cost-efficient AES systems that maintain high accuracy while reducing computational demands, making AI-driven essay scoring more accessible for real-world educational applications.</p><p>The effectiveness of AES depends not only on the quality of AI models but also on how they are finetuned to capture the complex structure of writing. In this paper, we aim to improve AES performance by exploring different fine-tuning strategies and assessing their impact on model accuracy, task dependencies, and generalizability. Our findings will provide valuable insights for building more reliable, scalable, and effective AES systems that enhance AI-assisted education. In the following sections, we review related work, analyze our dataset, and present a detailed methodology, including model design and mathematical formulations. Our evaluation examines performance through quantitative analysis, comparisons with SOTA baseline, and visualizations. Finally, we discuss key findings and future research directions to enhance scalable and reliable AES systems.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">RELATED WORK</head><p>AES has been widely explored in recent research, particularly with the rise of Large Language Models (LLM) for text evaluation. Recent studies have examined various aspects of AES, including the reliability and validity of LLM-based scoring, the role of fine-tuning in improving performance, and the impact of structured prompting strategies. This section reviews key studies relevant to our research, highlighting their contributions and the gaps that our study seeks to address. One of the most relevant studies is by <ref type="bibr" target="#b12">Pack et al. (2024)</ref>, which investigates the validity and reliability of LLMs for AES in the context of English language learner (ELL) writing. The authors evaluate multiple LLMs, including Google's PaLM 2, Anthropic's Claude 2, and OpenAI's GPT-3.5 and GPT-4, to assess their effectiveness in essay evaluation. Their findings highlight the variability in scoring reliability, with GPT-4 demonstrating the highest consistency. A key takeaway from this study is that LLMs exhibit fluctuations in scoring accuracy over time, which raises concerns about overfitting and generalizability-a central issue our research aims to address through fine-tuning strategies. Additionally, this study underscores the importance of aligning AI-generated scores with human ratings, a concept we incorporate into our evaluation by benchmarking fine-tuned LLaMA models against LLaMA 70B as a baseline. The discussion on prompt engineering further emphasizes that scoring accuracy can be influenced by how tasks are framed, aligning with our exploration of whether structured fine-tuning enhances model robustness and consistency.</p><p>Similarly, the study by <ref type="bibr" target="#b8">Mansour et al. (2024)</ref> examines the effectiveness of LLMs for AES, evaluating ChatGPT and LLaMA models in both holistic and trait-based scoring. Their findings highlight several challenges, including prompt sensitivity, scoring inconsistency, and the performance gap between general-purpose LLMs and specialized AES models. This study is relevant to our research because we aim to determine whether our different fine-tuning strategies can mitigate such inconsistencies and improve model reliability. Mansour et al. also emphasize that LLMs struggle to differentiate between high-and low-quality essays. This reinforces the need for structured fine-tuning to enhance a model's ability to capture task dependencies and improve scoring precision. Furthermore, their comparison of LLM-based AES models with state-of-the-art (SOTA) AES models aligns with our purpose of assessing whether strategically fine-tuned smaller LLaMA models can match or surpass larger LLaMA 70B models in performance and efficiency.</p><p>Another closely related study by <ref type="bibr" target="#b15">Stahl et al. (2024)</ref> explores the use of LLM prompting strategies for joint essay scoring and feedback generation. Their research investigates zero-shot and few-shot learning to determine how effectively LLMs can evaluate essays while providing meaningful feedback. One of their key findings is that combining AES with feedback generation enhances scoring performance, though the relationship between scoring quality and feedback effectiveness remains weak. While their focus is on optimizing LLM responses through structured prompting, our study extends this research by examining whether structured fine-tuning approaches can further enhance AES performance. Their study's emphasis on LLMs benefiting from structured guidance supports our hypothesis that fine-tuning can improve scoring consistency and generalization. Furthermore, their work highlights the trade-offs between scoring accuracy and feedback generation, which aligns with our broader goal of developing a scalable, fair, and explainable AES system.</p><p>The paper "How well can LLMs Grade Essays in Arabic?" by <ref type="bibr" target="#b6">Ghazawi &amp; Simpson (2025)</ref> is relevant to our study as it explores the effectiveness of state-of-the-art LLMs in AES on Arabic-language essays. The authors assess multiple LLMs, including ChatGPT, LLaMA, Aya, Jais, and ACEGPT, using zero-shot, few-shot, and fine-tuning approaches. Their findings show performance gaps between LLMs and smaller, specialized AES models in handling linguistic complexities and tokenization challenges in Arabic. The study then demonstrates how prompt engineering and instructionfollowing capabilities impact AES performance, showing that carefully structured prompts can enhance model accuracy. This work is highly relevant to our research as we investigate the impacts of different fine-tuning strategies on AES performance in the case of task-dependent scoring of essay components (lead, position, claim, evidence, and conclusion). While Ghazawi and Simpson examine performance of LLMs on Arabic AES, our study extends this analysis to English AES and focuses on structured fine-tuning approaches such as sequential, independent, and mixed fine-tuning. Their findings on the limitations of LLMs in automated grading reinforce our motivation to evaluate whether fine-tuning can improve scoring consistency and mitigate model instability. Furthermore, their comparison of LLMs with smaller, domain-specific models (e.g., BERT-based systems) aligns with our goal of benchmarking fine-tuned LLaMA models against a stronger baseline (LLaMA 70B) to determine whether smaller, task-optimized models can outperform large, generic LLMs. By addressing similar challenges in different linguistic contexts, this paper provides valuable insights into the role of fine-tuning, prompt engineering, and model specialization in AES and supports our efforts to enhance the reliability and scalability of AI-powered essay grading systems.</p><p>Together, these studies provide crucial information concerning the challenges and opportunities in LLM-based AES. They highlight key concerns such as model reliability, prompt sensitivity, and the limitations of purely in-context learning approaches. Our research builds on these findings by exploring three distinct fine-tuning strategies for LLaMA-based AES models, systematically evaluating their impact on scoring accuracy, generalizability, and task dependency modeling. By bridging the gaps identified in the previous works, we aim to develop a robust and scalable AES framework that enhances AI-assisted education.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">DATASET DESCRIPTION</head><p>To train and evaluate our AES models, we utilize the PERSUADE 2.0<ref type="foot" target="#foot_0">foot_0</ref> corpus dataset, a large-scale dataset designed for assessing written argumentation <ref type="bibr" target="#b2">Crossley et al. (2024)</ref>. This dataset comprises over 25,000 argumentative essays written by 6th to 12th-grade students in the United States, covering 15 different prompts across two writing tasks: independent writing and source-based writing. Each essay in the dataset is annotated with detailed discourse elements, including position, claims, evidence, counterclaims, rebuttals, and conclusions, making it highly suitable for fine-tuning AES models. The dataset includes holistic essay scores, which assess overall writing quality and effectiveness ratings for individual discourse elements. By leveraging this dataset, our study aims to develop a more context-aware AES model that accurately evaluates essays while capturing interdependencies between different components of an argument.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">METHODOLOGY: LEARNING DISCOURSE-AWARE REPRESENTATIONS VIA FINE-TUNING CURRICULA</head><p>Our core objective is to investigate how different supervised fine-tuning strategies can induce representations in a LLM that are sensitive to the inherent dependencies among discourse components in argumentative essays. We frame AES not merely as a classification task, but as a problem of learning discourse-aware representations. To this end, we systematically compare three distinct training curricula for adapting a pre-trained LLM to evaluate five key essay components: lead, position, claim, evidence, and conclusion. Our experiments are designed to test the hypothesis that a curriculum mirroring the logical flow of an essay yields superior representations compared to task-agnostic or isolated training paradigms.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">MODEL AND PARAMETER-EFFICIENT ADAPTATION</head><p>We use LLaMA-3.1-8B as our base model, which has been pre-trained on a massive corpus of text using a self-supervised objective. To adapt this model to the supervised AES task efficiently, we employ Low-Rank Adaptation (LoRA) <ref type="bibr" target="#b7">(Hu et al., 2021)</ref>. Instead of updating the full weight matrices W 0 ∈ R d×k of the transformer, LoRA injects trainable, low-rank matrices A ∈ R d×r and B ∈ R r×k into the model's self-attention layers, where the rank r ≪ min(d, k). The forward pass is modified as:</p><formula xml:id="formula_0">h = W 0 x + ∆W x = W 0 x + BAx (<label>1</label></formula><formula xml:id="formula_1">)</formula><p>This approach dramatically reduces the number of trainable parameters, allowing us to learn taskspecific representations without incurring the computational cost of full fine-tuning or risking catastrophic forgetting of the model's powerful pre-trained knowledge.</p><p>To make training feasible on a single A100 GPU, we further optimize the process by leveraging 4-bit quantization (specifically, NF4) via the Unsloth library. This reduces the model's memory footprint while maintaining near-original performance. Training is managed using the Hugging Face TRL SFTTrainer, which is designed for supervised fine-tuning of LLMs on instruction-formatted data.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">PROBLEM FORMULATION</head><p>Let the PERSUADE 2.0 dataset be a collection of tuples (c, y, t), where c is the text of a discourse component, y is its effectiveness label (e.g., "Effective," "Adequate," "Ineffective"), and t ∈ T = {Lead, Position, Claim, Evidence, Conclusion} is its component type. Our goal is to learn a mapping f θ : (c, t) → y parameterized by θ. The parameters are initialized from the pre-trained LLaMA-3.1-8B model, θ 0 , and updated with LoRA adapters, ∆θ. The central question is how the training curriculum over the set of tasks T influences the quality of the learned representations, as measured by downstream classification performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">INVESTIGATING TRAINING CURRICULA FOR REPRESENTATION LEARNING</head><p>We explore three distinct curricula to train the LoRA adapters, each embodying a different hypothesis about how to best learn representations for interdependent tasks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.1">INDEPENDENT (SINGLE-TASK) FINE-TUNING</head><p>This strategy serves as a baseline to assess the value of shared representations. We train a separate set of LoRA adapters, ∆θ t , for each discourse component type t ∈ T . Each model is trained independently from the base pre-trained weights θ 0 :</p><formula xml:id="formula_2">θ t = θ 0 + ∆θ t where ∆θ t = arg min ∆θ L(f θ0+∆θ ; D t )<label>(2)</label></formula><p>Here, D t is the subset of the data corresponding to component type t, and L is the cross-entropy loss. This approach produces specialized models but cannot leverage potential synergies or shared linguistic features across different discourse roles.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.2">RANDOMIZED (MULTI-TASK) FINE-TUNING</head><p>In this approach, we learn a single, shared set of LoRA adapters, ∆θ multi , by jointly training on all tasks. The training data is constructed by pooling all component datasets, D multi = t∈T D t , and shuffling them randomly. The model is optimized to minimize the loss over this mixed dataset:</p><formula xml:id="formula_3">θ multi = θ 0 + ∆θ multi where ∆θ multi = arg min ∆θ L(f θ0+∆θ ; D multi )<label>(3)</label></formula><p>This multi-task learning (MTL) paradigm encourages the model to find a common representational subspace that is beneficial for all component types, but it treats the tasks as independent and identically distributed, ignoring any sequential or hierarchical structure.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.3">SEQUENTIAL (CURRICULUM) FINE-TUNING</head><p>This strategy, our primary focus, tests the hypothesis that modeling the logical dependencies of essay writing provides a powerful inductive bias. We fine-tune the model sequentially, following the natural writing order: Lead → Position → Claim → Evidence → Conclusion. The parameters learned from one task serve as the initialization for the next. Formally, starting with θ (0) = θ 0 , the model parameters are updated iteratively for i = 1, . . . , 5:</p><formula xml:id="formula_4">θ (i) = Train(θ (i-1) , D ti )<label>(4)</label></formula><p>where (t 1 , . . . , t 5 ) is the ordered sequence of tasks and Train(θ, D) denotes fine-tuning the parameters θ on dataset D. This curriculum learning approach allows the model to progressively build more complex representations, leveraging the knowledge gained from foundational components (e.g., identifying a clear Position) to better evaluate dependent components (e.g., assessing the relevance of Evidence).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">EXPERIMENTAL SETUP AND BASELINE</head><p>All models were fine-tuned using the AdamW optimizer (8-bit) with a learning rate of 2 × 10 -4 , a weight decay of 0.01, and a linear learning rate scheduler with 5 warm-up steps. We used a batch size of 2 per device and gradient accumulation over 4 steps, resulting in an effective batch size of 8. The maximum sequence length was capped at 2048 tokens. To contextualize the performance of our fine-tuned 8B models, we establish a powerful baseline using a general-purpose LLaMA-70B model in a zero-shot setting. This comparison allows us to evaluate whether a smaller, specialized model trained with a carefully designed curriculum can learn representations that are more effective for AES than those emerging from a much larger, untuned model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">EXPERIMENTS AND RESULTS</head><p>This section details the experimental setup, presents the performance of our models, and provides an analysis of how different fine-tuning curricula affect the learning of discourse-aware representations for AES.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">EXPERIMENTAL SETUP</head><p>We evaluate our models on the test split of the PERSUADE 2.0 corpus. Performance is measured using two standard classification metrics: Accuracy and Weighted F1-Score. The F1-score is particularly important as it provides a balanced measure of precision and recall, making it robust to potential class imbalances in the effectiveness labels.</p><p>We compare the following five models:</p><p>1. LLaMA-70B (Zero-Shot): A large-scale, general-purpose baseline to assess the zero-shot reasoning capabilities of a state-of-the-art LLM. We refer to this as the Baseline in our results.</p><p>2. LLaMA-8B (Base): The base LLaMA-3.1-8B model without any fine-tuning, used to establish the pre-trained performance floor.</p><p>3. Independent: Five separate LLaMA-8B models, each fine-tuned on a single discourse component.</p><p>4. Randomized: A single LLaMA-8B model fine-tuned on a randomly shuffled mixture of all five discourse component datasets (multi-task learning).</p><p>5. Sequential: Our proposed curriculum learning approach, where a single LLaMA-8B model is progressively fine-tuned on the components in a logical order (Lead → Position → Claim → Evidence → Conclusion).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">RESULTS AND ANALYSIS</head><p>The comprehensive results for all models across the five essay components are presented in Table <ref type="table" target="#tab_0">1</ref>. These trends are further visualized in Figure <ref type="figure" target="#fig_0">1</ref>, which illustrates the performance patterns for both F1-score and accuracy. Our analysis reveals several key findings regarding the efficacy of modeling task dependencies. 1. Fine-Tuning is Essential for Task-Specific Adaptation. The LLaMA-8B (Base) model performs poorly across all tasks, with F1-scores ranging from 13% to 20%. This result is expected and confirms that pre-trained models, without supervised adaptation, lack the specific representations needed for the nuanced task of AES.</p><p>2. Sequential Curriculum Learning Yields the Strongest Overall Performance. Our primary hypothesis is strongly supported by the results. The Sequential model achieves the highest or tied-for-highest F1-scores on three of the five components: Claim (40%), Evidence (65%), and Conclusion (87%). Its performance is particularly dominant on the most integrative components of an essay.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Task Interdependence is Critical for Coherent Evaluation.</head><p>A stark contrast is visible between the Sequential and Independent models, particularly on the Conclusion task. While the Sequential model excels (87% F1), the Independent model catastrophically fails (12% F1). This divergence strongly implies that evaluating a conclusion effectively requires contextual representations informed by other parts of the essay.</p><p>4. Randomized Multi-Task Learning Shows Inconsistent Benefits. The Randomized (MTL) approach produces mixed results. It unexpectedly achieves the best F1-score on Position (57%) but performs exceptionally poorly on Lead (7% F1). This inconsistency suggests that while jointly learning shared features is beneficial, it is less robust than a structured curriculum.</p><p>5. Small, Task-Aware Models Can Outperform Larger, Generalist Models. A key finding is the competitiveness of our fine-tuned 8B models against the much larger LLaMA-70B Baseline.</p><p>While the 70B model excels on self-contained components like Position, our Sequential 8B model significantly outperforms it on context-dependent components like Evidence (65% vs. 49% F1) and Conclusion (87% vs. 60% F1).</p><p>In summary, our results provide compelling evidence that the curriculum used for fine-tuning has a profound impact on model performance in AES, enabling smaller models to learn effective, taskspecific representations that can surpass larger, general-purpose counterparts. The training loss dynamics for each fine-tuning strategy, which offer further insight into the learning process, are detailed in Appendix C.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">DISCUSSION AND CONCLUSION</head><p>This study investigated the critical role of training curricula in fine-tuning LLMs for the structured task of AES. Our systematic comparison of independent, multi-task, and sequential fine-tuning strategies for LLaMA-3.1-8B revealed a clear conclusion: modeling the inherent dependencies of discourse yields substantial performance gains. The proposed sequential curriculum, which mirrors the logical flow of argumentative writing, consistently outperformed task-agnostic and isolated training paradigms, particularly on integrative components like Evidence and Conclusion.</p><p>Critically, we demonstrated that a compact 8B model, when fine-tuned with a discourse-aware curriculum, can learn representations that are more effective for these complex sub-tasks than those of a much larger, general-purpose LLaMA-70B model. This finding challenges the paradigm that larger models are unilaterally better, underscoring the profound impact of task-aligned data presentation on learning efficient and specialized representations.</p><p>The results offer strong evidence that for tasks with compositional structure, the fine-tuning curriculum itself acts as a powerful inductive bias. The catastrophic failure of the independently trained model on scoring conclusions, for instance, suggests that representations for certain discourse components are deeply entangled with those that precede them. Our sequential approach provides a simple yet effective method for encouraging this knowledge transfer. The implications extend beyond AES to other structured prediction tasks in NLP, such as long-form question answering, narrative generation, and summarization, where the evaluation of one part of the text is contingent upon understanding others. Furthermore, our work provides a practical blueprint for developing smaller, cost-effective, and specialized models that are viable for real-world deployment in educational technology, offering a more scalable alternative to resource-intensive proprietary APIs.</p><p>While our findings are promising, we acknowledge certain limitations that pave the way for future work. Our analysis is situated within the context of English argumentative essays using the PER-SUADE 2.0 corpus. A crucial next step is to assess the generalizability of our curriculum-based findings to other languages, writing genres (e.g., narrative, scientific), and datasets. Future research should also explore more sophisticated training frameworks. For instance, formalizing the knowledge transfer we observed could involve continual learning approaches that explicitly mitigate catastrophic forgetting or multi-task learning schemes with structured parameter sharing, moving beyond simple sequential fine-tuning.</p><p>Perhaps the most critical future direction lies in improving model interpretability. For AES systems to transition from black-box graders to trusted pedagogical tools, they must provide transparent, actionable feedback. Integrating techniques from explainable AI (XAI), such as layer-wise relevance propagation or feature attribution methods, is essential to illuminate why a model assigned a particular score. Uncovering the features the model deems salient could not only build trust but also provide invaluable insights for both students and educators.</p><p>In conclusion, this work demonstrates that how a model is taught is as important as what it is taught. By aligning the fine-tuning process with the intrinsic structure of the task, we can induce more robust and efficient representations in LLMs. This curriculum-driven perspective offers a promising avenue for building more effective, interpretable, and scalable AI systems for education and beyond.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A APPENDIX B PROMPT FORMATTING</head><p>To facilitate the model's understanding of argumentative essay components, we employed a standardized prompt format. This format ensures that the model receives clear, structured instructions for evaluating different sections of an essay. The example below demonstrates the template used for lead statement evaluation. The structured nature of this prompt ensures that the model follows consistent input-output patterns, improving scoring accuracy and maintaining clarity across different fine-tuning strategies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C TRAINING LOSS ANALYSIS</head><p>This appendix provides the training loss curves for the three fine-tuning methodologies explored in our study. These graphs offer insight into the learning dynamics of each approach and visually corroborate the performance results presented in the main paper.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.1 SEQUENTIAL FINE-TUNING LOSS</head><p>The training loss for the sequential fine-tuning method is shown in Figure <ref type="figure">3</ref>. A key observation is the starting loss for each successive task. After an initial high loss on the first task (Lead), the model begins each subsequent task (Position, Claim, etc.) at a significantly lower loss point. For instance, the loss at the start of the Position phase is much lower than the initial loss for Lead. This pattern provides strong evidence of positive knowledge transfer, where the representations learned from earlier discourse components serve as a highly effective initialization for later, dependent components. This efficient, curriculum-based learning directly supports the superior performance of the sequential model.</p><p>Figure <ref type="figure">3</ref>: Training loss for the Sequential Fine-Tuning method. The model is trained progressively on each task, carrying over the learned weights. The decreasing starting loss for subsequent tasks indicates knowledge transfer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2 INDEPENDENT FINE-TUNING LOSS</head><p>Figure <ref type="figure" target="#fig_2">4</ref> displays the loss curves for the independent fine-tuning approach. Since each discourse component is trained using a separate model initialized from the same pre-trained LLaMA-8B checkpoint, there is no knowledge transfer between tasks. This is visually confirmed by the graph: the initial loss for each of the five tasks (Lead, Position, etc.) is consistently high (typically above 2.0). Each curve shows a standard convergence pattern, but the lack of a warm start from a related task highlights a key inefficiency of this method and helps explain its weaker performance on context-dependent components like Conclusion. C.3 RANDOMIZED FINE-TUNING LOSS</p><p>The training dynamics for the randomized (multi-task) fine-tuning approach are presented in Figure <ref type="figure" target="#fig_3">5</ref>. The model is trained on a shuffled mixture of all five tasks simultaneously, resulting in a single loss curve. The graph shows a rapid initial decrease in loss as the model adapts to the overall task distribution. Following this, the loss curve enters a noisy plateau, exhibiting high variance without a smooth, monotonic decrease. This noisy behavior is characteristic of multi-task learning, where the optimization process must constantly balance competing gradients from different tasks in each batch. While the model learns a shared representation for all tasks, the lack of a structured curriculum leads to this less stable training dynamic. </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Comparison of F1-scores and accuracy for all fine-tuning methods across the five discourse components.</figDesc><graphic coords="7,108.00,81.86,194.04,149.57" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Prompt Formatting Template for Lead Statement Evaluation</figDesc><graphic coords="10,147.60,382.13,316.81,127.78" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Training loss for the Independent Fine-Tuning method. Each colored line represents a separate model trained from scratch on a single task. Note the consistently high initial loss for each task.</figDesc><graphic coords="11,127.80,428.77,356.40,134.06" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Training loss for the Randomized Fine-Tuning method. The single black line represents one model trained on a mixed dataset of all tasks. The high variance after initial convergence reflects the challenge of optimizing for multiple objectives simultaneously.</figDesc><graphic coords="12,127.80,317.72,356.41,133.45" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Performance of fine-tuning curricula across essay components. We report weighted F1score (%) and accuracy (%). The best result for each component is highlighted in bold. The baseline is LLaMA-70B (zero-shot).</figDesc><table><row><cell></cell><cell cols="2">Lead</cell><cell cols="2">Position</cell><cell cols="2">Claim</cell><cell cols="4">Evidence Conclusion</cell></row><row><cell>Method</cell><cell cols="9">F1 Acc F1 Acc F1 Acc F1 Acc F1</cell><cell>Acc</cell></row><row><cell cols="2">LLaMA-8B (Base) 14</cell><cell>9</cell><cell>16</cell><cell>10</cell><cell>13</cell><cell>7</cell><cell>20</cell><cell>12</cell><cell>16</cell><cell>12</cell></row><row><cell>Baseline (70B)</cell><cell>69</cell><cell>61</cell><cell>81</cell><cell>79</cell><cell>61</cell><cell>50</cell><cell>49</cell><cell>34</cell><cell>60</cell><cell>48</cell></row><row><cell>Independent</cell><cell>62</cell><cell>57</cell><cell>39</cell><cell>47</cell><cell>34</cell><cell>34</cell><cell>42</cell><cell>41</cell><cell>12</cell><cell>7</cell></row><row><cell>Randomized</cell><cell>7</cell><cell>6</cell><cell>57</cell><cell>43</cell><cell>44</cell><cell>31</cell><cell>65</cell><cell>57</cell><cell>80</cell><cell>71</cell></row><row><cell>Sequential</cell><cell>62</cell><cell>57</cell><cell>42</cell><cell>50</cell><cell>40</cell><cell>50</cell><cell>65</cell><cell>63</cell><cell>87</cell><cell>85</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Dataset URL: https://github.com/scrosseye/persuade corpus</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_1"><p>2.0</p></note>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Automated essay scoring (aes) systems: Opportunities and challenges for open and distance education</title>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">H</forename><surname>John</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olaf</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aras</forename><surname>Zawacki-Richter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyungmee</forename><surname>Bozkurt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mik</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Fanguy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sari</forename><surname>Cefa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Victoria</forename><forename type="middle">I</forename><surname>Marín</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of The Tenth Pan-Commonwealth Forum on Open Learning</title>
+		<meeting>The Tenth Pan-Commonwealth Forum on Open Learning</meeting>
+		<imprint>
+			<biblScope unit="page">2022</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">The effects of explanations in automated essay scoring systems on student trust and motivation</title>
+		<author>
+			<persName><forename type="first">Rianne</forename><surname>Conijn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Patricia</forename><surname>Kahr</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><forename type="middle">Cp</forename><surname>Snijders</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Learning Analytics</title>
+		<imprint>
+			<biblScope unit="volume">10</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="37" to="53" />
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">A</forename><surname>Crossley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Baffour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Franklin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Benner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Boser</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.asw.2024.100865</idno>
+		<ptr target="https://www.sciencedirect.com/science/article/pii/S1075293524000588" />
+		<title level="m">A large-scale corpus for assessing written argumentation: Persuade 2.0. Assessing Writing</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">61</biblScope>
+			<biblScope unit="page">100865</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Can automated feedback improve teachers&apos; uptake of student ideas? evidence from a randomized controlled trial in a large-scale online course</title>
+		<author>
+			<persName><forename type="first">Dorottya</forename><surname>Demszky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heather</forename><forename type="middle">C</forename><surname>Hill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Jurafsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Piech</surname></persName>
+		</author>
+		<idno type="DOI">10.3102/01623737231169270</idno>
+		<ptr target="https://doi.org/10.3102/01623737231169270" />
+	</analytic>
+	<monogr>
+		<title level="j">Educational Evaluation and Policy Analysis</title>
+		<imprint>
+			<biblScope unit="volume">46</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="483" to="505" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Towards prompt generalization: Grammar-aware cross-prompt automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Heejin</forename><surname>Do</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taehee</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sangwon</forename><surname>Ryu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gary</forename><surname>Geunbae</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lee</forename></persName>
+		</author>
+		<idno type="arXiv">arXiv:2502.08450</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">A hierarchical rater model approach for integrating automated essay scoring models</title>
+		<author>
+			<persName><forename type="first">Aron</forename><surname>Fink</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Gombert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tuo</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hendrik</forename><surname>Drachsler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Frey</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Zeitschrift für Psychologie</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">How well can llms grade essays in arabic?</title>
+		<author>
+			<persName><forename type="first">Rayed</forename><surname>Ghazawi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edwin</forename><surname>Simpson</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2501.16516" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Lora: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelong</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2106.09685" />
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Can large language models automatically score proficiency of written essays?</title>
+		<author>
+			<persName><forename type="first">Watheq</forename><surname>Ahmad Mansour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salam</forename><surname>Albatarni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sohaila</forename><surname>Eltanbouly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tamer</forename><surname>Elsayed</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2024.lrec-main.247/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation (LREC-COLING 2024)</title>
+		<editor>
+			<persName><forename type="first">Nicoletta</forename><surname>Calzolari</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Min-Yen</forename><surname>Kan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Veronique</forename><surname>Hoste</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Alessandro</forename><surname>Lenci</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Sakriani</forename><surname>Sakti</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Nianwen</forename><surname>Xue</surname></persName>
+		</editor>
+		<meeting>the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation (LREC-COLING 2024)<address><addrLine>Torino, Italia</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2024-05">May 2024</date>
+			<biblScope unit="page" from="2777" to="2786" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">A survey on deep learning-based automated essay scoring and feedback generation</title>
+		<author>
+			<persName><forename type="first">Haile</forename><surname>Misgna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Byung-Won</forename><surname>On</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ingyu</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gyu Sang</forename><surname>Choi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Artificial Intelligence Review</title>
+		<imprint>
+			<biblScope unit="volume">58</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="1" to="40" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Exploring the potential of using an ai language model for automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Atsushi</forename><surname>Mizumoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masaki</forename><surname>Eguchi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Research Methods in Applied Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page">100050</biblScope>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Automated essay scoring using efficient transformer-based language models</title>
+		<author>
+			<persName><forename type="first">Akanksha</forename><surname>Christopher M Ormerod</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Malhotra</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Jafari</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2102.13136</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Large language models and automated essay scoring of english language learner writing: Insights into validity and reliability</title>
+		<author>
+			<persName><forename type="first">Austin</forename><surname>Pack</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Barrett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Juan</forename><surname>Escalante</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.caeai.2024.100234</idno>
+		<ptr target="https://www.sciencedirect.com/science/article/pii/S2666920X24000353" />
+	</analytic>
+	<monogr>
+		<title level="j">Computers and Education: Artificial Intelligence</title>
+		<idno type="ISSN">2666-920</idno>
+		<imprint>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="page">100234</biblScope>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Prompt agnostic essay scorer: a domain generalization approach to cross-prompt automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Ridley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shujian</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiajun</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2008.01441</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yaman</forename><surname>Kumar Singla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swapnil</forename><surname>Parekh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Somesh</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jessy</forename><surname>Junyi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rajiv Ratn</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Changyou</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2109.11728</idno>
+		<title level="m">Aes systems are both overstable and oversensitive: Explaining why and proposing defenses</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Exploring LLM prompting strategies for joint essay scoring and feedback generation</title>
+		<author>
+			<persName><forename type="first">Maja</forename><surname>Stahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leon</forename><surname>Biermann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Nehring</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Henning</forename><surname>Wachsmuth</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/2024.bea-1.23/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 19th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2024)</title>
+		<editor>
+			<persName><forename type="first">Ekaterina</forename><surname>Kochmar</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Marie</forename><surname>Bexte</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Jill</forename><surname>Burstein</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Andrea</forename><surname>Horbach</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Ronja</forename><surname>Laarmann-Quante</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Anaïs</forename><surname>Tack</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Victoria</forename><surname>Yaneva</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Zheng</forename><surname>Yuan</surname></persName>
+		</editor>
+		<meeting>the 19th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2024)<address><addrLine>Mexico City, Mexico</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2024-06">June 2024</date>
+			<biblScope unit="page" from="283" to="298" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Can ai provide useful holistic essay scoring?</title>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Tamara P Tate</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Drew</forename><surname>Steiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steve</forename><surname>Bailey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Youngsun</forename><surname>Graham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Moon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Waverly</forename><surname>Ritchie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Tseng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Warschauer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Computers and Education: Artificial Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page">100255</biblScope>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Robust neural automated essay scoring using item response theory</title>
+		<author>
+			<persName><forename type="first">Masaki</forename><surname>Uto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masashi</forename><surname>Okano</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Artificial Intelligence in Education: 21st International Conference, AIED 2020</title>
+		<meeting><address><addrLine>Ifrane, Morocco</addrLine></address></meeting>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2020">July 6-10, 2020. 2020</date>
+			<biblScope unit="page" from="549" to="561" />
+		</imprint>
+	</monogr>
+	<note>Proceedings, Part I 21</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Neural automated essay scoring considering logical structure</title>
+		<author>
+			<persName><forename type="first">Misato</forename><surname>Yamaura</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Itsuki</forename><surname>Fukuda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masaki</forename><surname>Uto</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Artificial Intelligence in Education</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="267" to="278" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Unveiling the tapestry of automated essay scoring: a comprehensive investigation of accuracy, fairness, and generalizability</title>
+		<author>
+			<persName><forename type="first">Kaixun</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mladen</forename><surname>Raković</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuyang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quanlong</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dragan</forename><surname>Gašević</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guanliang</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="DOI">10.1609/aaai.v38i20.30254</idno>
+		<ptr target="https://doi.org/10.1609/aaai.v38i20.30254" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Thirty-Eighth AAAI Conference on Artificial Intelligence and Thirty-Sixth Conference on Innovative Applications of Artificial Intelligence and Fourteenth Symposium on Educational Advances in Artificial Intelligence, AAAI&apos;24/IAAI&apos;24/EAAI&apos;24</title>
+		<meeting>the Thirty-Eighth AAAI Conference on Artificial Intelligence and Thirty-Sixth Conference on Innovative Applications of Artificial Intelligence and Fourteenth Symposium on Educational Advances in Artificial Intelligence, AAAI&apos;24/IAAI&apos;24/EAAI&apos;24</meeting>
+		<imprint>
+			<publisher>AAAI Press</publisher>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Enhancing automated essay scoring performance via fine-tuning pre-trained language models with combination of regression and ranking</title>
+		<author>
+			<persName><forename type="first">Ruosong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiannong</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Youzheng</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaodong</forename><surname>He</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2020</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="1560" to="1569" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

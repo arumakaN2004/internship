@@ -1,0 +1,1064 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Recovering Accuracy from Completed Fine-Tuning Searches</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Junning</forename><surname>Zhu</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Beijing Normal-Hong Kong Baptist University</orgName>
+							</affiliation>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Jianxiong</forename><surname>Guo</surname></persName>
+							<email>&lt;jianxiongguo@bnu.edu.cn&gt;.</email>
+							<affiliation key="aff1">
+								<orgName type="institution">Beijing Normal University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Recovering Accuracy from Completed Fine-Tuning Searches</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">186777A638DC665B3BB8D6009C609027</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:55+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Hyperparameter searches for fine-tuning pretrained models can consume substantial training resources, yet the classifier they return is not always the most accurate one they have trained. Rather than repeating a disappointing search, we find that changing the final selection achieves accuracy comparable to that of a new search, even when the online monitor changes which configurations are explored. Across 270 vision and 72 multiple-choice language multi-fidelity searches, re-selecting checkpoints from log-lossguided searches by the Brier score after temperature scaling reduces mean test error from 13.01% to 11.32% and from 23.22% to 22.01%, respectively, compared with 11.22% and 22.77% for new searches guided by that score. Changing the selection score drives recovery in vision, while access to intermediate checkpoints is particularly valuable in language. We explain how confidence growth affects model rankings, derive conditions for disagreement between scores after temperature scaling, and examine how candidate composition and validation size affect selection. These findings offer an alternative to repeating a search: load a better checkpoint or retrain only the selected configuration.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.">Introduction</head><p>Fine-tuning pretrained models is widely used to build classifiers for specialized domains such as medical imaging and scientific question answering. Developing an accurate classifier often requires comparing learning rates, adaptation strategies <ref type="bibr" target="#b13">(Hu et al., 2022)</ref> and training lengths under a limited computational budget. Multi-fidelity hyperparameter optimization (HPO) makes these comparisons more efficient by allocating further training to promising candidates <ref type="bibr" target="#b14">(Jamieson &amp; Talwalkar, 2016;</ref><ref type="bibr" target="#b17">Li et al., 2018;</ref><ref type="bibr" target="#b18">Lindauer et al., 2022)</ref>. When a search returns a disappointing model, one response is to improve the search and run it again. Yet every multi-fidelity search makes two separate decisions. An online monitor determines which candidates receive further training, and a return rule selects the final model. A disappointing result can come from either decision.</p><p>Validation log-loss often serves as both. It is the training objective and a strictly proper scoring rule <ref type="bibr" target="#b8">(Gneiting &amp; Raftery, 2007)</ref>, and it often serves by default both as the online metric for early stopping and pruning and as the criterion that selects the final checkpoint <ref type="bibr" target="#b29">(Wolf et al., 2020;</ref><ref type="bibr" target="#b10">Guan et al., 2025)</ref>. During fine-tuning, however, networks grow more confident as they revisit the same examples, and validation log-loss can rise while accuracy still improves <ref type="bibr" target="#b12">(Guo et al., 2017)</ref>. Recent work shows that temperature scaling can reverse the ranking of checkpoints and configurations, and proposes to select models after calibration <ref type="bibr" target="#b26">(Ranjan et al., 2024;</ref><ref type="bibr" target="#b1">Berta et al., 2025)</ref>. Two questions remain open for real searches. Does guiding a search by raw log-loss keep it from training strong classifiers, or does the search train them and fail to return them? And once every candidate is calibrated, why do proper scores still disagree about which classifier errs least?</p><p>Figure <ref type="figure" target="#fig_0">1a</ref> shows both questions in a Successive Halving search over 24 fine-tuned candidates on the texture dataset DTD, pruned by raw validation log-loss. The search prunes a rank-8 AIMv2-L adapter at epoch 5, although its full run would have reached 16% test error, and a rank-16 adapter of the same backbone at epoch 10. Its three final survivors give 17.7% test error. Allowed to choose among all 35 evaluated checkpoints, raw log-loss does worse, 19.7%, because it prefers an early checkpoint with small logits. Calibrated log-loss chooses a checkpoint with 17.2% error, and the Brier score on the same calibrated probabilities chooses the pruned rank-16 adapter, with 16.0%. The better model was in the archive all along. Figure <ref type="figure" target="#fig_0">1b</ref> shows that the same holds for real searches. Across 54 matched vision searches on Der-maMNIST, DTD and EuroSAT and 18 matched language searches on ARC-Challenge, OpenBookQA and MedQA, re-selecting from completed raw log-loss searches by the calibrated Brier score lowers mean test error from 13.01% to 11.32% in vision and from 23.22% to 22.01% in language, as low as fresh searches guided by that score.</p><p>1 <ref type="url" target="https://arxiv.org/abs/2612.09948v1">arXiv:2612.09948v1 [cs.LG] 6 Dec 2026</ref> Recovering Accuracy from Completed Fine-Tuning Searches 5 10 15 20 training epoch 16 19 22 25 test error (%) raw log-loss 19.7% final survivors 17.7% cal. log-loss 17.2% cal. Brier 16.0% pruned r8, full run pruned r16 (ep 10) 40 5 high-LR runs (36.8-42.6%) (a) DTD replay (35 evaluated checkpoints) -3 -2 -1 0 change in test error vs. native raw log-loss (pp) DermaMNIST DTD EuroSAT Vision mean (54 pairs) OpenBookQA ARC-Challenge MedQA Language mean (18 pairs) 17.1 → 13.8% 19.6 → 17.8% 2.3 → 2.4% 13.01 → 11.32% 13.7 → 12.3% 13.8 → 12.7% 42.1 → 41.0% 23.22 → 22.01% raw → reselected Reselect cal. Brier In this paper, we ask how much accuracy completed finetuning searches leave behind, why validation log-loss misranks fine-tuned candidates before and after calibration, and which return rule to use instead.</p><p>Completed searches already contain more accurate models. Across 342 multi-fidelity searches, changing the final selection recovers accuracy comparable to that obtained by changing the online monitor and running a new search. In vision, applying a common selection rule shrinks the gap between raw log-loss and calibrated Brier searches from 1.79 to 0.10 percentage points. In language, access to intermediate checkpoints recovers most of the improvement, and selection by the calibrated Brier score improves all 18 log-loss-guided searches. These findings reveal how the accuracy obtained from a completed search depends jointly on the available checkpoints and the score used to select them (Section 2).</p><p>Log-loss misranks fine-tuned models before and after calibration. Before calibration, repeated passes over the training set inflate confidence even while accuracy still improves. Rescaling each checkpoint's logits to their first-epoch mean norm, which changes no predicted class, removes about four fifths of the test error that raw log-loss loses by stopping early in 720 vision runs. After calibration, we prove that rare severe errors move calibrated log-loss at first order in their tail load but the calibrated Brier score only at second order (Proposition 1). Where the two calibrated scores disagree in our search archives, calibrated log-loss prefers the checkpoint with more validation errors in 52 of 58 cases (Section 3).</p><p>Candidates and validation data decide the return rule.</p><p>The two calibrated scores barely differ within one run and diverge across backbones and learning rates, where cautious and aggressive models compete. Validation-set size, schedule peaking and deployment goals govern when validation error suffices, when the calibrated Brier score helps, and when calibrated log-loss remains preferable (Section 4).</p><p>Our study comprises 342 multi-fidelity searches on six of sixteen classification benchmarks, alongside 1,008 controlled fine-tuning runs across all sixteen. Before running another search, look again at the checkpoints the last one already trained.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Recovery from Completed Searches</head><p>A multi-fidelity search trains configurations in rungs of growing budget and promotes promising candidates to higher budgets. Let H m denote all checkpoints evaluated by a search guided by monitor m, and let S(H m ) ⊆ H m denote those eligible for final selection. A return rule r selects h(m, S, r) = arg min</p><formula xml:id="formula_0">h∈S(Hm) r(h).<label>(1)</label></formula><p>The online monitor and the return rule serve different purposes. During search, m helps decide whether an unfinished configuration merits further training budget. At return, r selects the best classifier among checkpoints already evaluated. A score useful for allocating training resources need not be the most effective criterion for choosing the resulting classifier. Common multi-fidelity implementations nonetheless couple the two decisions, reusing r = m on the final rung or at each configuration's highest reached budget. Together with their validation predictions, the evaluated checkpoints H m form the search's archive, and applying another scope or rule to the archive after the search is re-selection. Consider two searches with the same task, budget and seed, one guided by raw log-loss (k = 0) and one by a better monitor (k = 1). With E the test error, the gap between their native returns h k splits exactly into what </p><formula xml:id="formula_1">E( h 0 ) -E( h 1 ) Gnative = I 0 (r) -I 1 (r) + G arch (r), (<label>2</label></formula><formula xml:id="formula_2">)</formula><p>where</p><formula xml:id="formula_3">I k (r) = E( h k ) -E( h r k ) is the error that re-selection by r removes from archive k and G arch (r) = E( h r 0 ) - E( h r</formula><p>1 ) is the difference between the archives under the common rule. When G arch (r) is small, the original search already yields a classifier of comparable accuracy under rule r without new training.</p><p>Searches. In vision, we fine-tune DINOv3 ViT-B and SigLIP2-B with LoRA <ref type="bibr" target="#b13">(Hu et al., 2022)</ref> on DermaMNIST, DTD and EuroSAT. Each of 54 blocks fixes a task, a backbone, a seed and a proposer, namely random sampling, SMAC <ref type="bibr" target="#b18">(Lindauer et al., 2022)</ref> or the TPE sampler of Optuna <ref type="bibr" target="#b0">(Akiba et al., 2019)</ref>, and runs five Hyperband searches <ref type="bibr" target="#b17">(Li et al., 2018)</ref> that differ only in their online monitor: raw log-loss, the raw Brier score, calibrated log-loss, validation error or the calibrated Brier score, which applies the Brier score after fitting a temperature to each checkpoint (Section 3.2). Each search spends about 400 epochs on a five-dimensional space of learning rate, weight decay, rank, dropout and head learning rate, evaluates about 67 checkpoints trained for 2 to 20 epochs, recording every checkpoint's validation predictions and retaining the adapter weights needed for the reported returns (Appendix A). In language, we fine-tune Qwen3-4B and Phi-4-mini-instruct with LoRA on three multiple-choice tasks. Each of 18 blocks runs four SMAC searches, one per monitor except the raw Brier score, with budgets of 64 to 512 updates, about 10,000 updates and 64 evaluated checkpoints per search, and stores the option probabilities of every checkpoint on 400 validation and up to 800 test questions. Intervals resample the 18 task-backbone-seed groups of vision blocks and the six model-task groups of language blocks (Appendix A).</p><p>The gap arises at return. Table <ref type="table" target="#tab_0">1</ref> compares return rules inside the archives of the raw log-loss searches (A) and the five monitors under native and common return (B). Under native return, the raw log-loss searches end at 13.01% test error in vision against 11.22% for the calibrated Brier searches, a gap of 1.79 points [1.03, 2.56]. Re-selected from all evaluated rungs by the calibrated Brier score, the same archives return 11.32%, improving 37 of 54 searches and worsening 6. The recovery concentrates on DermaMNIST and DTD, from 17.10% to 13.83% and from 19.60% to 17.76%, while on EuroSAT every search ends near 2.4%. All three proposers recover alike, from 12.87-13.14% to 11.28-11.35% (Appendix C). The difference to the calibrated Brier searches shrinks to 0.10 points [-0.05, 0.27], and 40 of 54 pairs end within half a point of each other, against 19 under native return (Figure <ref type="figure">2a</ref>). Under the common rule the archives of all five monitors return between 11.22% and 11.32%. In language the native gap is smaller and uncertain, 0.45 points [-0.40, 1.35], but re-selection improves all 18 raw log-loss searches, from 23.22% to 22.01%.</p><p>Here the raw log-loss archives yield slightly lower error under the common calibrated Brier rule (0.64 points [0.28, 1.00]), whereas split-test diagnostics place the attainable error of the two archives within a tenth of a point in both settings (Appendix C).</p><p>0 2 4 6 native gap (pp) -1 0 1 2 common-rule gap (pp) ±0.5 pp mean: +1.79 → + 0.10 pp y = x (a) Gap across 54 pairs DermaMNIST DTD EuroSAT 1 20 40 proposal index 1/8 1/4 1/2 1 2 LR ratio (raw LL / VE) sel. warm-up (b) Online LR steering SMAC TPE Random ≤5 8-16 20 ep 0% 50% 80% Vision (54) (c) Selected rung raw LL VE Brier 64 128 256 512 Language budget (updates) 0% 50% 100% 18/18 native Lang. (18) Vision Language -1.0 -0.5 0.0 0.5 all minus final rung (pp) raw LL cal. LL val. err. cal. Brier (d) Keeping all rungs Figure 2. How the monitor and the return convention shape a search. (a) Test error of each vision search guided by raw log-loss minus that of its calibrated Brier twin, under native return (horizontal) and under the common calibrated Brier rule (vertical), for 54 pairs. The diamond marks the mean and the band ±0.5 points. (b) Median learning rate proposed under raw log-loss relative to validation error over a rolling window of seven proposals, for 42 logged pairs. Open markers give the median ratio of the returned learning rates over the 54 blocks. (c) Training length of the checkpoint that each rule selects from all rungs of the raw log-loss archives. The hatched bar is the native SMAC return. (d) Test error when returning from all evaluated rungs minus that from the final rung only. Dots are tasks.</p><p>Two levers. Changing the return score drives recovery in our vision searches (Figure <ref type="figure">2c</ref>). Validation error among final-rung checkpoints already reduces mean test error from 13.01% to 11.34%. Giving raw log-loss access to all evaluated checkpoints leaves the error at 13.01%: it selects from the first five epochs in 29 of 54 searches, whereas the calibrated Brier score and validation error select epoch 20 in 39 and 43 searches, respectively.</p><p>In our language searches, where accuracy can peak before the 512-update cap, the main gain comes from making intermediate checkpoints eligible for selection. SMAC 2.4.1 compares configurations at the highest budget each has reached. All 18 raw log-loss searches return a checkpoint at 256 updates, although the minimum raw log-loss occurs at 128 updates in every one of the 72 language archives. Selecting the lowest-loss checkpoint across all rungs reduces test error from 23.22% to 22.09%, whereas SMAC's alternative incumbent conventions still rank configurations rather than checkpoints and recover less accuracy (Appendix C). Final-rung validation error leaves 0.55 points [0.04, 1.18] more error than calibrated Brier selection across all rungs. The two settings thus reveal distinct sources of recovery: changing how checkpoints are scored and changing which checkpoints can be selected. Evaluating all rungs with the calibrated Brier score addresses both.</p><p>The monitor still steers the search. After a shared warmup, the model-based proposers that receive raw log-loss move to learning rates two to three times lower than under validation error (Figure <ref type="figure">2b</ref>), consistent with the sensitivity of raw log-loss to confidence growth that we examine next.</p><p>Random sampling ignores the score. Despite exploring different regions of the hyperparameter space, the searches return similarly accurate classifiers under a common selection rule. Mai et al. (2024) observed that fine-tuning preserves abilities that a miscalibrated output hides. Here the search preserved the better model, and the return rule hid it. What to keep. Expanding the set of eligible checkpoints always allows the return rule to attain a validation score at least as good as before, yet whether this translates into greater accuracy depends on what the score rewards (Appendix B). Figure 2d shows both outcomes. In our vision searches, where accuracy rises until the final epoch, keeping all evaluated rungs leaves validation error and the calibrated Brier score within 0.04 points of the final rung, but raises the test error of raw log-loss by 0.21 points and of calibrated log-loss by 0.32 points by giving them access to earlier checkpoints that score better on log-loss. In our language searches, the same expansion makes accurate intermediate checkpoints available, lowering the error of raw log-loss by 0.98 points and of the calibrated Brier score by 0.42 points, though not that of validation error (Section 4). Whether retaining intermediate checkpoints improves the returned model therefore depends on how the selection score ranks earlier and later stages of training.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Why Log-Loss Misranks Checkpoints</head><p>We study the two failures of log-loss in fixed candidate pools, in which every candidate is trained to the end. Each vision pool holds 24 candidates on one of ten tasks, six pretrained backbones each fine-tuned with LoRA at two ranks and fully at two learning rates, and saves all twenty epochs. With three seeds, the 720 vision runs hold 14,400 checkpoints. Each language pool holds sixteen LoRA runs of four open models on one of six multiple-choice tasks, 288 runs in all (Appendix A). </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1.">Confidence Growth before Calibration</head><p>For a checkpoint h, let L h (β) be its mean validation logloss when its logits are multiplied by an inverse temperature β. Raw log-loss is L h (1), the profiled log-loss is L * h = min β∈[0.05, 20] L h (β), and the scale gap</p><formula xml:id="formula_4">C h = L h (1) - L *</formula><p>h ≥ 0 is the part of the raw loss that a better temperature alone would remove, without changing any prediction. For two candidates a and b, the difference in raw log-loss splits into two parts,</p><formula xml:id="formula_5">L b (1) -L a (1) = (C b -C a ) -(L * a -L * b ), (<label>3</label></formula><formula xml:id="formula_6">)</formula><p>so raw log-loss ranks a ahead of b whenever the lead of b in profiled loss is smaller than its excess scale gap. Equation (3) separates the raw loss into its temperature-profiled loss and the excess from its original scale, restricting the variational refinement of <ref type="bibr" target="#b1">Berta et al. (2025)</ref> to scalar temperatures. During fine-tuning the two terms move in opposite directions. The profiled loss falls as the predictions improve, the scale gap grows as the model becomes more confident, and raw log-loss turns upward once the gap grows faster.</p><p>The gap grows with the norm of the logits. Write the centered logits of an input at training time t as zt = s t v t , with norm s t and unit direction v t , and let p t be the predicted probabilities and y the label. The log-loss ℓ t of the input changes as</p><formula xml:id="formula_7">lt = ṡt s t p t -e y , zt + s t p t -e y , vt .<label>(4)</label></formula><p>The second term follows the direction of the logits, which determines every prediction. The first follows the norm alone, and the mean of its inner product over the validation set is exactly the slope ∂ β L t (1), positive whenever calibration would soften the predictions. A common relative growth of the norms therefore raises validation log-loss without changing a single prediction (Appendix B). Rescaling tests this account directly. We multiply the centered logits of each epoch by one factor that restores their mean norm after the first epoch, which uses no labels and changes no prediction. Stopping on the rescaled log-loss reduces the test error that raw log-loss loses by stopping early from 1.7 to 0.4 points on average, on nine of the ten vision tasks (Figure <ref type="figure" target="#fig_1">3a</ref>). Conversely, a monitor that keeps the logits of the first epoch and lets only their mean norm grow as in training loses 7.7 points, because the norm alone moves its minimum to the first epochs.</p><p>Repetition lets the scale outrun the improvement. Figure 3b compares twenty passes over 2,000 CIFAR-100 examples against one pass over 40,320 fresh examples at the same 1,260 updates. Repetition drives the calibrating inverse temperature well below one, and raw log-loss then stops seven of eight runs early, 3.9 points of test error too early on average. Spent on fresh examples, the same updates keep the temperature near one and the stopping point near the end of training. Twenty passes over 45,000 examples bring both effects back, so a larger training set does not prevent them once it is repeated (Appendix D). The pools train on about 2,000 examples per task, and on DTD this is the full official training split of 1,880 images. The effect is common. Raw log-loss stops more than half of the 720 vision runs earlier than profiled log-loss does. A temperature shared by two checkpoints changes no prediction, yet applying one to the raw log-loss stopping point and the final checkpoint reverses their order in 349 of 720 vision runs and 101 of 288 language runs. Label smoothing and weight decay do not remove the effect (Appendix D).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2.">Severe Errors after Calibration</head><p>Temperature scaling removes the scale gap by construction, yet the choice of score still matters: in Figure <ref type="figure" target="#fig_0">1a</ref>, calibrated log-loss selects a less accurate classifier than the Brier score evaluated on the same temperature-scaled probabilities. For each checkpoint, we fit the inverse temperature by minimizing log-loss on one stratified half of the validation set, evaluate log-loss -log p y and the Brier score ∥p -e y ∥ 2 <ref type="bibr" target="#b2">(Brier, 1950)</ref> on the other half, and average over the two directions. Using the same probabilities isolates the effect of the scoring rule; we call the resulting criteria calibrated log-loss and the calibrated Brier score. They are crossfitted, unsmoothed versions of the refinement criteria of <ref type="bibr" target="#b1">Berta et al. (2025)</ref>, whose original versions and Brier-fitted temperatures achieve similar accuracy (Appendix E).</p><p>In the Gaussian linear model studied by <ref type="bibr" target="#b1">Berta et al. (2025)</ref>, classification error and refinement under symmetric proper losses are ordered by a single alignment parameter. Finetuned classifiers can differ along another dimension: one may make fewer but more confident errors, while another makes more errors with lower confidence (Appendix B.2).</p><p>The following construction shows how this difference shifts the fitted temperature and reverses classifier rankings. Proposition 1 (Fewer errors, higher calibrated log-loss).</p><p>Let binary classifier A have margin +1 with probability 1 -q and -1 with probability q &lt; 1 2 , and let classifier B have margin</p><formula xml:id="formula_8">m B =      +1</formula><p>with probability (1 -ϵ)(1 -e), -1 with probability (1 -ϵ) e, -M with probability ϵ, so that the rare severe errors of B carry a tail load κ = ϵM , their probability times their margin. Map margin m to p y = σ(βm) at inverse temperature β ≥ 0, and calibrate each classifier with the β that minimizes its log-loss. If</p><formula xml:id="formula_9">e &lt; q &lt; e + κ &lt; 1 2 and κ 2 &lt; (q -e)(1 -q -e),</formula><p>then for every sufficiently small ϵ at fixed κ, classifier B makes fewer errors than A and has the lower calibrated Brier score, while A has the lower calibrated log-loss.</p><p>The proof in Appendix B takes ϵ → 0 with κ fixed: the calibrated log-loss of B tends to H(e + κ), where H is the binary entropy, and its calibrated Brier score tends to 2 e(1 -e) + κ 2 . Temperature fitting couples all examples through a shared parameter. A small set of severe errors lowers the inverse temperature fitted to B, changing the probabilities assigned even to examples it classifies correctly. For fixed e &gt; 0, log-loss responds to the tail load at first order, while the Brier score evaluated at the same temperature responds at second order; fitting the temperature directly to the Brier score removes even this dependence on the tail load in the limit (Appendix B). Figure <ref type="figure" target="#fig_1">3c</ref> illustrates the resulting divergence: as κ increases, calibrated log-loss turns against B before the Brier score does, preferring A between the two crossings despite its higher error rate (at ϵ = 0.01 and M = 4, B errs on 8.92% of inputs against 10% for A). Both scores are strictly proper and differ in how heavily they penalize confident mistakes <ref type="bibr" target="#b20">(Merkle &amp; Steyvers, 2013)</ref>; when accuracy is the goal, log-loss lets a few confident errors outvote many avoided ones.</p><p>The same trade appears in an identity that holds for any checkpoint h. With validation error rate u h , its mean log-loss splits into the cost of its correct predictions and the cost of its errors,</p><formula xml:id="formula_10">L h = (1 -u h ) l correct h + u h l error h .<label>(5)</label></formula><p>A checkpoint with fewer errors can thus still lose under log-loss when each of its errors costs more. The Brier score splits the same way, but one example can add at most 2 to it, whereas the log-loss of an error is unbounded in the confidence on the wrong class.</p><p>Real candidates show the trade. Figure <ref type="figure" target="#fig_1">3d</ref> compares the two calibrated picks wherever they differ. In 52 of 58 such archives from the raw log-loss and validation-error searches of Section 2, and in 13 of 18 such vision pools, the Brier pick makes fewer validation errors while each of its errors costs more log-loss. The two terms of Equation ( <ref type="formula" target="#formula_10">5</ref>) move in opposite directions, as in Proposition 1. In language, the two calibrated scores disagree in only 6 of 18 pools, 5 of them with the same trade. A small fraction of validation examples can reverse this preference. When we rank the validation examples by the larger of their losses under the two picks and remove the hardest 2%, the lead of calibrated logloss reverses in 21 of the 58 archives and 8 of the 18 pools. Bounding the log-loss is not enough, however. Smoothing the temperature-scaled probabilities <ref type="bibr" target="#b1">(Berta et al., 2025)</ref>, capping per-example losses at 5 nats, or trimming the largest 1-2% of losses adjusts scores only after temperature fitting and closes at most about a third of the vision-pool gap. In our construction (Proposition 1), severe errors also act before scoring by shifting the fitted temperature itself and altering the predicted probabilities across all examples. The two failures also differ in kind. Raw log-loss loses by stopping candidates early, whereas calibrated log-loss stops almost as well as validation error but returns the wrong candidate.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.">Choosing Checkpoints and Return Rules</head><p>Sections 2 and 3 point to two remedies, a temperature against the confidence scale and a bounded score against severe errors.</p><p>Whether each pays off depends on the candidates, on the validation set and on what the search kept. Table 2 compares six return rules on the fixed pools with 1 run 1 × 4 4 × mix 4 × 1 6 × 4 backbones × recipes in the pool -0.6 -0.4 -0.2 0.0 cal. Brier -cal. log-loss (pp) -0.10 -0.11 -0.23 -0.34 -0.55 four candidates each (a) Candidate composition without SUN397 100 250 500 1k ≈2k validation examples per task -0.8 -0.4 0.0 0.4 0.8 cal. Brier -rule (pp) val. + half of test (b) Validation size final, val. error val. error cal. log-loss -4 -3 -2 -1 0 Δ test error (pp) -10 0 10 20 30 Δ held-out log-loss (mnats) SUN397: fewer errors, higher log-loss both improve (c) Accuracy vs. log-loss 1,000 val. ≈2,000 val.  full validation sets, 1,000 examples per vision task and 400 per language task, and Figure <ref type="figure" target="#fig_2">4</ref> varies the composition of the pools and the size of the validation set.</p><p>Three layers. Three comparisons clarify how the properties of a scoring rule affect model selection. The first concerns the cost of confident mistakes. On the same temperature-scaled probabilities, the Brier score returns 0.55 points [0.08, 1.23] lower test error than log-loss in the vision pools and 0.37 points [0.15, 0.62] lower error in the vision archives; differences are smaller in language, where the calibrated scores rarely disagree.</p><p>The second concerns temperature fitting, whose value depends on how much confidence scales differ across candidates. In the vision search archives, where checkpoints trained for 2 to 20 epochs compete, temperature scaling improves selection by the Brier score by 0.74 points [0.32, 1.22] (Table <ref type="table" target="#tab_0">1</ref>). In the fixed vision pools raw and calibrated Brier both return 9.79% error, while in the short language runs raw Brier achieves the lowest mean error in Table <ref type="table" target="#tab_1">2</ref> (13.78%).</p><p>The third concerns the information in the predicted probabilities. Validation error counts mistakes, whereas probability scores also distinguish their confidence. Across all evaluated rungs of the language archives, the calibrated Brier score returns classifiers with 0.65 points [0.11, 1.20] lower test error than validation error and is no worse in 15 of 18 searches, while differing little on the final rung or in vision. This gain is not a tie-breaking effect: minimum validation error is tied in only 3 of the 18 searches, and the calibrated Brier score selects a checkpoint above the empirical minimum error in 13 (Appendix C.3). Its benefit thus extends beyond breaking ties.</p><p>Schedule shape. Whether the final checkpoint suffices depends on when accuracy peaks. Under the cosine schedules of our vision runs, accuracy rises almost until the last epoch, and choosing among final checkpoints by validation error is as good as any rule in Table <ref type="table" target="#tab_1">2</ref>. In the language pools the final checkpoint is the worst choice. On MedQA, accuracy peaks early and falls back almost to its zero-shot level by the end of training (Appendix C.5), and in the MedQA searches the final rung is no better than the native return of SMAC.</p><p>Candidate diversity. How much the score matters depends on how different the candidates are (Figure <ref type="figure" target="#fig_2">4a</ref>).</p><p>Within one run the two calibrated scores stop almost at the same epoch, a tenth of a point apart, the trade-off Berta et al. (2025) observed on a single architecture. At a fixed size of four candidates, four backbones trained with one recipe triple the difference left by four recipes on one backbone (-0.34 against -0.11 points, a difference of -0.23 [-0.53, -0.02]). The full pool of six backbones raises the difference to -0.55 points, and to -0.24 [-0.47, -0.04] without SUN397. A real search on one backbone behaves like a diverse pool, because it holds learning rates an order of magnitude apart and several training lengths, cautious and aggressive models side by side. Validation size. Figure 4b repeats the selection on stratified validation subsets. On 100 examples each temperature is fitted on 50, and validation error, which fits nothing, returns better models than the calibrated Brier score, by 0.15 points [0.07, 0.23]. The final checkpoint chosen by validation error is better still. From 250 examples on, validation error and the calibrated Brier score agree within a tenth of a point. On about 2,000 examples, formed by adding half of each test set to the validation set and testing on the other half, the calibrated Brier score is slightly ahead, by 0.08 points [0.01, 0.14]. Its lead over calibrated log-loss, 0.4 to 0.55 points, holds at every size.</p><p>Accuracy and held-out likelihood. Figure <ref type="figure" target="#fig_2">4c</ref> shows what the lead over calibrated log-loss costs in held-out likelihood. At 1,000 validation examples the Brier picks have no worse held-out log-loss on average (-3.1 millinats [-11.2, 4.0]). On about 2,000 examples the calibrated log-loss picks have 6.1 millinats [0.5, 12.5] lower held-out log-loss, and the difference concentrates in SUN397, where 397 classes share 1,000 validation examples. There the Brier picks make 3.4 to 4.2 points fewer test errors at 12.5 to 27.5 millinats higher held-out log-loss, while the other nine tasks stay near zero on both axes. Calibrated log-loss remains the natural choice when downstream use directly values held-out log-likelihood, as when probabilities feed another probabilistic stage.</p><p>In practice. Saving validation predictions preserves the opportunity to reconsider model selection after a search has ended, and retaining adapter weights allows the selected model to be loaded directly. Even without stored weights, rebuilding the chosen model costs far less than repeating the search: in our language experiments, retraining the 18 selected configurations requires an average of 263 training updates, 2.6% of the 9,984-update search budget, and achieves 22.05% mean test error compared with 22.01% from the recorded predictions (Appendix A).</p><p>The choice of return rule follows the training trajectory and the intended use of the model. Intermediate checkpoints matter when accuracy peaks early, temperature scaling helps when confidence scales differ across rungs, and the scoring rule should match whether downstream use values classification accuracy or calibrated likelihood. Simpler regimes permit simpler rules: final-rung validation error suffices when accuracy rises throughout training, and error-based selection avoids temperature noise on small validation sets or when only scalar logs remain.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.">Related Work</head><p>Proper scores and calibration. Strictly proper scores evaluate probabilistic predictions and admit decompositions into calibration and refinement terms <ref type="bibr" target="#b8">(Gneiting &amp; Raftery, 2007;</ref><ref type="bibr" target="#b16">Kull &amp; Flach, 2015)</ref>, while differing in how strongly they penalize confident mistakes <ref type="bibr" target="#b20">(Merkle &amp; Steyvers, 2013)</ref>. Temperature scaling addresses confidence miscalibration in neural networks <ref type="bibr" target="#b12">(Guo et al., 2017;</ref><ref type="bibr" target="#b21">Minderer et al., 2021)</ref>, whereas training with label smoothing, focal loss or alternative proper scores changes the predictions a model learns <ref type="bibr" target="#b23">(Müller et al., 2019;</ref><ref type="bibr" target="#b22">Mukhoti et al., 2020;</ref><ref type="bibr" target="#b28">Shao et al., 2024)</ref>. <ref type="bibr" target="#b26">Ranjan et al. (2024)</ref> show that post-hoc transformations can reverse model rankings, and <ref type="bibr" target="#b1">Berta et al. (2025)</ref> develop refinement-based criteria for early stopping and hyperparameter selection. We study how confidence growth obscures improvements in classification accuracy and how severe errors alter model rankings even after temperature scaling. These phenomena highlight the importance of the objective used to select a classifier, a question also studied in the design of proper scores for downstream tasks <ref type="bibr" target="#b25">(Plaud et al., 2026)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Model selection and hyperparameter search.</head><p>The performance obtained through model development depends on the selection protocol as well as the models themselves <ref type="bibr" target="#b4">(Cawley &amp; Talbot, 2010;</ref><ref type="bibr" target="#b11">Gulrajani &amp; Lopez-Paz, 2021;</ref><ref type="bibr" target="#b5">Curth &amp; van der Schaar, 2023;</ref><ref type="bibr" target="#b30">Zhang et al., 2026)</ref>. Multifidelity optimization uses intermediate evaluations to allocate training resources <ref type="bibr" target="#b14">(Jamieson &amp; Talwalkar, 2016;</ref><ref type="bibr" target="#b17">Li et al., 2018)</ref>, and <ref type="bibr" target="#b10">Guan et al. (2025)</ref> examine how the monitoring criterion affects these decisions. AutoML systems reuse libraries of trained candidates for selection and ensembling <ref type="bibr" target="#b7">(Feurer et al., 2022)</ref>, while Schneider et al. (2025) study the generalization losses caused by excessive optimization of validation estimates. The validation criterion shapes both what a search trains and what it returns. We ask how much of the improvement from changing the online monitor can be recovered from the original search, and how this depends on checkpoint availability and the selection score. Appendix F relates these findings to further work on search design, probabilistic scoring and the reuse of trained models.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.">Conclusion</head><p>Fine-tuning searches produce models whose accuracy can exceed that of the models they ultimately return. Our experiments show how confidence growth, the severity of prediction errors and checkpoint availability shape this difference. Across 342 multi-fidelity searches, re-selecting previously evaluated checkpoints achieves accuracy comparable to repeating the search with a different monitoring criterion. Before spending compute on another search, it pays to look again at the last one.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Experimental Setup</head><p>Table <ref type="table" target="#tab_0">S1</ref>. Tasks and splits. Every vision pool and every language pool uses one fixed split per task, shared by all candidates and seeds.</p><p>Vision task Classes Train Validation Test CIFAR-100 100 2,000 1,000 2,000 DTD 47 1,880 1,000 1,880 DermaMNIST 7 2,000 1,003 2,005 EuroSAT 10 2,000 1,000 2,000 GTSRB 43 2,000 1,000 2,000 Oxford-IIIT Pets 37 2,000 1,000 2,000 RESISC45 45 2,000 1,000 2,000 STL-10 10 2,000 1,000 2,000 SUN397 397 2,000 1,000 2,000 Stanford Cars 196 2,000 1,000 2,000 Language task Options Train Validation Test ARC-Challenge 3-5 1,000 400 800 BoolQ 2 1,000 400 800 Financial PhraseBank 3 1,000 400 800 MedQA 4 1,000 400 800 OpenBookQA 4 1,000 400 496 SciQ 4 1,000 400 800 Vision pools. On each of ten tasks and three seeds we fine-tune 24 candidates: six pretrained backbones at a resolution of 224 pixels, namely AIMv2-L, DINOv3 ViT-B, DINOv3 ConvNeXt-B, SigLIP2-B, PE-Core-B and C-RADIOv3-B, crossed with four recipes. Two recipes train LoRA adapters on every linear layer of the trunk together with the classification head, with rank 8 and learning rate 5 × 10 -4 or rank 16 and learning rate 2 × 10 -4 , α = 2r, dropout 0.05 and weight decay 0.01. The other two fine-tune all weights with trunk learning rate 3 × 10 -5 or 10 -4 , a head learning rate ten times larger and weight decay 0.05. Every run trains for twenty epochs with AdamW, batch size 32, one epoch of linear warm-up, cosine decay, gradient clipping at 1 and BF16 arithmetic, and it saves validation and test logits after every epoch. A pool therefore holds 480 checkpoints, and the 720 runs hold 14,400.</p><p>Language pools. We fine-tune SmolLM3-3B, Phi-4-mini-instruct, Qwen3-4B and OLMo-2-7B with four LoRA configurations on all linear layers, crossing rank 8 or 32, with α = 2r, and learning rate 5 × 10 -5 or 2 × 10 -4 . Each run takes 512 updates of batch size 8 on 1,000 training examples, about four epochs, with AdamW and cosine decay, and it is evaluated every 32 updates on the answer tokens of six multiple-choice tasks. The valid options carry at least 96.8% of the probability mass at every fine-tuned evaluation, and normalizing over the options leaves the model that log-loss selects unchanged in all 18 pools and moves the selected checkpoint within only 6 of the 288 runs. A pool holds sixteen runs of sixteen evaluations each, and there are 288 runs over three seeds.</p><p>Vision searches. Each of the 54 blocks of Section 2 fixes a task (DermaMNIST, DTD or EuroSAT), a backbone (DINOv3 ViT-B or SigLIP2-B), a seed and a proposer, and runs five searches that differ only in their online monitor. Each search runs Hyperband <ref type="bibr" target="#b17">(Li et al., 2018)</ref> with η = 2 and budgets between 2 and 20 epochs until about 400 epochs of training have been spent, 386 to 400 in practice. The space has five dimensions: base learning rate, log-uniform on [3 × 10 -5 , 3 × 10 -3 ]; weight decay, log-uniform on [10 -5 , 10 -1 ]; LoRA rank in {4, 8, 16, 32} with α = 2r on all linear layers of the trunk and a trainable head; LoRA dropout, uniform on [0, 0.25]; and a head learning-rate multiplier, log-uniform on [0.5, 5]. Every search first evaluates four configurations drawn once per seed and shared within the block. Its proposer then samples from the same seed, so the searches of a block propose identical configurations until the scores they receive steer them apart. Random sampling draws configurations from the prior, SMAC uses its random-forest surrogate, and TPE is the sampler of Optuna. All searches use batch size 32, two epochs of learning-rate warm-up, cosine decay to 1% and gradient clipping at 1. The calibrated monitors are computed online after every rung with the cross-fitted temperatures described below. The 126 searches guided by raw log-loss, validation error and the raw Brier score saved every evaluated checkpoint with its weights, and we recomputed their validation and test predictions from the saved weights. The 144 searches added later record the predictions of every evaluated checkpoint online and keep the weights of the checkpoint that each return rule currently selects. The 270 searches evaluated 18,186 checkpoints, about 67 per search.</p><p>Language searches. Each of the 18 blocks fixes a model (Qwen3-4B or Phi-4-mini-instruct), a task (ARC-Challenge, OpenBookQA or MedQA) and a seed, and runs four SMAC searches <ref type="bibr" target="#b18">(Lindauer et al., 2022)</ref> guided by raw log-loss, calibrated log-loss, validation error or the calibrated Brier score. SMAC 2.4.1 runs Hyperband with η = 2 and budgets of 64, 128, 256 and 512 updates, for 9,984 updates and 64 evaluated checkpoints per search. The LoRA space has learning rate, log-uniform on [10 -5 , 5 × 10 -4 ]; weight decay, log-uniform on [10 -5 , 10 -1 ]; rank in {4, 8, 16, 32}; dropout, uniform on [0, 0.25]; and the ratio α/r, uniform on [0.5, 4]. The four searches of a block share their four initial configurations and the training seed, and every run decays its learning rate with a cosine schedule over the 512-update maximum budget, resuming saved model, optimizer and scheduler states when promoted. Every evaluated checkpoint is scored on 400 validation questions and on the test questions, 800 per task and 496 for OpenBookQA, and the option probabilities are stored. The searches never read test predictions. Weights were not stored, so re-selection in language is computed from the stored predictions. To check that the re-selected models can be rebuilt, we retrained the checkpoint that the calibrated Brier score re-selects from each of the 18 raw log-loss archives from its logged configuration, seed and resume path on the GPU type of the original run, which gave 22.05% mean test error against 22.01% from the stored predictions, with 98.1% of test predictions unchanged. The validation predictions of a search take 1.04 MB after compression, whereas the 16-bit adapter weights of all its 64 evaluated checkpoints would take 3.89 GB on average.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Intervals.</head><p>For vision searches, 95% intervals are percentiles of 10,000 bootstrap draws that resample the 18 groups of blocks sharing a task, a backbone and a seed, each with its three proposers. For language searches, 4,000 draws resample the six model-task groups with their three seeds. Intervals on fixed pools resample tasks with 10,000 draws. Counts of better, tied and worse pairs compare test errors exactly.</p><p>Calibrated scores. For calibrated log-loss and the calibrated Brier score, we split the validation set of each task into two stratified halves, fit the inverse temperature β ∈ [0.05, 20] of a checkpoint by minimizing log-loss on one half, evaluate both scores on the other half at that temperature, and average over the two directions. Berta's criteria <ref type="bibr" target="#b1">(Berta et al., 2025)</ref> instead fit one temperature on the whole validation set by bisection, mix the tempered probabilities with the uniform distribution as (n softmax(βz) + 1/K)/(n + 1), and evaluate the validation log-loss of the mixture, Mix NLL, or its Brier score, Brier-Ref.</p><p>Their TS-NLL omits the mixture. The fitted temperature enters in three ways. Fitted and evaluated on the whole validation set, it gives the profiled log-loss L * h of Equation ( <ref type="formula" target="#formula_5">3</ref>), the quantity that Berta's TS-NLL computes, and the shared-temperature reversals of Appendix D. Cross-fitted on the two halves, it gives the two selection scores. Fitted on the whole validation set and applied to the test set, it gives the held-out calibrated log-loss reported for each returned checkpoint. On the whole validation set every vision checkpoint makes at least one error, so its log-loss has a finite minimizer, and the fitted inverse temperatures range from 0.19 to 18.6, inside the interval. When half of a small validation set holds no error of a very accurate checkpoint, the log-loss on that half falls as long as β grows, and the upper end of the interval caps the temperature.</p><p>Validation subsets. The validation subsets of Section 4 hold 100, 250 or 500 examples per vision task and 100 or 200 per language task, drawn 20 times per size and pool. Each draw allocates the examples to classes in proportion to their frequency in the validation set, rounding by largest remainder with random tie-breaking, and samples within each class without replacement. The same rule applies to SUN397, whose 397 classes outnumber the examples of the 100-and 250-example subsets. The largest sets add one stratified half of the test set to the full validation set and measure test error on the other half, in both directions.</p><p>Ties. Proper scores rarely tie, and ties go to the earlier checkpoint. Validation error ties often, and among tied checkpoints we return the latest one and then the lowest candidate index. On validation sets of 100 examples, returning the latest rather than the earliest tied checkpoint lowers test error by 0.24 points.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Proofs and Derivations</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.1. Proof of Proposition 1</head><p>We fit inverse temperatures on [0, ∞). In the limit ϵ → 0 the tail load κ = ϵM &gt; 0 stays fixed. A binary margin m gives the true-label probability σ(βm), where σ(u) = (1 + exp(-u)) -1 . The log-loss is ℓ(βm), with ℓ(u) = log(1 + exp(-u)), and the Brier score is 2σ(-βm) 2 .</p><p>The two ordinary margins. If a fraction x of the ordinary margins are -1 and the rest are +1, their mean losses are</p><formula xml:id="formula_11">L(x, β) = (1 -x)ℓ(β) + xℓ(-β) = ℓ(β) + xβ, Q(x, β) = 2(1 -x)σ(-β) 2 + 2xσ(β) 2 = 2 x(1 -x) + (σ(-β) -x) 2 .</formula><p>Here ℓ(-β) = ℓ(β) + β and σ(β) = 1 -σ(-β). A linear penalty in β can be absorbed into x in L, whereas the excess Brier risk in Q is quadratic in the probability mismatch.</p><formula xml:id="formula_12">Lemma B.1 (Fit on two margins). For 0 &lt; x &lt; 1 2 , the unique log-loss minimizer on [0, ∞) is τ (x) = log((1 -x)/x) &gt; 0. At this fit, L x, τ (x) = H(x), Q x, τ (x) = 2x(1 -x),</formula><p>where H is the binary entropy.</p><p>Proof. The derivative ∂ β L(x, β) = x -σ(-β) is strictly increasing and vanishes at τ (x) &gt; 0. At this point the two true-label probabilities are 1 -x and x, so their mean log-loss is H(x) and the square in Q vanishes.</p><p>Adding the severe margin. For classifier B, the ordinary examples have error fraction e ∈ [0, 1 2 ) and the remaining fraction ϵ ∈ (0, 1) has margin -M . Writing ϵℓ(-M β) = κβ + ϵℓ(M β) and setting x ϵ = e + κ/(1 -ϵ) absorbs the linear tail penalty into L:</p><formula xml:id="formula_13">L B (β) = (1 -ϵ)L(e, β) + ϵℓ(-M β) = (1 -ϵ)L(x ϵ , β) + ϵℓ(M β), Q B (β) = (1 -ϵ)Q(e, β) + 2ϵσ(M β) 2 .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Differentiating gives</head><p>L ′ B (β) = (1 -ϵ) x ϵ -σ(-β) -κσ(-M β). The derivative is strictly increasing, and its limit as β → ∞ is (1 -ϵ)e + κ &gt; 0. Thus L B attains a unique minimum at β B ∈ [0, ∞). The minimizer is positive exactly when</p><formula xml:id="formula_14">L ′ B (0) = 1 2 ϵM -(1 -ϵ)(1 -2e) &lt; 0.</formula><p>Otherwise β B = 0 and the predictions are uniform. At e = 0.08 and ϵ = 0.01, this occurs for M ≥ 83.16. Lemma B.2 (Fit with the severe margin). Suppose e + κ &lt; 1 2 and write β ∞ = τ (e + κ). Whenever x ϵ &lt; 1 2 , the minimizer satisfies β B &gt; τ (x ϵ ) &gt; 0 and</p><formula xml:id="formula_15">0 &lt; x ϵ -σ(-β B ) &lt; κ 1 -ϵ exp -M τ (x ϵ ) , 0 &lt; L B (β B ) -(1 -ϵ)H(x ϵ ) ≤ ϵℓ M τ (x ϵ ) .</formula><p>As ϵ → 0 at fixed κ, β B → β ∞ and</p><formula xml:id="formula_16">L B (β B ) → H(e + κ), Q B (β B ) → 2 e(1 -e) + κ 2 .</formula><p>Proof. At the ordinary-risk minimizer τ (x ϵ ), the derivative is</p><formula xml:id="formula_17">L ′ B τ (x ϵ ) = -κσ -M τ (x ϵ ) &lt; 0. Strict convexity gives β B &gt; τ (x ϵ ) &gt; 0.</formula><p>The first-order condition then yields</p><formula xml:id="formula_18">x ϵ -σ(-β B ) = κ 1 -ϵ σ(-M β B ) &lt; κ 1 -ϵ exp -M τ (x ϵ ) .</formula><p>The risk decomposition and the optimality of τ (x ϵ ) for the ordinary risk give the second bound:</p><formula xml:id="formula_19">(1 -ϵ)H(x ϵ ) &lt; L B (β B ) ≤ L B τ (x ϵ ) = (1 -ϵ)H(x ϵ ) + ϵℓ M τ (x ϵ ) .</formula><p>As ϵ → 0 at fixed κ, we have </p><formula xml:id="formula_20">x ϵ → e + κ, τ (x ϵ ) → β ∞</formula><formula xml:id="formula_21">lim ϵ→0 L B (β B ) = H(e + κ) &gt; H(q) = L A (β A ), lim ϵ→0 Q B (β B ) = 2 e(1 -e) + κ 2 &lt; 2q(1 -q) = Q A (β A ).</formula><p>The middle inequality uses q &lt; e + κ &lt; 1 2 and the strict increase of H on (0, 1 2 ), and the last is equivalent to κ 2 &lt; (q -e)(1 -q -e). All three inequalities are strict in the limit, so they hold for every sufficiently small ϵ &gt; 0.</p><p>Numerical check at finite ϵ. At (q, e, ϵ, M ) = (0.10, 0.08, 0.01, 4), we have x ϵ ≈ 0.120404 and τ (x ϵ ) ≈ 1.9886. Lemma B.2 brackets the fitted log-loss using</p><formula xml:id="formula_22">(1 -ϵ)H(x ϵ ) ≈ 0.364052, ϵℓ M τ (x ϵ ) ≈ 3.51 × 10 -6 .</formula><p>Direct numerical minimization gives β A = log 9 ≈ 2.197 and β B ≈ 1.989, and the three comparisons are</p><formula xml:id="formula_23">err(B) = 8.92% &lt; 10.00% = err(A), L B (β B ) ≈ 0.364055 &gt; 0.325083 ≈ L A (β A ), Q B (β B ) ≈ 0.168944 &lt; 0.180000 = Q A (β A ).</formula><p>Both minimizers lie inside [0.05, 20], so restricting the inverse temperatures to the experimental interval leaves them unchanged.</p><p>Fitting the Brier score directly. Fix 0 &lt; e &lt; 1 2 . The fit τ (e) removes the squared deviation on ordinary examples. Since the severe examples contribute at most 2ϵ,</p><formula xml:id="formula_24">Q B τ (e) ≤ 2(1 -ϵ)e(1 -e) + 2ϵ &lt; 2(1 -ϵ)e + 2ϵ = lim β→∞ Q B (β).</formula><p>Outside a sufficiently large interval the score therefore exceeds its value at τ (e). By continuity it has a finite minimizer; let γ B be any such fit. Dropping the severe term on the left and using optimality on the right gives</p><formula xml:id="formula_25">2(1 -ϵ) e(1 -e) + (σ(-γ B ) -e) 2 ≤ Q B (γ B ) ≤ Q B τ (e) .</formula><p>Subtracting the common ordinary-example cost bounds the probability error:</p><formula xml:id="formula_26">σ(-γ B ) -e ≤ ϵ 1 -ϵ . Thus γ B → τ (e) and Q B (γ B ) → 2e(1 -e).</formula><p>The extra 2κ 2 in Lemma B.2 comes from fitting log-loss; it disappears under a direct Brier fit. For the finite example:</p><formula xml:id="formula_27">Brier fit: γ B ≈ 2.442, Q B (γ B ) ≈ 0.1657, Log-loss fit: β B ≈ 1.989, Q B (β B ) ≈ 0.1689.</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.2. Two calibrated classifiers that proper scores rank differently</head><p>In the Gaussian linear model of <ref type="bibr" target="#b1">Berta et al. (2025)</ref>, classification error decreases with positive alignment a w , and refinement under a symmetric proper loss is nonincreasing in that alignment (Proposition 6.1). After temperature calibration, a larger alignment thus gives no higher risk under any such loss (Proposition 6.2).</p><p>A mixture of two confidence levels suffices to break this ordering. Consider two binary classifiers A and B whose predicted confidence c ∈ [ 1 2 , 1] on the chosen class satisfies c A = 0.99 with probability 3 4 , 0.60 with probability 1 4 , c B = 0.94 with probability 1.</p><p>Conditional on its predicted class and confidence c, suppose each classifier is correct with probability c, so that both classifiers are calibrated as they stand with optimal inverse temperature 1. A calibrated binary prediction of confidence c is wrong with probability 1 -c. For each quantity f (c) in the table below, its mean for each classifier is</p><formula xml:id="formula_28">E[f (c A )] = 3 4 f (0.99) + 1 4 f (0.60), E[f (c B )] = f (0.94).</formula><p>This gives the following orderings (losses rounded to three decimal places):</p><formula xml:id="formula_29">f (c) A B Error rate 1 -c 10.75% &gt; 6.00% Log-loss H(c) 0.210 &lt; 0.227 Brier score 2c(1 -c) 0.135 &gt; 0.113</formula><p>Log-loss prefers A, whose errors are mostly hesitant, whereas the Brier score and the error rate both prefer B, whose fewer errors are all confident.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.3. The scale gap and the norm of the logits</head><p>Write the centered logits at training time t as zt = s t v t , with norm s t = ∥z t ∥ 2 &gt; 0 and unit direction v t , and let p t = softmax(z t ). Because ∇ z ℓ t = p t -e y and żt = ṡt v t + s t vt , the chain rule gives</p><formula xml:id="formula_30">lt = p t -e y , ṡt v t + s t vt = ṡt s t p t -e y , zt + s t p t -e y , vt ,</formula><p>which is Equation ( <ref type="formula" target="#formula_7">4</ref>). The first term captures the change in scale and the second the change in direction. The inner product in the first term is the slope of the log-loss in the inverse temperature: for any input (z, y),</p><formula xml:id="formula_31">∂ β ℓ(β z, y) = softmax(β z) -e y , z = E k∼softmax(β z) [z k ] -zy .</formula><p>Fix t and suppress the time index on each example. For validation example j, let g j denote the relative norm growth and d j the log-loss slope at unit scale:</p><formula xml:id="formula_32">g j = ṡj /s j , d j = ⟨p j -e yj , zj ⟩.</formula><p>The mean slope is d = ∂ β L t (1). Averaging the radial term over the same n examples gives</p><formula xml:id="formula_33">1 n n j=1 g j d j = ḡ d + Cov n (g, d) = ḡ ∂ β L t (1) + Cov n (g, d),</formula><p>where the covariance uses weight 1/n per example. If all norms grow at a common relative rate g &gt; 0, the covariance vanishes. The radial contribution is then g ∂ β L t (1), positive whenever the log-loss fit lies below 1.</p><p>With two classes and non-zero margin, d j &gt; 0 holds if and only if example j is misclassified. With three or more classes, a misclassified example can have a negative slope at moderate scale. For z = (0.3, 0.4, -0.7) with true class y = 1, the example is misclassified because z2 &gt; z1 , yet</p><formula xml:id="formula_34">∂ β ℓ(β z, 1)| β=1 ≈ -0.1041 &lt; 0, lim β→∞ ∂ β ℓ(β z, 1) = max k zk -z1 = 0.1 &gt; 0,</formula><p>because increasing β near 1 shifts probability mass away from the third class faster than toward the second. Along a fixed logit direction with a strictly negative true-class margin, log-loss therefore grows asymptotically linearly with the norm. A per-example Brier score, by contrast, never exceeds 2, so a fixed set of persistent errors can raise it only by a bounded amount regardless of how large the norm grows.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.4. Two identities</head><p>Errors and their cost. Write ℓ + h and ℓ - h for the mean log-loss of checkpoint h on its correct and its wrong validation predictions, so that Equation ( <ref type="formula" target="#formula_10">5</ref></p><formula xml:id="formula_35">) reads L h = (1 -u h )ℓ + h + u h ℓ - h . For two checkpoints a and b with 0 &lt; u b &lt; u a &lt; 1, L b -L a = (1 -u b )(ℓ + b -ℓ + a ) + u b (ℓ - b -ℓ - a ) within-group cost change -(u a -u b )(ℓ - a -ℓ + a )</formula><p>rate change at old costs .</p><p>Checkpoint b makes fewer errors but has the higher log-loss when the first term exceeds the second. Figure <ref type="figure" target="#fig_1">3d</ref> plots this trade-off across the search archives and candidate pools in which the two calibrated scores disagree.</p><p>What keeping more checkpoints buys. Let S ⊂ S ′ be two nested eligible sets of checkpoints from a search, and let h r (S) be the checkpoint that return rule r selects from S. Define the best test error available in S and the selection regret of r on S by</p><formula xml:id="formula_36">O(S) = min h∈S E(h), R r (S) = E h r (S) -O(S) ≥ 0.</formula><p>Subtracting the two identities gives</p><formula xml:id="formula_37">E h r (S) -E h r (S ′ ) = O(S) -O(S ′ ) best-error reduction -R r (S ′ ) -R r (S) change in regret</formula><p>, so expanding the eligible set improves the returned classifier if and only if the larger set lowers the best available error by more than it increases the rule's selection regret.</p><p>What re-selection compares. Equation ( <ref type="formula" target="#formula_1">2</ref>) uses the native and common-rule returns of each search. The residual gap G arch (r) compares the two common-rule returns directly, without reference to the minimum test error in either archive. When this gap is small, the same rule delivers comparably accurate classifiers from the two archives.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Search Archives</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.1. Every task, proposer and model</head><p>Table <ref type="table" target="#tab_1">S2</ref> repeats the main rows of Table <ref type="table" target="#tab_0">1</ref> for every stratum. In vision, the raw log-loss searches lose most on DermaMNIST and DTD and nothing on EuroSAT, where every search reaches a few percent error, and the pattern holds for all three proposers and both backbones. In language, re-selection helps on all three tasks and both models. On MedQA, where accuracy peaks early, the final rung returns no better model than the native return, and only keeping every rung recovers accuracy. The last two columns measure the quality of an archive without a validation rule. They choose the checkpoint with the lowest error on one random half of the test set and report its error on the other half. By this measure the archives of the raw log-loss and calibrated Brier searches differ by about a tenth of a point in both modalities, as under the common rule in vision. Under the common calibrated Brier rule, the difference between the raw log-loss and calibrated Brier archives, +0.10 points in vision and -0.64 in language, splits into the difference in the best test error each archive holds, +0.17 and +0.12 points, and the difference in selection loss, the error of the returned model above that best, -0.07 and -0.76 points.</p><p>The best test error in each archive, which no rule can observe, is 10.95% for the raw log-loss searches against 10.78% for the calibrated Brier searches in vision, and 21.09% against 20.96% in language. Re-selection by the calibrated Brier score delivers from the raw log-loss archives a model within 0.4 points of that best in vision and 0.9 points in language.</p><p>C.2. Return conventions of SMAC and other libraries SMAC 2.4.1 selects its incumbent with incumbent selection="highest observed budget" by default. For each configuration it uses the trials at the highest budget that configuration has reached, and it compares configurations on these costs regardless of their budgets. A configuration that was promoted to 512 updates therefore competes with its 512-update log-loss against configurations that stopped at 256 updates. Under confidence growth, the native return of all 18 searches guided by raw log-loss is a 256-update checkpoint, while the other monitors return a mix of 256 and 512 updates: 11 and 7 searches for calibrated log-loss, 8 and 10 for the calibrated Brier score, and 3 and 15 for validation error. Within the raw log-loss archives, re-selection over all rungs picks a 128-update checkpoint by raw log-loss in all 18 searches, and in all Table <ref type="table" target="#tab_1">S2</ref>. Real searches by stratum. Mean test error in percent of the model returned from the archives of the searches guided by raw log-loss under five rules, of fresh searches guided by the calibrated Brier score, and of the best checkpoint of each archive chosen on one half of the test set and scored on the other.</p><p>Test error of the returned model (%) Split-test best (%) Native Final rung All rungs All rungs Fresh cal. Raw log-loss Cal. Brier Stratum Blocks return val. error raw log-loss cal. Brier Brier search archive archive Vision, by task, proposer and backbone DermaMNIST 18 17.10 13.83 17.40 13.83 13.80 13.88 13.77 DTD 18 19.60 17.69 19.27 17.76 17.44 17.87 17.67 EuroSAT 18 2.32 2.51 2.35 2.38 2.41 2.50 2.44 Random sampling 18 13.14 11.28 13.00 11.28 11.28 11.40 11.23 SMAC 18 13.01 11.36 13.07 11.35 11.25 11.31 11.26 TPE 18 12.87 11.39 12.95 11.34 11.12 11.54 11.38 DINOv3 ViT-B 27 12.64 11.10 12.60 11.12 11.03 11.24 11.13 SigLIP2-B 27 13.37 11.59 13.41 11.52 11.41 11.59 11.46 All vision 54 13.01 11.34 13.01 11.32 11.22 11.42 11.29 Language, by task and model ARC-Challenge 6 13.81 12.88 12.60 12.73 13.12 13.21 12.56 OpenBookQA 6 13.74 12.57 12.84 12.26 12.77 12.67 12.94 MedQA 6 42.10 42.23 40.83 41.04 42.42 41.42 41.98 Qwen3-4B 9 22.21 21.08 20.65 20.51 21.59 21.01 21.16 Phi-4-mini-instruct 9 24.23 24.03 23.53 23.51 23.95 23.85 23.82 All language 18 23.22 22.56 22.09 22.01 22.77 22.43 22.49</p><p>72 archives of the four monitors. Calibrated log-loss picks 128, 256 and 512 updates in 11, 3 and 4 archives, the calibrated Brier score in 9, 4 and 5, and validation error in 5, 4 and 9.</p><p>Replayed on the same 18 histories, the intensifier of SMAC 2.4.1 reproduces this native return in every search, 23.22% test error. Its alternatives also rank configurations, comparing them only at the 512-update cap (highest budget, 23.07%) or by the mean log-loss over the budgets each reached (any budget, 23.24%, deploying the chosen configuration at its last trained checkpoint). Re-selection instead ranks individual checkpoints, and the evaluated checkpoint with the lowest raw log-loss, which differs from the any budget return in all 18 searches, has 22.09% test error.</p><p>Other HPO libraries also differ in which checkpoints their default return considers. When we replay the archived logs of LCBench <ref type="bibr" target="#b31">(Zimmer et al., 2021)</ref> and TransNAS-Bench-101 <ref type="bibr" target="#b6">(Duan et al., 2021)</ref> through the incumbent-return interfaces of eight open-source libraries, their defaults return different checkpoints from the same log on 31 of 35 LCBench tasks and 5 of 7 TransNAS tasks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.3. Ties of validation error in the language searches</head><p>Table <ref type="table">S3</ref> splits the lead of the calibrated Brier score over validation error across all rungs of the 18 raw log-loss language archives. The lowest validation error is shared by two or more checkpoints in only 3 searches, by at most 3 checkpoints, and returning the earliest instead of the latest tied checkpoint changes the return of 1 search. Breaking these ties by the calibrated Brier score raises the error by +0.06 points [0.00, 0.17]. The lead of 0.70 points [0.22, 1.21] over that tie-break comes from the 13 searches in which the calibrated Brier score returns a checkpoint with more validation errors than the minimum.</p><p>Table <ref type="table">S3</ref>. Validation-error ties in the language search archives. Mean test error of the checkpoint returned from all rungs of the 18 archives of the raw log-loss searches, and its difference from the calibrated Brier score with 95% intervals over the six model-task groups. The tie-breaking rules choose among the checkpoints with the lowest validation error.</p><p>Return rule, all rungs Test error (%) Minus calibrated Brier (pp) Validation error, ties to the latest checkpoint 22.66 +0.65 [0.11, 1.20] Validation error, ties to the earliest checkpoint 22.67 +0.66 [0.13, 1.21] Validation error, ties by the raw Brier score 22.90 +0.89 [0.46, 1.33] Validation error, ties by the calibrated Brier score 22.71 +0.70 [0.22, 1.21] Calibrated Brier score 22.01 -Optuna, final rung 15.18 14.72 14.79 14.77 14.78 all rungs 13.80 14.06 14.19 13.85 14.14 Ray Tune, final rung 15.08 14.47 14.53 14.51 14.48 all rungs 13.90 14.09 14.36 13.85 14.21 Syne Tune, final rung 14.81 14.26 14.48 14.52 14.38 all rungs 14.04 14.14 14.35 13.70 14.01 SMAC3, final rung 14.43 14.43 14.43 14.43 14.43 all rungs 13.99 14.07 14.09 13.81 13.88 HpBandSter, final rung 14.43 14.43 14.43 14.43 14.43 all rungs 13.99 14.07 14.09 13.81 13.88 One-shot pruning raw LL cal. LL val. err. raw Brier cal. Brier best Epoch 2, keep 8 -0.94 -0.03 +0.00 -0.08 +0.00 +0.15 Epoch 5, keep 8 -0.43 -0.42 -0.06 -0.09 -0.07 +0.14 Epoch 8, keep 1 -0.41 -0.15 +0.38 +0.27 +0.36 +0.80 Epoch 12, keep 2 -0.43 -0.20 +0.24 +0.13 +0.16 +0.75</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D. Confidence Growth during Fine-Tuning</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.1. Repetition inflates the scale</head><p>Table <ref type="table">S5</ref> compares repeated passes over 2,000 examples with fresh examples on CIFAR-100 for DINOv3 ViT-B and SigLIP2-B, each fine-tuned fully and with LoRA. The first two arms take the same 1,260 updates with the same warm-up and schedule: one passes twenty times over 2,000 examples, the other once over 40,320. Repetition drives the inverse temperature that calibrates the final checkpoint below one, and raw log-loss then stops early in seven of eight runs, 3.9 points of test error too early on average. Fresh data keeps the inverse temperature near one and the stopping point near the final checkpoint. By Equation ( <ref type="formula" target="#formula_5">3</ref>), raw log-loss stops where the growth of the scale gap overtakes the decline of the profiled loss. Under repetition the gap grows quickly and overtakes it early, whereas on fresh data the gap stays small and the improvement of the predictions dominates until the end of training. Twenty passes over 45,000 examples, which take 28,140 updates, bring both effects back, so a larger training set does not prevent them once it is repeated. Calibrated log-loss, the raw Brier score and validation error stop well in all three arms.</p><p>Table <ref type="table">S5</ref>. Repeated passes versus fresh examples on CIFAR-100. Two runs per backbone and recipe. The last four columns give the excess test error of each stopping rule over the final checkpoint, in percentage points.</p><p>Training Early raw Final inverse Excess test error over the final checkpoint examples Passes Updates stops temperature β * raw log-loss cal. log-loss raw Brier val. error 2,000 20 1,260 7/8 0.51-0.82 +3.86 +0.03 +0.14 +0.16 40,320 1 1,260 2/8 1.04-1.14 +0.05 +0.05 +0.00 +0.08 45,000 20 28,140 8/8 0.39-0.51 +3.72 +0.00 +0.14 +0.09 Table S7. Label smoothing and weight decay. Top: excess test error of each stopping rule over the final epoch with and without label smoothing, 24 runs per task and arm, and the number of reversals that require sharpening. Bottom: excess test error of raw log-loss over the final epoch across weight decay, four runs per cell. The default weight decay is 0.05 for full fine-tuning and 0.01 for LoRA. Cross-entropy Label smoothing 0.1 Sharpening Task raw log-loss raw log-loss cal. log-loss raw Brier val. error reversals CIFAR-100 +3.71 +0.59 +0.23 +0.07 +0.18 12/24 DTD +4.17 +1.10 +1.08 +0.26 +0.08 2/24 DermaMNIST +3.04 +1.42 +2.33 +0.67 +0.14 0/24 SUN397 +3.32 +4.56 +1.43 +1.09 -0.06 13/24 Weight decay Task and recipe 0 default 0.1 0.3 DTD, full fine-tuning +8.18 +7.70 +8.67 +7.94 DTD, LoRA +1.14 +1.12 +1.04 +0.65 Stanford Cars, full fine-tuning +0.00 +0.00 +0.02 -0.01 Stanford Cars, LoRA +0.59 +0.40 +0.71 -0.03 E. Model Selection after Calibration E.1. Every rule at every scope Table <ref type="table">S8</ref> extends Table <ref type="table" target="#tab_1">2</ref> to single runs, to pools of one backbone or one language model, and to the original criteria of <ref type="bibr" target="#b1">Berta et al. (2025)</ref>. Berta's Mix NLL and TS-NLL select the same checkpoint in all 48 full pools, so the uniform mixture that bounds the log-loss does not change the choice. Their Brier-Ref. selects the same checkpoint as our calibrated Brier score in 26 of 30 vision pools and 14 of 18 language pools. On the full pools, the models that Berta's three criteria return differ from those of the corresponding cross-fitted scores by at most 1.4 millinats in mean held-out log-loss. Fitting the temperature of the calibrated Brier score to the Brier score instead of to log-loss returns models with 9.85% error in the full vision pools and 13.89% in the language pools, against 9.79% and 13.93%. The preference of log-loss also persists when its largest terms are removed or capped. Removing the 1% or 2% largest per-example losses after the temperatures are fitted, or capping them at 5 nats, returns models with 10.19%, 10.17% and 10.14% error in the full vision pools, closer to calibrated log-loss at 10.34% than to the calibrated Brier score at 9.79%. Within single runs, the two calibrated scores stop at the same epoch in 418 of 720 vision runs. In the rest, the Brier score stops later in 165 runs and earlier in 137, close to an even split.</p><p>Table <ref type="table">S8</ref>. Test error in percent of the checkpoint returned by each rule at three scopes, averaged over tasks and seeds. A run offers its own epochs, a backbone or model pool four recipes or configurations of one network, and the full pool all candidates.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Vision Language</head><p>Return rule one run one backbone full pool one run one model full pool</p><p>Raw log-loss 15.36 12.43 10.69 17.45 16.78 13.93 Calibrated log-loss 13.79 11.55 10.34 16.96 16.58 14.08 Berta's TS-NLL 13.79 11.56 10.37 16.96 16.55 13.95 Berta's Mix NLL 13.79 11.56 10.37 16.95 16.52 13.95 Validation error 13.75 11.49 9.87 17.07 16.62 14.08 Raw Brier 14.12 11.76 9.79 17.15 16.54 13.78 Calibrated Brier 13.69 11.44 9.79 16.93 16.51 13.93 Berta's Brier-Ref. 13.69 11.44 9.79 16.90 16.46 13.83</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.2. Per task</head><p>On the full vision pools, the calibrated Brier score returns models with fewer errors than calibrated log-loss on 7 of the ten tasks, ties on 2 and loses on 1 (Table <ref type="table">S9</ref>). SUN397, with 397 classes, contributes the largest difference. Over the other nine tasks the mean difference is -0.24 points. Stanford Cars and SUN397 show the two failures of log-loss in isolation. On Stanford Cars, calibration alone removes what raw log-loss loses, and the two calibrated scores return equally accurate models. On SUN397, calibration makes log-loss choose a less accurate model than raw log-loss did, and only the Brier score on the same probabilities avoids it.</p><p>Table <ref type="table">S9</ref>. Full-pool test error in percent per task, averaged over three seeds, and the difference between the two calibrated scores in test error and held-out calibrated log-loss.</p><p>Raw Calibrated Berta's Calibrated Berta's Cal. Briercal. log-loss Task log-loss log-loss Mix NLL Brier Brier-Ref. error log-loss Vision: six backbones and four recipes CIFAR-100 12.43 12.23 12.25 12.08 12.08 -0.15 +0.012 DTD 19.15 16.40 16.42 15.55 15.55 -0.85 -0.019 DermaMNIST 15.59 13.40 13.40 13.40 13.40 +0.00 +0.000 EuroSAT 2.45 2.45 2.45 1.62 1.62 -0.83 -0.029 GTSRB 4.40 4.10 4.33 3.97 3.92 -0.13 -0.010 Oxford-IIIT Pets 4.80 4.63 4.63 4.43 4.43 -0.20 +0.001 RESISC45 6.12 6.13 6.13 6.13 6.13 +0.00 +0.000 STL-10 0.58 0.62 0.58 0.60 0.58 -0.02 -0.002 SUN397 33.78 36.63 36.63 33.27 33.27 -3.37 +0.012 Stanford Cars 7.63 6.82 6.82 6.88 6.88 +0.07 +0.004 Mean 10.69 10.34 10.37 9.79 9.79 -0.55 -0.003 Language: four models and four LoRA configurations ARC-Challenge 11.04 10.67 10.92 11.17 11.17 +0.50 +0.009 BoolQ 14.00 13.79 12.96 13.58 12.75 -0.21 +0.001 Financial PhraseBank 2.17 2.17 2.17 2.00 2.50 -0.17 -0.006 MedQA 38.92 39.25 38.92 39.25 38.92 +0.00 +0.002 OpenBookQA 11.76 12.97 12.97 11.96 12.03 -1.01 -0.028 SciQ 5.67 5.62 5.75 5.62 5.62 +0.00 +0.000 Mean 13.93 14.08 13.95 13.93 13.83 -0.15 -0.004</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.3. Which kind of diversity matters</head><p>Table <ref type="table" target="#tab_0">S10</ref> separates the two kinds of diversity of Figure <ref type="figure" target="#fig_2">4a</ref>. At a fixed size of four candidates, four backbones trained with one recipe triple the gap left by one backbone trained with four recipes, and the gap grows steadily as backbones are added to the pool. Within one backbone the calibrated Brier score pays a small cost in held-out log-loss, the trade-off <ref type="bibr" target="#b1">Berta et al. (2025)</ref> report for a single architecture. In the full pool the cost becomes a gain. Language-model pools show smaller gaps, and there too the cost turns into a gain in the full pool (Table <ref type="table" target="#tab_0">S10</ref>, bottom).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.4. Pools in which the calibrated scores disagree</head><p>The calibrated scores select different checkpoints in 18 of 30 vision pools and 6 of 18 language pools. In 13 and 5 of these, the Brier pick makes fewer validation errors while each of its errors costs more log-loss, the trade of Proposition 1. The trade rests on few examples: removing the 2% largest per-example losses from both picks reverses the validation preference of log-loss in 8 of the 18 vision pools. On test data the log-loss advantage of the log-loss pick disappears, and the Brier pick keeps fewer errors and a lower Brier score (Table <ref type="table" target="#tab_0">S11</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.5. Validation size</head><p>Table <ref type="table" target="#tab_1">S12</ref> gives the test error of every rule on the validation subsets of Figure <ref type="figure" target="#fig_2">4b</ref>, drawn as described in Appendix A, on the full validation sets, and on the validation sets enlarged by half of the test set.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.6. When to stop versus which candidate</head><p>Table <ref type="table" target="#tab_0">S13</ref> splits the excess test error of each score, relative to choosing among the final checkpoints with the same score, into a stopping part, which compares the selected checkpoint with the final epoch of the same candidate, and a candidate part, which compares the two candidates at their final epochs. Raw log-loss loses by stopping early. Calibrated log-loss stops almost as well as validation error but returns the wrong candidate, and the raw Brier score does neither. <ref type="bibr" target="#b7">(Feurer et al., 2022)</ref>. Recent work also exploits diversity across configurations and intermediate checkpoints to construct efficient ensembles <ref type="bibr" target="#b9">(Gorishniy et al., 2026)</ref>.</p><p>In multi-fidelity fine-tuning, each configuration can produce several checkpoints of different quality. Ranking configurations by their recorded costs, as in SMAC <ref type="bibr" target="#b18">(Lindauer et al., 2022)</ref>, and ranking individual checkpoints across a completed history can lead to different results. Our comparisons of incumbent conventions in Appendix C.2 demonstrate the practical importance of this distinction.</p><p>Expanding the eligible set cannot worsen the best attainable validation score, yet the accuracy of the selected model can move in either direction. In our vision searches, including intermediate checkpoints raises the test error of selection by raw log-loss by 0.21 points and by calibrated log-loss by 0.32 points. In language, the same expansion lowers the error of raw log-loss by 0.98 points. The value of retaining checkpoints therefore depends on how the selection criterion ranks them. In the vision searches, changing the score accounts for most of the recovery; in the language searches, expanding the eligible set is particularly valuable.</p><p>These effects are distinct from the statistical errors that arise when optimizing noisy validation estimates, as studied by <ref type="bibr" target="#b4">Cawley &amp; Talbot (2010)</ref> and <ref type="bibr" target="#b27">Schneider et al. (2025)</ref>. Different scores can prefer different classifiers even when their population risks are known exactly, and restricting the eligible set can exclude a more accurate model. The accuracy obtained from a search depends on the interaction between these structural choices and the reliability of the validation estimates.</p><p>A search archive has practical value beyond its native return. Section 4 demonstrates how this value can be realized by loading a retained checkpoint or retraining only the selected configuration. The quality of the final selection is therefore an integral part of the computational efficiency of fine-tuning.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>FreshFigure 1 .</head><label>1</label><figDesc>Figure 1. Completed searches already hold better models. (a) Replay of a Successive Halving search over 24 fine-tuned candidates on DTD, pruned by raw validation log-loss. Gray dots are its 35 evaluated checkpoints, and the dotted curve continues the rank-8 AIMv2-L adapter pruned at epoch 5. Colored dots mark the checkpoint each rule returns from the same archive. (b) Change in mean test error relative to the native return of searches guided by raw log-loss, for re-selection from their archives by the calibrated Brier score (bars) and for fresh searches guided online by that score (diamonds), over 54 matched vision pairs and 18 language pairs.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 .</head><label>3</label><figDesc>Figure 3. Why log-loss misranks fine-tuned models. (a) Test error lost by stopping each of 720 vision runs where raw log-loss is lowest instead of at its last epoch, per task, and the same after rescaling the logits of every epoch to their mean norm after the first epoch. (b) Inverse temperature that calibrates CIFAR-100 checkpoints, for runs that pass twenty times over 2,000 examples and runs that see fresh examples for the same 1,260 updates. Dots mark where raw log-loss stops. (c) Calibrated scores of B minus A in Proposition 1 with q = 0.10 and e = 0.08, as the tail load κ grows. B errs less throughout, and in the shaded band only the Brier score prefers it. Dots mark the example ϵ = 0.01, M = 4. (d) Brier pick relative to the calibrated log-loss pick where the two differ, in validation errors and in log-loss per error, for 58 search archives and 18 vision pools. Arrows mark two STL-10 pools at 25 times the loss per error.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 .</head><label>4</label><figDesc>Figure 4. What decides between the return rules. (a) Calibrated Brier score minus calibrated log-loss in test error for vision pools of growing diversity, averaged over ten tasks (bars) and without SUN397 (circles). The shaded pools all hold four candidates. (b) Calibrated Brier score minus three other rules on stratified validation subsets of the vision pools and, right of the dashed line, on about 2,000 examples formed from the validation set and half of the test set. Bands show ±1 task standard error. (c) Per-task change in test error and held-out calibrated log-loss from the calibrated log-loss pick to the calibrated Brier pick, at 1,000 and about 2,000 validation examples.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><figDesc>&gt; 0 and M = κ/ϵ → ∞. Both upper bounds on the deviations vanish. Consequently σ(-β B ) → e + κ, β B → β ∞ and L B (β B ) → H(e + κ). The severe examples contribute at most 2ϵ to the Brier risk, so lim ϵ→0 Q B (β B ) = Q(e, β ∞ ) = 2 e(1 -e) + κ 2 , since σ(-β ∞ ) -e = κ. Proof of Proposition 1. Classifier A has only the two ordinary margins, with error fraction q and fit β A = τ (q). Classifier B errs with probability (1 -ϵ)e + ϵ. Lemmas B.1 and B.2 give lim ϵ→0 err(B) = e &lt; q = err(A),</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 .</head><label>1</label><figDesc>Re-selection from completed searches. (A) Mean test error (%) of the model returned from the 54 vision and 18 language searches guided by raw log-loss, under native return and under re-selection by each rule from the final rung or all evaluated rungs, with the paired change from native return and its 95% bootstrap interval. (B) Native return of the searches guided by each online monitor and their return under the common rule, all rungs with the calibrated Brier score. The language searches did not use the raw Brier score online.</figDesc><table><row><cell>Vision, 54 searches</cell><cell>Language, 18 searches</cell></row></table><note><p>a common rule r recovers and what remains,</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 .</head><label>2</label><figDesc>Return rules on fixed candidate pools. Test error in percent and held-out calibrated log-loss in millinats of the checkpoint each rule returns from 30 vision pools of 480 checkpoints and 18 language pools of 256, with full validation sets. The first rule chooses among final checkpoints and the others among all, and validation error breaks ties toward the latest checkpoint. Bold marks the best value in each column.</figDesc><table><row><cell></cell><cell cols="4">Vision, 30 pools Language, 18 pools</cell></row><row><cell>Return rule</cell><cell cols="3">Error Log-loss Error</cell><cell>Log-loss</cell></row><row><cell cols="2">Final, validation error 9.75</cell><cell>388.1</cell><cell>14.29</cell><cell>379.0</cell></row><row><cell>Raw log-loss</cell><cell>10.69</cell><cell>400.8</cell><cell>13.93</cell><cell>363.6</cell></row><row><cell>Calibrated log-loss</cell><cell>10.34</cell><cell>388.2</cell><cell>14.08</cell><cell>367.9</cell></row><row><cell>Validation error</cell><cell>9.87</cell><cell>392.4</cell><cell>14.08</cell><cell>371.5</cell></row><row><cell>Raw Brier</cell><cell>9.79</cell><cell>385.6</cell><cell>13.78</cell><cell>359.7</cell></row><row><cell>Calibrated Brier</cell><cell>9.79</cell><cell>385.1</cell><cell>13.93</cell><cell>364.2</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.4. Learning rates</head><p>After the proposals that paired searches share, the median learning rate that SMAC proposes under raw log-loss is 2.0 times lower than under validation error, and 3.1 times lower for TPE, over the 42 pairs whose proposal logs we kept (Figure <ref type="figure">2b</ref>). Random sampling proposes identical configurations under both scores. Over all 54 blocks, the configurations that the raw log-loss searches return have median learning rates 0.34, 0.29 and 0.67 times those that the validation-error searches return, for SMAC, TPE and random sampling.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.5. Accuracy that peaks early</head><p>On five of the six multiple-choice tasks of the language pools, raw log-loss loses by stopping early, as in vision. MedQA <ref type="bibr" target="#b15">(Jin et al., 2021)</ref> is the exception. Its test error first falls and then rises again, so that the final checkpoint, at 48.14%, is barely better than the zero-shot model at 48.25%, while the checkpoints that raw log-loss, the raw Brier score and calibrated log-loss choose within each run reach 46.99%, 46.93% and 46.51%.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.6. What to keep</head><p>Table <ref type="table">S4</ref> reports every return rule under two retention policies in replays on the fixed pools. In the vision replays of Figure <ref type="figure">1a</ref>, Successive Halving on 24 candidates with rungs at 5, 10 and 20 epochs pruned by raw log-loss, keeping all 35 evaluated checkpoints instead of the three final survivors helps only validation error and the calibrated Brier score, and it hurts raw log-loss, which then returns early checkpoints with a small scale. The same replay pruned by calibrated log-loss, validation error or the raw Brier score shows how much of the loss of a raw log-loss search lies in its pruning. A search that returns by its own score is read in the column of that score. Pruned and returned by calibrated log-loss, a search keeping every rung ends almost a point more accurate than one pruned and returned by raw log-loss, yet returned by validation error or by the calibrated Brier score, the two archives differ by less than a tenth of a point. When a single pruning step comes late, the earlier epochs of the pruned candidates contain better models. The bottom block shows how much of that gain each rule realizes, following the decomposition in Appendix B. Rules that count errors realize part of it, while log-loss rules turn it into a loss. In the language-model replays, where accuracy on MedQA peaks before the last step, keeping every rung helps every rule in the native schedules of all five libraries.</p><p>Table <ref type="table">S4</ref>. Top: test error in percent of the model each rule returns from the final rung only or from all rungs, for Successive Halving on the vision pools pruned by each of four scores, and for the native schedules of five HPO libraries on the language pools pruned by raw log-loss. Bottom: error removed, in percentage points, by adding every epoch reached by the candidates pruned in one step, and the best gain available.</p><p>Vision, Successive Halving raw LL cal. LL val. err. raw Brier cal. Brier Pruned by raw LL, final rung 10.41 10.05 10.05 10.10 10.09 all rungs 10.90 10.09 10.00 10.17 10.04 Pruned by cal. LL, final rung 10.26 9.99 9.84 9.99 9.93 all rungs 10.83 9.98 9.97 10.16 9.97 Pruned by val. err., final rung 10.16 9.87 9.75 9.93 9.88 all rungs 10.85 9.89 9.79 10.11 9.88 Pruned by raw Brier, final rung 10.26 9.97 9.85 10.05 9.98 all rungs 10.83 10.00 9.95 10.15 10.00 Language, native HPO libraries raw LL cal. LL val. err. raw Brier cal. Brier</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.2. The scale gap follows the norm of the logits</head><p>Appendix B shows that a common growth of the logit norms raises validation log-loss whenever calibration would soften the predictions. To test this directly, we rescale the centered logits of every epoch so that their mean norm over the validation set equals its value after the first epoch. The rescaling uses no labels and changes no prediction. Stopping each of the 720 vision runs where this rescaled log-loss is lowest instead of where raw log-loss is lowest lowers the test error of the stopped checkpoint by 1.36 points, with a 95% task-bootstrap interval of [0.46, 2.37], on 9 of the ten tasks, from 15.36% to 14.00% against 13.64% at the final epoch. Conversely, a monitor that keeps the logits of the first epoch and lets only their mean norm grow as in training loses 7.7 points.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.3. How often one temperature reverses the stopping decision</head><p>Let e be the checkpoint at which raw log-loss stops a run and c a later comparator. A shared-temperature reversal occurs when L e (1) &lt; L c (1) but L * c &lt; L * e , so that at the inverse temperature β * c that calibrates c, which is applied to both checkpoints, c has the lower log-loss. Table <ref type="table">S6</ref> counts reversals against two comparators. Against the final checkpoint they occur in 349 of 720 vision runs and 101 of 288 language-model runs, always at a softening temperature, and the comparator has the lower test error on average. Under label smoothing almost every reversal needs a sharpening temperature instead, because smoothed models end training underconfident.</p><p>Table <ref type="table">S6</ref>. Shared-temperature reversals of the raw log-loss stopping decision. Softening and sharpening count reversals at β * c &lt; 1 and β * c &gt; 1. The last column gives the mean test error of the comparator minus that of the raw log-loss stopping point over the reversed runs, in percentage points.</p><p>Compared with the raw Reversed Softening/ Test error Runs log-loss stopping point Runs Reversed (%) sharpening change Vision final checkpoint 720 349 48.5 349/0 -3.32 Vision calibrated log-loss pick 720 402 55.8 375/27 -2.82 Language final checkpoint 288 101 35.1 101/0 -0.85 Language later minimum of L * 288 194 67.4 193/1 -0.71 Language calibrated log-loss pick 288 184 63.9 184/0 -0.72 Smoothing suite, α = 0 final checkpoint 96 70 72.9 70/0 -4.62 Smoothing suite, α = 0 calibrated log-loss pick 96 77 80.2 73/4 -4.08 Smoothing suite, α = 0.1 final checkpoint 96 27 28.1 0/27 -3.51 Smoothing suite, α = 0.1 calibrated log-loss pick 96 52 54.2 1/51 -1.20</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.4. Label smoothing and weight decay</head><p>Table <ref type="table">S7</ref> reports the excess test error of each stopping rule over the final epoch. Label smoothing shrinks the early-stopping loss of raw log-loss on three of four tasks, but calibrated log-loss then stops poorly as well, while validation error stays within a fifth of a point of the final epoch. Weight decay up to 0.3 changes the loss of raw log-loss by at most 0.6 points relative to training without weight decay.</p><p>Table <ref type="table">S10</ref>. Test error in percent by pool composition, with the difference between the two calibrated scores in test error, with 95% task-bootstrap intervals for the composition rows, and in held-out calibrated log-loss.</p><p>Raw Calibrated Raw Calibrated Cal. Briercal. log-loss Candidate pool log-loss log-loss Brier Brier error log-loss Vision, by composition One run 15.36 13.79 14.12 13.69 -0.10 [-0.20, -0.02] +0.001 One backbone, four recipes 12.43 11.55 11.76 11.44 -0.11 [-0.23, -0.02] +0.004 Four backbones, one recipe 13.00 12.03 12.01 11.69 -0.34 [-0.75, -0.05] +0.004 Four backbones, mixed recipes 11.82 11.00 11.03 10.77 -0.23 [-0.48, -0.04] +0.003 Six backbones, four recipes 10.69 10.34 9.79 9.79 -0.55 [-1.24, -0.09] -0.003 Vision, by number of backbones with four recipes each 1 backbone 12.43 11.55 11.76 11.44 -0.11 +0.004 2 backbones 11.60 10.90 10.96 10.70 -0.20 +0.006 3 backbones 11.20 10.62 10.53 10.32 -0.30 +0.004 4 backbones 10.97 10.47 10.21 10.07 -0.40 +0.002 6 backbones 10.69 10.34 9.79 9.79 -0.55 -0.003 Language, by composition One run 17.45 16.96 17.15 16.93 -0.03 [-0.09, +0.03] +0.001 One model, four configurations 16.78 16.58 16.54 16.51 -0.07 [-0.20, +0.01] +0.002 Four models, one configuration 14.68 14.30 14.42 14.26 -0.04 [-0.12, +0.03] -0.001 Four models, four configurations 13.93 14.08 13.78 13.93 -0.15 [-0.54, +0.19] -0.004 Table S11. Pools in which the calibrated scores select different checkpoints, the number in which the Brier pick has fewer validation errors but more log-loss per error, and the Brier pick minus the log-loss pick in log-loss and Brier score, ×10 3 , and in test error, in percentage points. Pools that Fewer errors, Log-loss Brier score Test disagree each costlier validation test validation test error Vision 18/30 13/18 +14.5 -5.1 -7.5 -11.2 -0.91 Language 6/18 5/6 +7.0 -10.9 -6.0 -4.3 -0.44</p><p>Table <ref type="table">S12</ref>. Test error in percent of the checkpoint each rule returns from the fixed pools, averaged over tasks, seeds and draws, on stratified validation subsets, on the full validation sets and on the validation set plus half of the test set (+ test, about 2,000 examples per vision task and 648 to 800 per language task). Bold marks the best value in each column.</p><p>Vision, 30 pools Language, 18 pools Validation examples 100 250 500 1,000 + test 100 200 400 + test Final, validation error 10.28 9.97 9.86 9.75 9.69 15.07 14.67 14.29 14.01 Raw log-loss 11.51 11.16 10.93 10.69 10.59 14.80 14.40 13.93 13.67 Calibrated log-loss 11.27 10.71 10.38 10.34 10.15 14.84 14.36 14.08 13.52 Validation error 10.74 10.25 10.02 9.87 9.78 15.02 14.56 14.08 13.82 Raw Brier 10.93 10.43 10.23 9.79 10.05 14.71 14.25 13.78 13.73 Calibrated Brier 10.89 10.27 10.02 9.79 9.70 14.64 14.24 13.93 13.55 Table S13. Excess test error, in percentage points, of each score over choosing among final checkpoints with the same score, on the full vision pools, split into when to stop and which candidate to return. Here validation error breaks ties toward the earlier checkpoint. Test Excess over the final checkpoint chosen by the same score Score error when to stop which candidate total Raw log-loss 10.69 +0.60 -0.13 +0.48 [+0.19, +0.81] Calibrated log-loss 10.34 +0.14 +0.30 +0.45 [+0.05, +1.13] Validation error 9.90 +0.13 +0.02 +0.15 [+0.06, +0.25] Raw Brier 9.79 +0.03 -0.08 -0.05 [-0.17, +0.07] F. Extended Discussion F.1. What does a search contribute to the final model?</p><p>A hyperparameter search serves two purposes: it produces a collection of trained models and determines which model to return. Improvements in the returned model can therefore come from training better candidates or from making better use of those already trained. This distinction becomes particularly important in adaptive multi-fidelity search, where intermediate evaluations influence both the resources allocated to existing configurations and the configurations proposed next.</p><p>Successive Halving and Hyperband improve the allocation of training resources <ref type="bibr" target="#b14">(Jamieson &amp; Talwalkar, 2016;</ref><ref type="bibr" target="#b17">Li et al., 2018)</ref>. <ref type="bibr" target="#b10">Guan et al. (2025)</ref> study how the monitoring criterion affects search performance, while Quick-Tune exploits learning curves to guide the fine-tuning of pretrained models <ref type="bibr" target="#b24">(Pineda Arango et al., 2024)</ref>. Post-hoc selection addresses a complementary decision: <ref type="bibr" target="#b1">Berta et al. (2025)</ref>, for example, compare selection criteria over a common pool of randomly sampled hyperparameter configurations.</p><p>Adaptive search brings these two decisions together. Changing the online monitor changes the collection of candidates available for subsequent selection. We examine how much of the resulting difference in returned accuracy can be recovered without searching again. Within an archive, varying the return rule reveals the improvement available from the training already performed. Across archives, applying a common return rule reveals how much of the difference between searches remains.</p><p>Our vision experiments illustrate the importance of this distinction. Replacing raw log-loss with the calibrated Brier score as the online monitor improves the native return by 1.79 percentage points. Applying a common selection rule to the completed searches reduces the remaining difference to 0.10 points, despite substantial differences in the learning rates explored by the adaptive proposers (Section 2 and Table <ref type="table">1</ref>).</p><p>A better monitoring criterion can improve future searches, while a better return decision can improve the result of a search that has already finished. Understanding the relationship between these two sources of improvement changes where further computation is best spent. <ref type="bibr">et al. (2024)</ref> show that post-hoc transformations such as temperature scaling and weight averaging can reverse rankings across training epochs and hyperparameter configurations. <ref type="bibr" target="#b1">Berta et al. (2025)</ref> explain the separation between calibration and refinement during training and develop refinement-based selection criteria. These results establish why the raw loss of a model can increase even as its ability to distinguish classes improves.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F.2. Model quality beyond confidence calibration</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Ranjan</head><p>The Gaussian linear model studied by <ref type="bibr" target="#b1">Berta et al. (2025)</ref> provides a setting in which classification error and refinement under symmetric proper losses are ordered by a common alignment parameter. Among positively aligned classifiers, greater alignment therefore yields no higher population risk under these losses after optimal temperature scaling. Fine-tuned classifiers can differ along another dimension: one may correct many mistakes while becoming more confident in the few errors that remain.</p><p>Proposition 1 gives a mathematical account of this trade-off. Temperature fitting couples the predictions of all examples through a shared parameter. Rare severe errors can therefore affect the probabilities assigned even to correctly classified examples. In our limiting construction, for a fixed positive ordinary error rate, log-loss responds to the tail load at first order, while the Brier score evaluated at the same fitted temperature responds at second order. Fitting temperature directly to the Brier score removes this tail dependence in the limit. The example in Appendix B.2 further shows that different proper scores can disagree even between perfectly calibrated classifiers.</p><p>Temperature scaling and scoring thus play distinct roles in model selection. The former adjusts the confidence of a model, while the latter determines how the resulting predictions are valued. Our candidate-composition experiments illustrate the importance of this distinction: at a fixed pool size, the difference between the two calibrated scores is larger across different backbones than across training recipes of a single backbone (Figure <ref type="figure">4a</ref> and Table <ref type="table">S10</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F.3. The value of models already trained</head><p>Model libraries make the products of training reusable. <ref type="bibr" target="#b3">Caruana et al. (2004)</ref> explore individual model selection and ensemble construction from such libraries, and Auto-sklearn incorporates this principle into automated model development</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">A next-generation hyperparameter optimization framework</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Akiba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yanase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Ohta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Koyama</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Optuna</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining</title>
+		<meeting>the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="2623" to="2631" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Rethinking early stopping: Refine, then calibrate</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Berta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Holzmüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">I</forename><surname>Jordan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Bach</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2501.19195</idno>
+	</analytic>
+	<monogr>
+		<title level="m">SIAM Journal on Mathematics of Data Science</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Verification of forecasts expressed in terms of probability</title>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">W</forename><surname>Brier</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Monthly Weather Review</title>
+		<imprint>
+			<biblScope unit="volume">78</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="1" to="3" />
+			<date type="published" when="1950">1950</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Ensemble selection from libraries of models</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Caruana</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Niculescu-Mizil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Crew</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ksikes</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 21st International Conference on Machine Learning</title>
+		<meeting>the 21st International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+			<biblScope unit="page">18</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">On over-fitting in model selection and subsequent selection bias in performance evaluation</title>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">C</forename><surname>Cawley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">L C</forename><surname>Talbot</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="page" from="2079" to="2107" />
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">In search of insights, not magic bullets: Towards demystification of the model selection dilemma in heterogeneous treatment effect estimation</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Curth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Van Der Schaar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th International Conference on Machine Learning</title>
+		<meeting>the 40th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="6623" to="6642" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">TransNAS-Bench-101: Improving transferability and generalizability of cross-task neural architecture search</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Duan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="5251" to="5260" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Auto-sklearn 2.0: Hands-free AutoML via meta-learning</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Feurer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Eggensperger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Falkner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lindauer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hutter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">23</biblScope>
+			<biblScope unit="issue">261</biblScope>
+			<biblScope unit="page" from="1" to="61" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Strictly proper scoring rules, prediction, and estimation</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Gneiting</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">E</forename><surname>Raftery</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of the American Statistical Association</title>
+		<imprint>
+			<biblScope unit="volume">102</biblScope>
+			<biblScope unit="issue">477</biblScope>
+			<biblScope unit="page" from="359" to="378" />
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Efficient hyperparameter ensembles for tabular deep learning</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Gorishniy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kotelnikov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Rubachev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Babenko</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Tabpack</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 43rd International Conference on Machine Learning</title>
+		<meeting>the 43rd International Conference on Machine Learning</meeting>
+		<imprint>
+			<publisher>PMLR</publisher>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">306</biblScope>
+			<biblScope unit="page" from="36347" to="36368" />
+		</imprint>
+	</monogr>
+	<note>Proceedings of Machine Learning Research</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">A systematic study on early stopping metrics in HPO and the implications of uncertainty</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Shen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="page" from="1551" to="1564" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">In search of lost domain generalization</title>
+		<author>
+			<persName><forename type="first">I</forename><surname>Gulrajani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Lopez-Paz</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">On calibration of modern neural networks</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Pleiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">Q</forename><surname>Weinberger</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 34th International Conference on Machine Learning</title>
+		<meeting>the 34th International Conference on Machine Learning</meeting>
+		<imprint>
+			<publisher>PMLR</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">70</biblScope>
+			<biblScope unit="page" from="1321" to="1330" />
+		</imprint>
+	</monogr>
+	<note>Proceedings of Machine Learning Research</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Lora</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Non-stochastic best arm identification and hyperparameter optimization</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Jamieson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Talwalkar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 19th International Conference on Artificial Intelligence and Statistics</title>
+		<meeting>the 19th International Conference on Artificial Intelligence and Statistics</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">51</biblScope>
+			<biblScope unit="page" from="240" to="248" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">What disease does this patient have? A large-scale open domain question answering dataset from medical exams</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Oufattole</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W.-H</forename><surname>Weng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Szolovits</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Applied Sciences</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">14</biblScope>
+			<biblScope unit="page">6421</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Novel decompositions of proper scoring rules for classification: Score adjustment as precursor to calibration</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kull</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Flach</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Machine Learning and Knowledge Discovery in Databases (ECML PKDD)</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="68" to="85" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">A novel bandit-based approach to hyperparameter optimization</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Jamieson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Desalvo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rostamizadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Talwalkar</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hyperband</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="issue">185</biblScope>
+			<biblScope unit="page" from="1" to="52" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">SMAC3: A versatile Bayesian optimization package for hyperparameter optimization</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lindauer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Eggensperger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Feurer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Biedenkapp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Benjamins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Ruhkopf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Sass</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hutter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">23</biblScope>
+			<biblScope unit="issue">54</biblScope>
+			<biblScope unit="page" from="1" to="9" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Fine-tuning is fine, if calibrated</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Mai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chowdhury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C.-H</forename><surname>Tu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H.-Y</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Pahuja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Berger-Wolf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Stewart</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W.-L</forename><surname>Chao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">37</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Choosing a strictly proper scoring rule</title>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">C</forename><surname>Merkle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Steyvers</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Decision Analysis</title>
+		<imprint>
+			<biblScope unit="volume">10</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="292" to="304" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Revisiting the calibration of modern neural networks</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Minderer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Djolonga</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Romijnders</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hubis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Houlsby</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Tran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lucic</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="15682" to="15694" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Calibrating deep neural networks using focal loss</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Mukhoti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Kulharia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Sanyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Golodetz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">H S</forename><surname>Torr</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">K</forename><surname>Dokania</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="15288" to="15299" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">When does label smoothing help?</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kornblith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">E</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Quick-Tune: Quickly learning which pretrained model to finetune and how</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Pineda Arango</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Ferreira</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kadra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hutter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Grabocka</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Tailoring strictly proper scoring rules for downstream tasks: An application to causal inference</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Plaud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Perez-Lebel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Saillenfest</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Bonald</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">L</forename><surname>Morvan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varoquaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Labeau</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 43rd International Conference on Machine Learning</title>
+		<meeting>the 43rd International Conference on Machine Learning</meeting>
+		<imprint>
+			<publisher>PMLR</publisher>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">306</biblScope>
+			<biblScope unit="page" from="99018" to="99054" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Post-hoc reversal: Are we selecting models prematurely?</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ranjan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Garg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Raman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Guestrin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><forename type="middle">C</forename><surname>Lipton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">37</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Overtuning in hyperparameter optimization</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Schneider</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Bischl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Feurer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourth International Conference on Automated Machine Learning</title>
+		<meeting>the Fourth International Conference on Automated Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">293</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Language generation with strictly proper scoring rules</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 41st International Conference on Machine Learning</title>
+		<meeting>the 41st International Conference on Machine Learning</meeting>
+		<imprint>
+			<publisher>PMLR</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">235</biblScope>
+			<biblScope unit="page" from="44474" to="44488" />
+		</imprint>
+	</monogr>
+	<note>Proceedings of Machine Learning Research</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Transformers: State-ofthe-art natural language processing</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Wolf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Debut</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Sanh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chaumond</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Delangue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Moi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Cistac</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Rault</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Louf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Funtowicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Davison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shleifer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Von Platen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Jernite</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Plu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">L</forename><surname>Scao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gugger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Drame</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Lhoest</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">M</forename><surname>Rush</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations</title>
+		<meeting>the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="38" to="45" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Trainbefore-test harmonizes language model rankings</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Dominguez-Olmedo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hardt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Auto-PyTorch: Multi-fidelity metalearning for efficient and robust Au-toDL</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zimmer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lindauer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hutter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Pattern Analysis and Machine Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">43</biblScope>
+			<biblScope unit="issue">9</biblScope>
+			<biblScope unit="page" from="3079" to="3090" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

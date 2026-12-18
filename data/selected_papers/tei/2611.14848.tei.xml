@@ -1,0 +1,1419 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">TIDEWAY: PHASE-AWARE TIERED MEMORY MANAGEMENT FOR MOE INFERENCE ON CONSUMER DEVICES</title>
+				<funder ref="#_pRFSAfK">
+					<orgName type="full">Army Research Office</orgName>
+					<orgName type="abbreviated">ARO</orgName>
+				</funder>
+				<funder ref="#_uPFYw3s">
+					<orgName type="full">National Science Foundation</orgName>
+					<orgName type="abbreviated">NSF</orgName>
+				</funder>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-11-10">10 Nov 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Yifei</forename><surname>Wang</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Tsun-Yu</forename><surname>Yang</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Yechen</forename><surname>Xu</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Hancheng</forename><surname>Ye</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Qinsi</forename><surname>Wang</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Baijun</forename><surname>Zhou</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Tingjun</forename><surname>Chen</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Hai</forename><forename type="middle">"</forename><surname>Helen</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">"</forename><surname>Li</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Danyang</forename><surname>Zhuo</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Yiran</forename><surname>Chen</surname></persName>
+						</author>
+						<title level="a" type="main">TIDEWAY: PHASE-AWARE TIERED MEMORY MANAGEMENT FOR MOE INFERENCE ON CONSUMER DEVICES</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-11-10">10 Nov 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">24CFAD7E726FF13516D0DFA2A8002F72</idno>
+					<idno type="arXiv">arXiv:2611.14848v1[cs.OS]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T10:39+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Large language model (LLM) agents are rapidly becoming a dominant paradigm for AI applications. Recently, there is a growing demand to deploy large-scale Mixture-of-Experts (MoE) models locally on consumer PCs to balance data privacy, API costs, and inference efficiency. However, unlike datacenter servers with abundant DRAM, consumer devices are tightly constrained in both GPU VRAM and host RAM, forcing massive MoE weights to spill across VRAM, host RAM, and SSD. Under such spilling, we observe that existing systems fail to fully utilize this memory hierarchy, treating the tiers as independent caches and thrashing in inference.</p><p>We present TIDEWAY, a system for efficient inference of large MoE models on memory-constrained consumer devices. Our core insight is to manage host RAM and GPU VRAM as a unified memory pool. Within this pool, TIDEWAY couples phase-aware memory layouts, which adapt to the distinct access patterns of prefill and decode, with an execution engine that optimizes CUDA Graph execution under expert paging. Our evaluations on representative consumer hardware with frontier MoE models demonstrate that TIDEWAY significantly outperforms state-of-the-art systems. On average, TIDEWAY achieves speedups of 1.97× in end-to-end latency, 2.40× in Time-to-First-Token (TTFT), and 1.61× in Time-Per-Output-Token (TPOT) against the fastest baseline.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Large language models (LLMs) increasingly serve as the control core of autonomous agents, now in everyday use for research <ref type="bibr">(OpenAI, 2025b)</ref>, computer use <ref type="bibr" target="#b29">(Xie et al., 2024)</ref>, and, most visibly, software engineering <ref type="bibr">(Anthropic, 2025;</ref><ref type="bibr">OpenAI, 2025a)</ref>. These interactive agents are mostly powered by cloud APIs. Meanwhile, open-weight mixtureof-experts (MoE) models now offer strong reasoning and coding capability while activating only a fraction of their parameters per token <ref type="bibr" target="#b32">(Yang et al., 2025;</ref><ref type="bibr" target="#b3">DeepSeek-AI, 2026)</ref>, and self-hosting them brings data privacy, reduces the token costs from long-running tasks, and permits domain-specific adaptation <ref type="bibr" target="#b22">(Song et al., 2024;</ref><ref type="bibr" target="#b4">Erdogan et al., 2024)</ref>. Consequently, users are increasingly motivated to run these agents locally and cheaply, keeping sensitive data on-device.</p><p>Recently, open-source engines such as FreeToken <ref type="bibr" target="#b33">(Yang et al., 2026)</ref> and llama.cpp <ref type="bibr" target="#b6">(Gerganov et al., 2023)</ref> are bringing frontier-scale MoE models to personal PCs with consumer GPUs. However, even high-end consumer GPUs lack sufficient VRAM to hold the largest models, shifting much of the storage burden to host RAM. Particularly, for 1 Duke University, Durham, North Carolina, USA.</p><p>Preprint. Under review. many users, a capable GPU and 16-64 GiB of system RAM are sufficient for everyday computing. However, upgrading to hundreds of gigabytes of RAM solely to accommodate large AI model weights can entail a substantial additional investment. Growing AI demand further increases this cost because GPU memory and system RAM compete for the same DRAM manufacturing capacity, driving up memory prices <ref type="bibr" target="#b24">(TrendForce, 2026)</ref>. On such PCs, weights spill beyond VRAM into host RAM and, when the combined memory budget is insufficient, extend to SSD.</p><p>A central challenge is how to minimize costly weight transfers while sustaining efficient GPU execution under expert paging. The activated experts are decided at runtime, so cross-tier transfers land on the critical path of every forward pass. This cost appears in both phases. During prefill, a long prompt activates nearly every expert of every layer, so the whole model streams into VRAM before the first token is produced, inflating Time-to-First-Token (TTFT). During decode, each step touches only a few experts, but any missing expert stalls the decoding step and lengthens Time-Per-Output-Token (TPOT). Across long generations and successive turns, these stalls accumulate into end-toend latency. Expert layout across tiers thus decides not only whether the model fits but also its inference performance.</p><p>Existing inference systems struggle with this challenge, as their memory assumptions and optimization strategies do not match a consumer PC. FreeToken optimizes prefill and decode separately but assumes the complete expert pool resides in host RAM; its VRAM cache stores copies of experts already held in RAM, and the design has no fallback once the pool exceeds host memory. llama.cpp offers offloading and hybrid CPU-GPU execution but delegates paging to the OS through memory-mapped files, which operate at page rather than expert granularity and thrash once the working set reaches SSD. FlashMoE <ref type="bibr" target="#b8">(Kim et al., 2026)</ref> supports SSD-backed inference, but its learned replacement policy still thrashes under full-model prefill scans. SSD-LLaMA <ref type="bibr" target="#b12">(Liang et al., 2026)</ref> cuts expert-loading overhead with compression, asynchronous transfers, and cross-tier caching, yet keeps one layout fixed across phases, leaving memory underutilized and incurring avoidable transfers. Ultimately, none of these systems treats the constrained GPU and host memory as a unified pool, failing to utilize the full potential of the memory hierarchy on consumer PCs.</p><p>We design and implement TIDEWAY, a system for efficient large MoE inference on consumer PCs, which couples a phase-aware memory manager with an execution engine. Instead of treating host RAM as a swap space behind VRAM, the manager combines GPU and host memory into a unified pool backed by the SSD. To maximize effective capacity and reduce expert misses, TIDEWAY deduplicates experts across the VRAM and RAM tiers and exploits bi-directional PCIe bandwidth, selectively returning evicted GPU experts to host RAM to avoid subsequent SSD reloads.</p><p>Within the pool, we introduce a phase-aware strategy. TIDE-WAY maintains separate memory layouts for streaming prefill and sparse decode, and switches between them at the phase boundary. This adaptation preserves optimal memory states and actively prevents cross-tier thrashing during phase transitions. To sustain efficient GPU execution as expert residency changes, TIDEWAY preserves CUDA Graph replay for reusable portions of decode computation. The engine dynamically fetches out-of-core experts and retains graphbased execution wherever possible, limiting per-token host orchestration and kernel-launch overhead. Together, these mechanisms improve both prefill and decode performance without requiring the full expert pool to fit in host memory.</p><p>We evaluate TIDEWAY on an NVIDIA RTX 5090 with 32 GB of VRAM under host RAM budgets of 16-128 GiB, using three open-weight MoE models: Qwen3.6-35B-A3B (Qwen Team, 2026), Gemma4-26B-A4B (Gemma Team, 2026), and DeepSeek-V4-Flash. The evaluation covers 270 fixed-shape configurations with input lengths of 4K to 128K tokens and output lengths of 128 to 2K tokens, and trace-driven replays of eight multi-turn coding-agent sessions from TraceLab <ref type="bibr" target="#b38">(Zhu et al., 2026)</ref>. Across all fixed-</p><p>$6k $8k $12k $20k $40k $60k Prebuilt Desktop PC Price (USD, 2026 Q3) 32 64 96 128 256 512 1024 RAM Size (GiB) Gemma 4 26B-A4B (BF16): 48 GiB Qwen3.6-35B-A3B (BF16): 67 GiB DeepSeek-V4-Flash (FP4): 155 GiB GLM-5.3-Flash (FP8): 306 GiB Kimi K2.6 (INT4): 554 GiB DeepSeek-V4-Pro (FP4): 831 GiB Quote frontier Available quote Out of stock shape configurations, TIDEWAY achieves 1.97× average and up to 3.18× end-to-end speedups over the fastest baseline, with 2.40× and 1.61× average gains in TTFT and TPOT. On TraceLab replays of coding-agent sessions, TIDEWAY further reduces total request processing time by up to 3.14×.</p><p>Our paper makes the following contributions:</p><p>• We characterize the performance degradation of existing MoE inference systems under limited host RAM, identifying SSD traffic and execution overhead as key bottlenecks.</p><p>• We design TIDEWAY, coupling a unified, phase-aware memory manager with an execution engine that preserves CUDA Graph replay under expert paging, reducing SSD accesses and per-token overhead.</p><p>• We evaluate TIDEWAY on frontier-scale MoE models. Against the fastest baselines, TIDEWAY achieves 1.97× average end-to-end speedup on fixed-shape workloads and up to 3.14× speedup on coding-agent traces.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">MOTIVATION</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Memory on Consumer PCs</head><p>Deploying a frontier-scale MoE model locally offers compelling privacy and cost benefits, but a consumer PC rarely has the memory to hold one. Four 2026 datasets, RTX 5090 desktops on sale from system integrators, 3DMark submissions (UL Solutions, 2026) and BOINC hosts (BOINC, 2026) with an RTX 5090, and the Steam Hardware Survey (Valve Corporation, 2026), tell the same story: 16-64 GiB of RAM is the mainstream, covering 64-84% of the three RTX 5090 populations and 99% of Steam machines, while more than 128 GiB appears in at most 11%, with the largest share among BOINC hosts. Even owners of the top consumer GPU stop at 64 GiB.</p><p>Purchasing a desktop with substantially more RAM requires a different system budget. Each point in Figure <ref type="figure" target="#fig_0">1</ref>   frontier stays under $10k up to 128 GiB and then bends sharply, to about $26k at 256 GiB and $41k at 512 GiB. The dashed lines mark open-weight MoE models, which show that even expensive configurations cannot accommodate the full range of frontier MoE models. Provisioning sufficient RAM for full model residency is therefore a costly requirement, not a realistic default for consumer devices. 2.2 MoE Inference with Insufficient RAM When GPU and host memory cannot retain the full model, loading missing experts from SSD becomes part of the inference path. Figure 2 quantifies this cost by replaying agent traces with DeepSeek-V4-Flash-FP4 on an RTX 5090 using 8K-token prefill chunks. Once weights spill to SSD, baselines read most of the 155 GiB model from storage regardless of host RAM size, keeping TTFT persistently high. Across the full sweep from 128 to 32 GiB, baseline TTFT and TPOT increase by factors of approximately 1.1×-6.4× and 1.3×-7.0×, respectively. In contrast, our design coordinates cross-tier residency and execution, enabling TIDEWAY to cut SSD traffic and achieve lower TTFT and TPOT across all RAM budgets during both phases.</p><p>This performance degradation reflects limitations in both expert retention and execution. These systems fail to keep useful experts resident, and they execute inefficiently while paging. Figure <ref type="figure" target="#fig_2">3</ref> examines these limitations using a 32K prompt and 1K output tokens with 64 GiB of host RAM.</p><p>During prefill, each 8K-token chunk activates nearly the entire expert pool, requiring weights to stream through the GPU once per chunk. Existing systems were built on the assumption that host RAM is a backing cache of the VRAM. When the pool exceeds RAM, simply extending this hierarchy with LRU-style demand paging fails to preserve expert reuse across chunks. Under a cyclic scan, loading laterlayer experts evicts earlier-layer experts, causing successive chunks to repeatedly reload the same weights from SSD.</p><p>Figure <ref type="figure" target="#fig_2">3</ref>(a) shows that SSD supplies 86-99% of the baselines' prefill expert traffic, although the 64 GiB RAM holds 44% of the pool. TIDEWAY keeps resident experts in place across the scan, and fetches only 52% from SSD.</p><p>Decode exposes a distinct execution bottleneck beyond weight I/O. CUDA Graphs typically reduce kernel launch overhead by replaying a captured, fixed-shape sequence, but that fixed shape complicates end-to-end capture with dynamic cross-tier paging. Existing systems thus fall back to eager execution for expert miss handling, increasing host dispatch and synchronization overhead. Figure <ref type="figure" target="#fig_2">3(b)</ref> shows that CPU orchestration overhead and GPU stalls dominate decode time in most baselines, whereas llama.cpp incurs little launch overhead but spends 92% of decode time computing experts on the CPU. TIDEWAY minimizes CUDA Graph disruptions under expert paging, reduces expert I/O and CPU overhead, and achieves lower overall decode latency than all baselines.</p><p>In summary, accelerating MoE inference on consumer PCs requires making effective use of the memory capacity, while sustaining efficient execution across inference phases.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">OVERVIEW</head><p>Motivated by the findings in §2, TIDEWAY is designed to enable frontier-scale MoE model inference on consumer PCs</p><p>Transfer Engine double buffer activations Residency Table B #2 #7 anchored C B Unified Memory Pool Execution Engine Memory Manager #2 #7 VRAM RAM SSD LRU Cache experts C B B Expert copy in VRAM Prefill Buffers KV &amp; Others Prefill Decode 3 3 4 5 1 3 3 3 3 2 2 1 2 3 3 4 Prefill Pipeline Decode Graphs Phase Layout Controller Prefill Layout Decode Layout slots 𝐸𝐸 𝐴𝐴 𝐸𝐸 𝐵𝐵 Expert copy in RAM Expert copy in VRAM &amp; RAM SSD copy (full expert) change layout assign address locate 𝐸𝐸 𝐵𝐵 𝐸𝐸 A hit, 𝐸𝐸 𝐵𝐵 miss miss miss Streaming Window 2 2 Figure 4. System architecture and phase-aware execution workflows of TIDEWAY across the three-tier memory hierarchy. where model weights inevitably spill across VRAM, host RAM, and SSD. To overcome the structural bottlenecks of existing inference systems, TIDEWAY pursues two core design goals: (1) maximizing effective memory capacity across VRAM and host RAM while dynamically adapting memory layouts to prevent cross-tier thrashing, and (2) sustaining efficient GPU execution across both prefill and decode phases despite high-latency SSD paging. Figure 4 presents the overall architecture of TIDEWAY. Across the underlying storage hierarchy, TIDEWAY abstracts GPU VRAM and host RAM as a Unified Memory Pool, while treating the SSD as an out-of-core backing store for spilled weights. Atop this hierarchy, TIDEWAY introduces two co-designed components: an Execution Engine and a Memory Manager. To regulate expert residency and crosstier data movement, the memory manager tracks expert locations through the Residency Table, reconfigures pool partitions via Phase Layout controller, and dispatches asynchronous migrations through the Transfer Engine. Concurrently, the execution engine drives model computation through phase-specialized execution paths, pairing a streaming Prefill Pipeline with paging-aware Decode Graphs. Together, these two components coordinate memory layout adaptation and kernel execution across inference phases.</p><p>Prefill path. During prefill (red arrows), every chunk activates nearly all experts, so the memory pool is arranged for streaming rather than caching. The Phase Layout Controller 1 ⃝ first directs the Execution Engine to switch to the Prefill Layout. The switch 2 ⃝ reshapes both tiers: in VRAM, the Prefill Pipeline carves out an activation region and a double buffer for weight staging, borrowing the space from the decode expert cache; in RAM, the resident experts are an-chored against eviction for reuse across chunks, and a small streaming window is reserved for experts arriving from SSD. The Transfer Engine 3 ⃝ then fills the double buffer alternately with expert weights from VRAM, RAM, or SSD, overlapping weight delivery for layer l+1 with computation of layer l, with SSD-backed experts passing through the streaming window on their way up. When execution returns to decode, the anchors are released and the borrowed VRAM regions become available for expert caching again.</p><p>Decode path. When transitioning to decode (green arrows), TIDEWAY reconfigures the pool into the Decode Layout, reclaiming the borrowed VRAM regions as fixedaddress expert slots and managing host RAM as an LRU Cache. Across this unified pool, experts may reside exclusively in VRAM, exclusively in RAM, or in both tiers. For each layer, the Decode Graphs</p><p>1 ⃝ resolve the routed experts (e.g., E A and E B ) and query the Residency Table, which 2 ⃝ locates their weights across the memory hierarchy. In Figure 4, E A hits directly in VRAM slot #2, whereas E B misses in both VRAM and RAM. To accommodate E B in VRAM slot #7, the Transfer Engine 3 ⃝ concurrently demotes the VRAM-only victim C to RAM while fetching E B from the SSD into RAM. Once E B arrives in RAM, the engine 4 ⃝ promotes it into VRAM slot #7, leaving E B resident in both tiers. Finally, the Memory Manager 5 ⃝ returns the resolved VRAM slot indices (#2 and #7) to the Execution Engine, allowing the Decode Graphs to replay captured kernels directly over those fixed slot addresses.</p><p>Together, these two paths preserve expert residency across phases. Prefill streams weights without flushing anchored experts in host RAM, while decode demotes evicted VRAM experts back to RAM rather than discarding them, minimizing subsequent SSD reloads. Realizing this architecture requires addressing two system challenges: managing cross-tier residency and layout transitions without wasting memory pool capacity ( §4), and orchestrating asynchronous weight streaming and CUDA Graph replay while expert locations change at runtime ( §5).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">CROSS-TIER MEMORY MANAGER</head><p>The core objective of the Memory Manager is to maximize the effective capacity of VRAM and host RAM across inference phases to avoid costly SSD transfers. As shown in Figure <ref type="figure">4</ref>, it achieves this through four co-designed mechanisms: a unified Residency Table ( §4.1), Phase Layout management ( §4.2), replica-aware replacement ( §4.3), and an asynchronous Transfer Engine ( §4.4).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Unified Memory Pool</head><p>Conventional offloading systems treat the memory tiers as a cache hierarchy, with VRAM caching RAM and RAM caching the SSD, and let each tier replace its contents independently. On a consumer PC, however, the cost of crossing the tiers is sharply asymmetric. Bidirectional host-to-device (H2D) and device-to-host (D2H) transfers over PCIe complete several times faster than a direct read from the NVMe SSD. An expert resident in RAM remains a valuable fast copy that can be re-served to the GPU at low latency. Likewise, when the GPU evicts an expert that has no host copy, preserving that victim in RAM via a D2H writeback prevents a costly SSD reload on future accesses. Consequently, rather than managing VRAM and RAM as independent caches, TIDEWAY unites them into a Unified Memory Pool. Within this pool, TIDEWAY reserves space for persistent model states and the KV cache, partitioning the remaining VRAM and host RAM into uniform expert slots. The pool's organization adapts to the available capacity. When host RAM alone fits all experts, it holds the complete working copy while VRAM caches active ones. When only the combined VRAM and RAM capacity can fit the model, TIDEWAY distributes experts across both tiers and deduplicates them to expand effective capacity. When the combined tiers fall short, experts are paged from the SSD on demand, shifting the manager's primary focus to preventing avoidable pool evictions. To coordinate residency across the pool, the Residency Table maintains a unified directory mapping experts to their VRAM and RAM slots, distinguishing cross-tier duplicates from an expert's last in-memory copy to guide layout adaptation and replacement.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Phase-aware Memory Layouts</head><p>Agent workflows alternate between prefill and decode, which favor different layout patterns in the same memory pool. Prefill scans a broad set of experts and requires space for weight streaming and activations, whereas decode accesses few experts per step and benefits from retaining its evolving working set near the GPU. TIDEWAY thus maintains phase-specific layouts that balance execution workspace against expert retention.</p><p>During prefill, the manager partitions available VRAM into expert storage, double-buffered weight staging, and activation workspace. In RAM, anchors protect reusable experts from being flushed and evicted by prefill scans ( §6.2), while leaving a small Streaming Window to cycle SSD-backed weights. When decode resumes, the manager releases the anchors and reclaims the borrowed VRAM buffers back into fixed-address expert cache slots. Prefill thus uses VRAM for streaming throughput and decode reclaims it for cache capacity, while the anchored RAM-resident set survives across phases to serve subsequent decode requests ( §4.3). </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>After first prefill decode prefill decode decode</head><formula xml:id="formula_0">Q D P Q K M S K M A B D C E A B P K M A B D C E A K M P B A B Q C E A B Q K M A B Q C E Q K M P D Q C S T U V W S T U Q C K M P D K Q C K T U V W K Q C U K M P D K M Q C K M U V W K M Q C U K M P D</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Replica-aware Replacement</head><p>Standard per-tier LRU replacement wastes capacity in a multi-tier pool for two reasons: promoting an expert from the SSD through RAM into VRAM leaves duplicated copies in both tiers, while independent eviction inside each tier is blind to cross-tier redundancy and may evict an expert's last copy in the pool. TIDEWAY therefore replaces independent per-tier eviction with a replica-aware policy that coordinates RAM reclamation and GPU victim preservation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Lazy duplicate reclamation.</head><p>When an expert is promoted from RAM to VRAM, TIDEWAY retains the RAM copy and marks it as replaceable (circular arrows in Figure <ref type="figure" target="#fig_3">5</ref>). For RAM allocations, the manager uses free slots first, then reclaims eligible replaceable replicas, and finally falls back to LRU among other eligible residents while VRAM evicts by recency as usual. Once either copy is reclaimed, the surviving copy is no longer redundant. Meanwhile, to better balance unique pool capacity against repeated PCIe traffic, TIDEWAY exempts a small set of hot experts from duplicate reclamation, allowing them to remain dual-resident.</p><p>Selective victim writeback. VRAM is the executing tier and evicts far more often than RAM. Under deduplication, many of its victims are VRAM-only experts. Overwriting such a slot drops the expert's last in-pool copy and turns its next access into an SSD read. TIDEWAY looks one step further: before eviction, TIDEWAY checks whether a valid RAM copy remains. If so, it releases the GPU copy. If host RAM has a free or replaceable slot, TIDEWAY demotes the VRAM-only victim back to RAM over the almost idle D2H PCIe link. If neither is available, the victim simply leaves the pool without displacing another RAM-only expert.</p><p>Figure <ref type="figure" target="#fig_3">5</ref> illustrates how these policies cooperate with the phase-aware layouts. After the first prefill, both Default and TIDEWAY hold 8 distinct experts across 10 total slots, with A and B duplicated in both tiers. When decode Q requests an SSD-only expert Q and evicts D from VRAM, Default's independent LRU drops D from VRAM and evicts P from RAM to hold Q, leaving Q duplicated and shrinking pool coverage to 7 distinct experts. In contrast, TIDEWAY reclaims the replaceable RAM copies of A and B while keeping their VRAM copies active, expanding coverage to 9 distinct experts with zero pool evictions. During the subsequent prefill, Default streams incoming weights (S-W ) through its entire RAM under LRU, evicting the in-pool copies of K and M . TIDEWAY instead locks its unique RAM-only residents (K, M, P, D) with anchors and reuses Q's replaceable RAM slot as the streaming window to cycle S-U . When decode resumes for K and M , Default incurs costly SSD traffic to reload both weights, whereas TIDEWAY serves both hits directly from host RAM.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Asynchronous Expert Transfers</head><p>The Transfer Engine turns residency and layout decisions into cross-tier transfers. During prefill, it assembles each layer's weights in the double buffer. VRAM-resident experts are copied within the GPU, RAM-resident experts are transferred over PCIe, and SSD-only experts are loaded through the streaming window. Where possible, contiguous RAM slots are copied together in larger asynchronous transfers, reducing the overhead of issuing separate copies.</p><p>During decode, the engine transfers requested experts into their assigned VRAM slots and carries out selective victim writebacks. It uses asynchronous H2D copies to upload RAM-resident weights and D2H copies to preserve GPUonly victims. When multiple routed experts miss in the pool, the engine dispatches parallel SSD reads to overlap storage access latencies. For layouts that retain all experts at fixed locations in the pool, GPU kernels instead read selected weights directly from RAM into VRAM slots, avoiding per-expert CPU dispatch overhead.</p><p>As replacement and phase transitions reuse the same storage, TIDEWAY coordinates slot reuse with asynchronous transfer completion. The prefill buffers use two CUDA events. Release marks the end of computation using a buffer, and ready marks completion of its refill. The copy stream waits for release before loading new weights, while the compute stream waits for ready before using them. These dependencies prevent premature reuse while allowing the execution engine to overlap independent transfers and computation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">PAGING-AWARE EXECUTION ENGINE</head><p>While the Memory Manager determines where experts reside and how memory is partitioned, the Execution Engine schedules kernel execution and cross-tier transfers to hide I/O latency and minimize host dispatch overhead. It pairs a</p><p>Prefill Pipeline that overlaps layer-wise weight streaming with computation ( §5.1), and Decode Graphs that capture slot-addressed kernels ( §5.2) to sustain graph replay under expert paging ( §5.3).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Streaming Prefill Pipeline</head><p>The Prefill Pipeline processes each input chunk layer by layer over the double buffer provided by the Phase Layout Controller. Once the first layer's weights are staged, the engine submits its computation and asks the Transfer Engine to assemble the next layer in the other buffer. Delivery of layer l+1 thus runs concurrently with computation of layer l, and because a large prefill chunk makes each layer compute-intensive, the computation is long enough to cover the cross-tier transfers behind it.</p><p>The double buffer alternates as execution advances: the half consumed by layer l is refilled for layer l+2, and expert kernels always read their assigned half regardless of whether the weights came from VRAM, RAM, or SSD. To keep the slowest path off the critical path, the engine prepares layer l+1 after submitting the computation of layer l, including any required SSD reads and PCIe staging, and allows its delivery to overlap with the GPU work already in flight.</p><p>When the last layer completes, the pipeline moves its persistent outputs out of the temporary workspace and returns the borrowed VRAM to the Memory Manager for decoding.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Piecewise CUDA Graph Capture</head><p>When expert paging requires host involvement, a decoder layer cannot be captured as a single monolithic CUDA Graph. Once the router computes active expert IDs on the GPU, the CPU needs to read back those IDs, query the Residency Table, assign target VRAM slots, and issue any required SSD reads and PCIe transfers. As these datadependent host operations cannot reside inside a captured graph, default offloading engines abandon graph capture along the paged path and fall back to eager kernel dispatch, issuing a long sequence of individual kernel launches per layer. While TIDEWAY uses whole-step graphs when the entire expert pool fits in RAM, SSD-backed paging requires synchronizing routing decisions with the host. To retain graph execution without capturing separate graphs for different expert combinations, TIDEWAY decomposes each layer into reusable piecewise CUDA Graphs, isolating dynamic host paging and variable-width operations. Under host paging, each layer is split into three segments. The first segment captures the attention prefix such as projections, normalization, and rotary embedding. Sparse attention stays eager. Capturing it would require padding the candidate set to a fixed width, and a different width can change the model's behavior. The second segment captures the front of the FFN, routing weights and expert IDs to-gether with the shared expert, and ends where the host gets the expert routing. The third segment captures the back of the FFN, where routed experts are computed over slot IDs.</p><p>TIDEWAY captures these three segments for each layer once during the warmup phase, binding their inputs and outputs to persistent GPU buffers at fixed addresses. In particular, the third segment reads the normalized inputs, routing weights, and expert IDs directly from the buffers populated by the second segment, avoiding extra data copies across the paging boundary. As the attention segment updates the KV cache and internal states in place, warmup validation snapshots these states before running the reference check and restores them afterward so that capture leaves the model state intact. Once all layers are validated, the captured graphs are sealed, and subsequent tokens simply update the buffer contents in place and replay the segments in layer order without recapturing on expert misses.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Paging-Resilient Graph Replay</head><p>With the segments captured, the remaining question is how to execute when the routed experts may be anywhere in the hierarchy. TIDEWAY handles paging on the host between the segments, resolving routed experts into VRAM slots and fetching missing weights as needed. GPU transfers, slot-ID updates, and expert-graph replay are queued in order on the same CUDA stream. The host can therefore queue subsequent work before transfers finish, while the GPU executes expert kernels only after their weights and indices are ready. Every transfer in the flow is conditional on residency, so a layer whose experts all hit pays only the resolution and the upload, and a miss that reaches the SSD lengthens the handler without changing the execution path around it. ⃝ submits the H2D copy of E B into slot #7. Finally, the paging handler 5</p><p>⃝ uploads the resolved slot IDs (#2 and #7) and queues the experts graph behind the transfers on the same stream. The host can then begin queuing layer 3 while the GPU completes layer 2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">EVALUATION</head><p>We implement TIDEWAY in Python and C, with GPU kernels written in Triton and CuTe DSL. The implementation comprises about 11.8K source lines, including 5.6K for memory management, 3.8K for execution and kernel adaptations, and 2.3K for backend integration and runtime support.</p><p>attn sparse attn router experts read IDs pick slots read SSD issue copy write slots C → RAM B → #7 eager operations eager operations EA EB #2 #7 Default launch kernel CUDA graph paging handler idle CPU GPU layer 1 layer 2 ⋯ Timeline CPU GPU layer 1 layer 2 layer 3 layer 4 ⋯ CPU PCIe GPU eager ⋯ layer 3 D2H H2D Async copy layer 2 1 2 3 5 3 4 Tideway Figure 6. Decode execution timeline under default per-expert eager execution and TIDEWAY, and a zoomed-in view of layer 2 in TIDEWAY illustrating piecewise CUDA Graphs (attn, router, experts) coordinated with the five-step paging handler. Experimental setup. All of our experiments run on a consumer desktop with a 32-core AMD CPU, 251 GiB RAM, a 32 GB NVIDIA GeForce RTX 5090 over PCIe 5.0, and an 8 TB WD BLACK SN850X NVMe SSD, under Linux with NVIDIA driver 580.126, CUDA 13.0, PyTorch 2.11, and Triton 3.6. Measured pinned PCIe bandwidth reaches 57.6 GB/s H2D, 57.3 GB/s D2H, and 102.1 GB/s bidirectional, while SSD reads reach 6.8 GB/s. We evaluate Gemma4-26B-A4B (Gemma Team, 2026) in BF16, Qwen3.6-35B-A3B (Qwen Team, 2026) in BF16, and DeepSeek-V4-Flash (DeepSeek-AI, 2026) 0731 release in native FP4, capping host RAM at 16-128 GiB per model to vary memory pressure.</p><p>Baselines. We compare TIDEWAY against four baselines.</p><p>FreeToken <ref type="bibr" target="#b33">(Yang et al., 2026)</ref> v0.1.2 assumes full RAM residency, which we extend with demand SSD paging when weights exceed host RAM. llama.cpp <ref type="bibr" target="#b6">(Gerganov et al., 2023)</ref> commit 67a17c1 runs with its native CPU-GPU execution and CUDA Graph support. As neither SSD-LLaMA <ref type="bibr" target="#b12">(Liang et al., 2026)</ref> nor FlashMoE <ref type="bibr" target="#b8">(Kim et al., 2026)</ref> is open-source, we reproduce their mechanisms on the unmodified FreeToken backend, implementing SSD-LLaMA's lossless expert compression with CUDA decompression in its all-GPU compute mode and FlashMoE's independently trained per-layer replacement predictors. All systems use the same models and RAM budgets and are tuned with author-recommended configurations.</p><p>Workloads and metrics. We evaluate static shapes with 4K-128K input tokens and 128-2K output tokens, covering 270 configurations across three models and their RAM budgets. We also replay eight multi-turn coding-agent sessions from TraceLab <ref type="bibr" target="#b38">(Zhu et al., 2026)</ref>, with growing contexts and repeated prefill-decode transitions. We report end-to-end completion time, time-to-first-token (TTFT), and decode throughput (tokens/s), averaged within each model-RAM setting, with speedups relative to the fastest baseline. Unless otherwise stated, prefill uses 8K-token chunks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">End-to-End Performance</head><p>End-to-end completion time. Figure <ref type="figure" target="#fig_6">7(a</ref>) compares average end-to-end request completion time across all three models and host-RAM budgets. Across all model-RAM configurations, TIDEWAY outperforms every baseline, achieving 1.13×-3.18× speedups (1.97× on average) on Static Shapes and 1.20×-3.14× on TraceLab. At the highest RAM budgets, where all experts fit in the unified memory pool, TIDEWAY still delivers 1.13×-1.58× speedups by eliminating per-expert CPU dispatch overhead and overlapping PCIe transfers. TIDEWAY's advantage becomes even more pronounced at the lower RAM budgets, where model weights unavoidably spill to the SSD. In these regimes, baselines suffer from severe SSD thrashing as independent pertier caches retain duplicate copies and flush reusable experts during prefill. TIDEWAY minimizes costly SSD reloads, keeps CUDA Graph execution, and hides the remaining transfer latency, widening its speedup to 1.95×-3.18× on Static Shapes and 1.47×-3.14× on TraceLab.</p><p>Prefill TTFT. As shown in the top row of Figure <ref type="figure" target="#fig_6">7</ref>(b), TIDEWAY reduces TTFT by 1.15×-9.04× across settings, with a 2.40× average speedup over the fastest baseline. This improvement comes from two sources. The phase-aware layout ( §4.2) keeps the RAM-resident experts anchored across chunks, reducing repeated SSD fetches (Figure <ref type="figure" target="#fig_2">3(a)</ref>). The Streaming Prefill Pipeline further overlaps the remaining weight transfers with layer-wise GPU computation, using a specialized double buffer and kernels to reduce GPU stalls during weight transportation ( §5.1).</p><p>Decode throughput. TIDEWAY also accelerates the decode phase. As shown in the bottom row of </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Memory Residency under Phase Transitions</head><p>To understand why TIDEWAY sustains high efficiency across phases, we first inspect host-RAM slot accesses during a 32K-token prefill with 8K-token prefill chunks on DeepSeek-V4 with 64 GiB RAM in Figure <ref type="figure" target="#fig_7">8</ref>. Under default per-tier LRU, streaming a full pass of layers exceeds host RAM capacity and overwrites existing slots in sequence, producing diagonal blue sweeps across the entire RAM pool.</p><p>As each layer sweep evicts the experts needed by the next sweep, almost every slot access across all four chunks degrades into an SSD fetch. In contrast, TIDEWAY exhibits recurring RAM hits across chunks, with SSD fetches concentrated in a small streaming window. Anchors preserve reusable residents while the window absorbs the scan traffic ( §4.2), allowing successive chunks to reuse cached weights.</p><p>Figure <ref type="figure" target="#fig_8">9</ref> further examines how prefill affects subsequent decoding by tracking per-step latency after each turn's prefill. Across all three RAM budgets, TIDEWAY starts at a lower initial latency and converges more quickly to a lower steady-state latency than every baseline. Even at 128 GiB RAM, where the model fits in memory, several baselines still suffer a sharp cold-start spike and remain elevated or exhibit step-to-step fluctuations. These observations are consistent with reduced disruption to expert residency during prefill, limiting the recovery cost when decode resumes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3">Sensitivity Analysis on Prefill Chunk Size</head><p>Prefill chunk size decides how often the expert pool is swept per prompt, so we evaluate its effect on TTFT for DeepSeek-V4-Flash with a 32K-token input in Figure <ref type="figure" target="#fig_9">10</ref>. Increasing the chunk size from 1K to 8K steadily reduces TTFT across all systems. Since each chunk accesses nearly all experts even at small chunk sizes, larger chunks require fewer model-wide weight sweeps, amortizing transfer costs over more tokens. In our experiments, we cap the prefill chunk size at 8K to limit activation-memory growth and preserve space for double buffering and resident experts on the GPU.</p><p>TIDEWAY achieves the lowest TTFT throughout, with its speedup over the fastest baseline increasing from 1.18× at 1K to 1.57× at 8K. Anchored RAM residency reduces repeated SSD reads across chunks ( §4.2). As the chunk size increases toward 8K, each layer becomes progressively more compute-intensive, providing the Streaming Prefill Pipeline ( §5.1) with a longer execution window per layer to hide lookahead SSD reads and double-buffered PCIe transfers behind GPU computation. In contrast, the baselines remain bottlenecked by unoverlapped I/O stalls and repeated cache thrashing across passes, causing TIDEWAY's relative advantage to widen at larger chunk sizes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.4">Ablation Study</head><p>To quantify the contribution of each proposed mechanism, Figure <ref type="figure" target="#fig_10">11</ref> presents a factor-by-factor breakdown on DeepSeek-V4-Flash with a 32K-token input, a 1K-token output, and 8K prefill chunks. We start from TIDEWAY-Base, which uses per-tier LRU eviction, synchronous expert loading, and eager execution.</p><p>Enabling the Cross-tier Mem-0 80 160 240 Static Shapes Qwen3.6 (BF16, 67 GiB) 1.13× 3.10× 1.95× 0 40 80 120 Gemma4 (BF16, 48 GiB) 1.32× 3.18× 2.72× 0 150 300 450 DeepSeek-V4 (FP4, 155 GiB) 1.58× 2.63× 1.98× 0 25 50 75 TraceLab 1.20× 3.14× 2.04× 0 20 40 60 1.51× 1.47× 2.66× 0 60 120 180 1.31× 1.64× 1.69× 0 8 16 24 TTFT (s) 1.17× 9.04× 2.56× 0 8 16 24 1.70× 1.45× 2.05× 0 40 80 120 1.15× 1.76× 1.36× 64 GiB 48 GiB 32 GiB 0 30 60 90 Decode (tok/s) 1.20× 1.89× 1.45× 48 GiB 32 GiB 16 GiB 0 40 80 120 1.20× 1.48× 2.28× 128 GiB 96 GiB 64 GiB 0 6 12 18 1.36× 1.50× 1.93× RAM size RAM size RAM size Avg. E2E Completion Time (s) (a) (b) FreeToken llama.cpp SSD-LLaMA FlashMoE Tideway  ory Manager in §4 protects reusable RAM residents during prefill and reclaims cross-tier duplicates, yielding a 1.23× end-to-end speedup. Adding asynchronous expert delivery and prefill pipelining from §4.4 and §5.1 overlaps SSD reads and double-buffered PCIe transfers with GPU computation, providing a further 1.36× gain. Finally, introducing piecewise decode graphs from §5.2- §5.3 removes host dispatch overhead under expert paging, delivering another 1.36× gain and bringing the overall end-to-end speedup to 2.28×.</p><p>The bottom panels of Figure <ref type="figure" target="#fig_10">11</ref> show the three mechanisms' speedup in different phases. For TTFT, the Memory Manager raises it to 1.55× by cutting SSD fetches, and asynchronous delivery to 2.94× by overlapping transfers and computation. Decode graphs bring no speedup to TTFT. For TPOT, the first two mechanisms lift it to 1.11× and 1.37×, and the bulk of the 2.04× comes from decode graphs reduc- ing host dispatch stalls under expert paging. 7 DISCUSSION Runtime overhead and SSD endurance. TIDEWAY's mechanisms cost little at run time. Capturing and validating the piecewise CUDA Graphs happens once during warmup and completes in a few seconds, and the persistent buffers and Residency Table take under 3% of the 32 GB of VRAM. All writeback operations, including selective D2H victim writebacks, are between VRAM and host RAM over PCIe, with the NVMe drive acting as a read-only backing store. As the unified pool and scan protection cut the bytes read from SSD per request ( §2.2), TIDEWAY also reduces storage I/O pressure on consumer drives. KV cache as a competing tenant. TIDEWAY reserves KV capacity before allocating expert slots, so growing contexts leave less memory for expert residency. Extending the pool to manage KV blocks alongside experts could combine host offloading and prefix reuse <ref type="bibr" target="#b37">(Zheng et al., 2024)</ref> to balance memory pressure against recomputation. Sparse KV access <ref type="bibr">(Tang et al., 2024;</ref><ref type="bibr" target="#b4">Lee et al., 2024)</ref> could further reduce the transferred data. WiSP <ref type="bibr">(Zhang et al., 2026)</ref> and MARS <ref type="bibr" target="#b27">(Wang et al., 2026)</ref> show that the joint expert and KV working set bounds effective capacity on low-resource hardware, requiring admission control over this shared budget when serving concurrent requests.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Generality and orthogonal optimizations.</head><p>Our design is orthogonal to weight quantization, speculative decoding, and lookahead expert prefetching. As shown in §6, TIDE-WAY supports both BF16 and native FP4 quantized models, and can be combined with lossless storage compression when PCIe outpaces SSD bandwidth. Similarly, multi-token verification in speculative decoding maps naturally onto TIDEWAY's slot-addressed decode graphs by widening the fixed token dimension of the captured segments without recapturing on page misses.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">RELATED WORK</head><p>Offloading-based LLM inference. Early offloading engines such as FlexGen <ref type="bibr" target="#b21">(Sheng et al., 2023)</ref> and DeepSpeed-Inference <ref type="bibr" target="#b1">(Aminabadi et al., 2022)</ref> rely on static layer-wise schedules tailored to offline batch throughput. For sparse MoE models, Fiddler <ref type="bibr">(Kamahori et al., 2025)</ref> and KTransformers (KVCache. <ref type="bibr">AI Team, 2024)</ref> execute cold experts on the host CPU to save PCIe bandwidth, yet remain bottlenecked by host compute. Conversely, GPU-centric MoE systems including MoE-Infinity <ref type="bibr" target="#b31">(Xue et al., 2024)</ref> and Swap-MoE <ref type="bibr" target="#b9">(Kong et al., 2025)</ref> overlap PCIe transfers via lookahead prefetching and activation-guided caching. While these designs assume sufficient host DRAM and fixed cache hierarchies, TIDEWAY manages VRAM and RAM as a unified pool to sustain execution under expert paging.</p><p>0.0 0.5 1.0 1.5 2.0 2.5 E2E speedup over -Base (RAM Size = 64 GiB) 1.00× -Base 1.23× ×1.23 with Memory Manager 1.68× ×1.36 with async expert delivery 2.28× ×1.36 with decode graphs 0.0 1.0 2.0 3.0 TTFT speedup 1.00× 1.55× 2.94× 2.94× 0.0 0.5 1.0 1.5 2.0 2.5 TPOT speedup 1.00× 1.11× 1.37× 2.04× Tideway Tideway Tideway Tideway Tideway Expanding and sharing GPU memory. Recent systems also explore expanding VRAM capacity and supporting multiple applications on a single GPU. CUDA Unified Memory (NVIDIA, 2026) oversubscribes VRAM via page-granular demand paging. TGS <ref type="bibr" target="#b28">(Wu et al., 2023)</ref>, nvshare <ref type="bibr">(Alexopoulos &amp; Mitropoulos, 2024)</ref>, and Nixie <ref type="bibr" target="#b30">(Xu et al., 2026)</ref> enable multiple applications to share a single GPU, treating each workload's allocations as opaque memory blocks. TIDEWAY operates within a single model at expert granularity. Integrating TIDEWAY with these systemlevel multiplexers remains an interesting future direction.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Agentic workflows and graph execution.</head><p>ReAct-style agents interleave generation with external feedback across turns <ref type="bibr">(Yao et al., 2023)</ref>, repeatedly invoking prefill and decode as contexts grow. Trending frontends such as Codex CLI (OpenAI, 2026) and OpenCode (OpenCode, 2026) further support spawning subagents, creating request dependencies at runtime. Parrot <ref type="bibr" target="#b13">(Lin et al., 2024)</ref> exposes crossrequest dataflow for application-level optimization, while Autellix <ref type="bibr" target="#b14">(Luo et al., 2025)</ref> schedules calls using programlevel progress. At the GPU level, FlashInfer <ref type="bibr" target="#b35">(Ye et al., 2025)</ref> combines dynamic attention scheduling with CUDA Graph replay. Integrating workflow-aware scheduling with TIDE-WAY could coordinate subagent concurrency and expert residency when multiple sessions share a local model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="9">CONCLUSION</head><p>Frontier MoE models are increasingly deployed to power local agents. We present TIDEWAY, a phase-aware tiered memory management and execution system for efficient agentic inference on consumer PCs. TIDEWAY unites GPU VRAM and host RAM into a unified memory pool, combining phase-specific layouts with replica-aware replacement and selective victim writeback to maximize distinct expert coverage and prevent prefill scan thrashing. Paired with a streaming prefill pipeline and piecewise CUDA Graph replay under expert paging, TIDEWAY achieves 1.97× average end-to-end speedup on static workloads and up to 3.14× speedup on multi-turn agent traces over state-of-theart baselines.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 .</head><label>1</label><figDesc>Figure 1. Prebuilt desktop quotes by price and RAM size (dots), and the weight size of open-weight MoE models (dashed lines).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 .</head><label>2</label><figDesc>Figure 2. TTFT, TPOT, and SSD traffic of DeepSeek-V4-Flash-FP4 on an RTX 5090 as host RAM shrinks from 128 to 32 GiB, replaying realistic agent traces in TraceLab with prefill chunk size set to 8K tokens.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>FreeTokenFigure 3 .</head><label>3</label><figDesc>Figure 3. (a) Prefill expert traffic and (b) breakdown of per-token decode time for DeepSeek-V4-Flash on an RTX 5090 with 64 GiB of host RAM (32K-token prompt, 1K output tokens).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 .</head><label>5</label><figDesc>Figure 5. Comparison of cross-tier expert management between default per-tier LRU and TIDEWAY across phase transitions.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 6 ⃝</head><label>6</label><figDesc>Figure 6 expands layer 2 to show this flow in action. The host 1 ⃝ reads back the expert IDs, and the Memory Manager 2 ⃝ resolves their residency and assigns VRAM slots. E A hits in slot #2, whereas E B is absent from the pool and is assigned slot #7, replacing GPU-only expert C. To prepare this slot, the Transfer Engine 3 ⃝ overlaps C's asynchronous D2H writeback with the SSD read of E B into RAM. Once the read completes, it 4⃝ submits the H2D copy of E B into slot #7. Finally, the paging handler 5⃝ uploads the resolved slot IDs (#2 and #7) and queues the experts graph behind the transfers on the same stream. The host can then begin queuing layer 3 while the GPU completes layer 2.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><figDesc>Figure 7(b), TIDEWAY achieves 1.20×-2.28× higher decode throughput (1.61× on average) than the fastest baseline. Phase-aware layouts and replica-aware replacement jointly reclaim prefill workspace and redundant-copy storage, expanding the effective expert capacity of VRAM and RAM and reducing expert I/O ( §4.2- §4.3). When paging occurs, the execution engine retains CUDA Graph replay around the paging handler, reducing per-token kernel-launch and CPU orchestration overhead ( §5.3), as shown in Figure 3(b).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 7 .</head><label>7</label><figDesc>Figure 7. End-to-end inference performance on an RTX 5090 under three host-RAM budgets per model. (a) Average end-to-end completion time per request on Static Shapes and TraceLab. (b) Average time to first token (TTFT) and decode throughput on TraceLab. The number above each Tideway bar is its speedup over the fastest baseline.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 8 .</head><label>8</label><figDesc>Figure 8. RAM slot residency while prefilling a 32K-token prompt in 8K-token chunks under default LRU and TIDEWAY on DeepSeek-V4-Flash at 64 GiB.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 9 .</head><label>9</label><figDesc>Figure 9. Per-step decode latency after a turn's prefill on DeepSeek-V4-Flash under three RAM budgets, averaged over TraceLab turns.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 10 .</head><label>10</label><figDesc>Figure 10. Prefill TTFT across chunk sizes (1K-8K tokens) for a 32K-token prompt on DeepSeek-V4-Flash with 64 GiB RAM.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>Figure 11 .</head><label>11</label><figDesc>Figure 11. Ablation study of TIDEWAY on DeepSeek-V4-Flash with 32K-token input, 1,024-token output, and 8K prefill chunks.</figDesc></figure>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head n="10">ACKNOWLEDGMENTS</head><p>This work was supported in part by the <rs type="funder">National Science Foundation (NSF)</rs> (Grant No. <rs type="grantNumber">2625580</rs>) and the <rs type="funder">Army Research Office (ARO)</rs> (Grant No. <rs type="grantNumber">W911NF-23-2-0224</rs>).</p></div>
+			</div>
+			<listOrg type="funding">
+				<org type="funding" xml:id="_uPFYw3s">
+					<idno type="grant-number">2625580</idno>
+				</org>
+				<org type="funding" xml:id="_pRFSAfK">
+					<idno type="grant-number">W911NF-23-2-0224</idno>
+				</org>
+			</listOrg>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">nvshare: Practical GPU sharing without memory size constraints</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Alexopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Mitropoulos</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 46th IEEE/ACM International Conference on Software Engineering: Companion Proceedings (ICSE 2024)</title>
+		<meeting>the 46th IEEE/ACM International Conference on Software Engineering: Companion Proceedings (ICSE 2024)</meeting>
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">DeepSpeed-Inference: Enabling efficient inference of transformer models at unprecedented scale</title>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">Y</forename><surname>Aminabadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Rajbhandari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">A</forename><surname>Awan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Ruwase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rasley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>He</surname></persName>
+		</author>
+		<ptr target="https://www.anthropic.com/news/claude-3-7-sonnet" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the International Conference for High Performance Computing, Networking, Storage and Analysis</title>
+		<meeting>the International Conference for High Performance Computing, Networking, Storage and Analysis</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+	<note>Anthropic. Claude 3.7 Sonnet and Claude Code, February 2025</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Host records with an RTX 5090 active in 2026, collected from the public host lists of PrimeGrid, MilkyWay@home, and Einstein@Home</title>
+		<author>
+			<persName><surname>Boinc</surname></persName>
+		</author>
+		<ptr target="https://boinc.berkeley.edu/" />
+	</analytic>
+	<monogr>
+		<title level="m">BOINC project host statistics</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<author>
+			<persName><forename type="first">Deepseek-Ai</forename></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.19348</idno>
+		<title level="m">DeepSeek-V4: Towards highly efficient milliontoken context intelligence</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">TinyAgent: Function calling at the edge</title>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">E</forename><surname>Erdogan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Jha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Tabrizi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Moon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">R C</forename><surname>Hooper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Anumanchipalli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Keutzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gholami</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing: System Demonstrations (EMNLP 2024)</title>
+		<meeting>the 2024 Conference on Empirical Methods in Natural Language Processing: System Demonstrations (EMNLP 2024)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="80" to="88" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<author>
+			<persName><forename type="first">Gemma</forename><surname>Team</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2607.02770</idno>
+		<title level="m">Gemma 4 technical report</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<author>
+			<persName><forename type="first">G</forename><surname>Gerganov</surname></persName>
+		</author>
+		<ptr target="https://github.com/ggml-org/llama.cpp" />
+		<title level="m">LLM inference in C/C++</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Fiddler: CPU-GPU orchestration for fast inference of mixture-of-experts models</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kamahori</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Kasikci</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 13th International Conference on Learning Representations</title>
+		<meeting>the 13th International Conference on Learning Representations</meeting>
+		<imprint>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+	<note>ICLR 2025</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">Reducing SSD I/O bottlenecks via ML-based cache replacement for mixture-of-experts inference on edge devices</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H.-J</forename><surname>Yoo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Flashmoe</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2601.17063</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Serving MoE models on resource-constrained edge devices via dynamic expert swapping</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Computers</title>
+		<imprint>
+			<biblScope unit="volume">74</biblScope>
+			<biblScope unit="issue">8</biblScope>
+			<biblScope unit="page" from="2799" to="2811" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">KTransformers: A flexible framework for experiencing cutting-edge LLM inference optimizations</title>
+		<author>
+			<persName><surname>Kvcache</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Team</surname></persName>
+		</author>
+		<ptr target="https://github.com/kvcache-ai/ktransformers" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">InfiniGen: Efficient generative inference of large language models with dynamic KV cache management</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Seo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">18th USENIX Symposium on Operating Systems Design and Implementation</title>
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+	<note>OSDI 2024</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<author>
+			<persName><forename type="first">F</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ssd-Llama</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.18110</idno>
+		<title level="m">SSD-native inference for trillionparameter MoE at 1+ token/s on a consumer PC</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Parrot: Efficient serving of LLM-based applications with semantic variable</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Qiu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">18th USENIX Symposium on Operating Systems Design and Implementation</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Autellix: An efficient serving engine for LLM agents as general programs</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Stoica</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2502.13965</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">CUDA C++ programming guide: Unified memory programming</title>
+		<author>
+			<persName><surname>Nvidia</surname></persName>
+		</author>
+		<ptr target="https://docs.nvidia.com/cuda/cuda-c-programming-guide/" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Introducing Codex</title>
+		<author>
+			<persName><surname>Openai</surname></persName>
+		</author>
+		<ptr target="https://openai.com/index/introducing-codex/.Ac-cessed" />
+		<imprint>
+			<date type="published" when="2025-05">May 2025</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Introducing Deep Research</title>
+		<author>
+			<persName><surname>Openai</surname></persName>
+		</author>
+		<ptr target="https://openai.com/index/introducing-deep-research/" />
+		<imprint>
+			<date type="published" when="2025-02">February 2025</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title level="m" type="main">Codex documentation: Subagents</title>
+		<author>
+			<persName><surname>Openai</surname></persName>
+		</author>
+		<ptr target="https://developers.openai.com/codex/subagents" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<title level="m" type="main">OpenCode documentation: Agents</title>
+		<author>
+			<persName><surname>Opencode</surname></persName>
+		</author>
+		<ptr target="https://opencode.ai/docs/agents/,2026" />
+		<imprint>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title level="m" type="main">Qwen3.6-35B-A3B. Hugging Face model card</title>
+		<author>
+			<persName><forename type="first">Qwen</forename><surname>Team</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/Qwen/Qwen3" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">FlexGen: Highthroughput generative inference of large language models with a single GPU</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ryabinin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th International Conference on Machine Learning (ICML 2023</title>
+		<meeting>the 40th International Conference on Machine Learning (ICML 2023</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">202</biblScope>
+			<biblScope unit="page" from="31094" to="31116" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Fast large language model serving with a consumer-grade GPU</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Mi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Powerinfer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGOPS 30th Symposium on Operating Systems Principles (SOSP 2024)</title>
+		<meeting>the ACM SIGOPS 30th Symposium on Operating Systems Principles (SOSP 2024)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="590" to="606" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Quest: Query-aware sparsity for efficient long-context LLM inference</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Kasikci</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Han</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 41st International Conference on Machine Learning (ICML 2024</title>
+		<meeting>the 41st International Conference on Machine Learning (ICML 2024</meeting>
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">AI server demand sustains memory contract price increases in 4Q26, while consumer-side pressure persists, says TrendForce</title>
+		<author>
+			<persName><surname>Trendforce</surname></persName>
+		</author>
+		<ptr target="https://www.trendforce.com/presscenter/news/20260930-13258.html" />
+		<imprint>
+			<date type="published" when="2026-09">September 2026</date>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">3DMark benchmark results database</title>
+		<author>
+			<persName><surname>Solutions</surname></persName>
+		</author>
+		<ptr target="https://www.3dmark.com/search" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+	</monogr>
+	<note>Submitted results with an RTX 5090</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<ptr target="https://store.steampowered.com/hwsurvey/" />
+		<title level="m">Steam hardware &amp; software survey</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page" from="2026" to="2036" />
+		</imprint>
+		<respStmt>
+			<orgName>Valve Corporation</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">MARS: Efficient, adaptive co-scheduling for heterogeneous agentic systems</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">H</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2604.26963</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Transparent GPU sharing in container clouds for deep learning workloads</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jin</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">20th USENIX Symposium on Networked Systems Design and Implementation (NSDI 2023)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="69" to="85" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">OSWorld: Benchmarking multimodal agents for open-ended tasks in real computer environments</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">J</forename><surname>Hua</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Shin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Lei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Savarese</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">NeurIPS 2024. 2024</date>
+			<biblScope unit="volume">37</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Efficient, transparent temporal multiplexing for consumer GPUs</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhuo</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Nixie</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">20th USENIX Symposium on Operating Systems Design and Implementation (OSDI 2026)</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="2085" to="2101" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<author>
+			<persName><forename type="first">L</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Mai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Marina</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Moe-Infinity</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2401.14361</idno>
+		<title level="m">Offloading-efficient MoE model serving</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Tu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Dang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Bao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Men</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiu</forename></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.09388</idno>
+		<title level="m">Qwen3 technical report</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Xi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Keutzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zaharia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Freetoken</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2608.16157</idno>
+		<title level="m">Efficient edge-native MoE serving with bandwidth-adaptive execution</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">ReAct: Synergizing reasoning and acting in language models</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Shafran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Narasimhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Eleventh International Conference on Learning Representations (ICLR 2023)</title>
+		<imprint>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">FlashInfer: Efficient and customizable attention engine for LLM inference serving</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Kasikci</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Grover</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Krishnamurthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Ceze</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 8th Conference on Machine Learning and Systems</title>
+		<meeting>the 8th Conference on Machine Learning and Systems</meeting>
+		<imprint>
+			<date type="published" when="2025">MLSys 2025</date>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<monogr>
+		<title level="m" type="main">WiSP: A working-set view of mixture-of-experts serving on extremely low-resource hardware</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Darbari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hong</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2606.21868</idno>
+		<idno type="arXiv">arXiv:2606.21868</idno>
+		<ptr target="https://arxiv.org/abs/2606.21868" />
+		<imprint>
+			<biblScope unit="page">2026</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">SGLang: Efficient execution of structured language model programs</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">H</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Kozyrakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Barrett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Sheng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">NeurIPS 2024. 2024</date>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="62557" to="62583" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Jacob</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Krishnamurthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Kasikci</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Tracelab</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.30560</idno>
+		<title level="m">Characterizing coding agent workloads for LLM serving</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

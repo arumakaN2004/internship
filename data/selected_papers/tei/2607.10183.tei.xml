@@ -1,0 +1,1444 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Automated Tensor Scheduling for Hybrid CPU-GPU LLM Inference on Consumer Devices</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Yangyijian</forename><surname>Liu</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">School of Computer Science</orgName>
+								<orgName type="institution">Nanjing University Nanjing</orgName>
+								<address>
+									<country key="CN">China</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Hongyi</forename><surname>Ye</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="department">School of Computer Science</orgName>
+								<orgName type="institution">Nanjing University Nanjing</orgName>
+								<address>
+									<country key="CN">China</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Mingyang</forename><surname>Li</surname></persName>
+							<email>limingyang@smail.nju.edu.cn</email>
+							<affiliation key="aff2">
+								<orgName type="department">School of Computer Science</orgName>
+								<orgName type="institution">Nanjing University Nanjing</orgName>
+								<address>
+									<country key="CN">China</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Wu-Jun</forename><surname>Li</surname></persName>
+							<email>liwujun@nju.edu.cn</email>
+							<affiliation key="aff3">
+								<orgName type="department">School of Computer Science</orgName>
+								<orgName type="institution">Nanjing University Nanjing</orgName>
+								<address>
+									<country key="CN">China</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Automated Tensor Scheduling for Hybrid CPU-GPU LLM Inference on Consumer Devices</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">914E9F9684320F3DB24597EFEC7FB14D</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T10:39+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Running large language models on consumer devices such as laptops and desktops is challenging because model weights often exceed GPU memory capacity, making offloading inference necessary to extend effective model capacity with CPU memory. Existing offloading systems, however, typically rely on coarse layer-level or expert-level scheduling, which overlooks substantial heterogeneity among tensors within the same layer and adapts poorly to changing hardware load conditions on such devices. This paper presents ATSInfer, a hybrid CPU-GPU inference system for consumer devices that performs offloading at tensor granularity. ATSInfer combines static tensor placement with load-aware dynamic transfer, and introduces asynchronous CPU-GPU coordination to efficiently schedule hardware storage, data movement, and computation across heterogeneous backends. We implement ATSInfer and evaluate it on representative consumer platforms using both dense and MoE models. Compared with existing systems, ATSInfer improves prefill throughput by up to 1.94× and decode throughput by up to 3.29×, while also increasing GPU utilization and making more effective use of PCIe bandwidth. These results show that ATSInfer can substantially improve the user experience of local LLM deployment on personal consumer devices.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Large language models (LLMs) have rapidly become a foundation for language understanding, code generation, question answering, and interactive assistants <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b1">2,</ref><ref type="bibr" target="#b20">22,</ref><ref type="bibr" target="#b35">37]</ref>. As demand grows for privacy, offline availability, and predictable latency, deployment is increasingly moving from cloud servers to consumer devices such as laptops and desktops. This shift changes the optimization target. Unlike server-side LLM serving, which often relies on many concurrent requests and large batches to maximize throughput, local deployment usually runs at low concurrency, making per-request responsiveness the most important performance metric. *  These authors contributed equally to this work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>GPU Compute Layer</head><p>PCIe Transfer CPU Compute Layer GPU-centric Offloading 0 1 2 3 4</p><p>Hybrid CPU-GPU Inference 0 1 2 3 4 Timeline Figure <ref type="figure">1</ref>. Execution timelines for GPU-centric offloading and hybrid CPU-GPU inference on consumer devices. Hybrid inference replaces long PCIe transfers of model weights with shorter transfers of activations, but CPU execution remains substantially slower than GPU execution and becomes the new bottleneck.</p><p>Deploying modern LLMs on consumer devices remains difficult because model weights often exceed GPU memory capacity even after quantization. Offloading <ref type="bibr" target="#b29">[31]</ref> is therefore unavoidable for practically useful models. A common approach is GPU-centric offloading, in which the GPU remains the primary compute device and model weights are moved across a storage hierarchy on demand <ref type="bibr" target="#b12">[13,</ref><ref type="bibr" target="#b18">20,</ref><ref type="bibr" target="#b27">29,</ref><ref type="bibr" target="#b29">31,</ref><ref type="bibr" target="#b36">38]</ref>. However, this design is fundamentally constrained by the bandwidth mismatch between GPU memory and PCIe: consumer GPUs typically provide on-device memory bandwidth in the hundreds to over a thousand GB/s, whereas PCIe 4.0 provides at most 32 GB/s of host-device bandwidth. Once weights must be fetched repeatedly from host memory, PCIe transfer becomes the bottleneck and the GPU is difficult to keep fully utilized <ref type="bibr" target="#b31">[33]</ref>.</p><p>This bottleneck has motivated hybrid CPU-GPU inference, in which the CPU participates directly in model computation instead of treating it only as a source of transferred weights <ref type="bibr">[4-6, 8, 24, 32, 33, 36, 39-41]</ref>. Hybrid execution reduces the need to move every tensor to the GPU and expands the design space beyond transfer-computation overlap alone. However, it introduces a new bottleneck: CPU execution can dominate end-to-end latency, especially on consumer devices where CPU and GPU performance is highly asymmetric on massively parallel operators such as matrix multiplication <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b31">33]</ref>. Once a substantial fraction of the model remains on the CPU, long CPU execution leaves the GPU idle for extended periods and sharply reduces the benefit of offloading <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b22">24]</ref>. Figure <ref type="figure">1</ref> illustrates how the primary bottleneck shifts from PCIe transfer to CPU execution.</p><p>To relieve CPU-side bottlenecks under tight GPU memory constraints, we focus on two limitations of existing hybrid inference systems.</p><p>• Coarse-grained placement. Existing hybrid systems typically place weights at layer granularity <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b22">24,</ref><ref type="bibr" target="#b27">29,</ref><ref type="bibr" target="#b29">31]</ref>, or at expert granularity <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b5">6,</ref><ref type="bibr" target="#b17">19,</ref><ref type="bibr" target="#b30">32,</ref><ref type="bibr" target="#b34">36,</ref><ref type="bibr" target="#b37">[39]</ref><ref type="bibr" target="#b38">[40]</ref><ref type="bibr" target="#b39">[41]</ref> for Mixture-of-Experts (MoE) models <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b2">3,</ref><ref type="bibr" target="#b15">17,</ref><ref type="bibr" target="#b20">22,</ref><ref type="bibr" target="#b32">34,</ref><ref type="bibr" target="#b35">37]</ref>. This granularity leaves substantial intra-layer heterogeneity unexplored.</p><p>• Load-unaware scheduling. Existing runtime policies are either fixed <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b22">24,</ref><ref type="bibr" target="#b27">29,</ref><ref type="bibr" target="#b29">31]</ref> or adapt only to input-dependent signals such as sequence length or expert activation <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b30">32,</ref><ref type="bibr" target="#b34">36,</ref><ref type="bibr" target="#b38">40]</ref>. However, they do not respond to changing device conditions during execution.</p><p>To address these challenges, we present ATSInfer, a tensorgranularity hybrid CPU-GPU inference system with loadaware dynamic transfer. ATSInfer combines three complementary mechanisms: asynchronous CPU-GPU scheduling to coordinate storage, data movement, and computation across heterogeneous backends; static tensor placement to determine GPU residency under memory and switching-cost constraints; and load-aware dynamic transfer to adjust runtime tensor movement according to inference phase and backend load.</p><p>Together, these three components improve hybrid CPU-GPU inference for local low-concurrency workloads, where trade-offs among residency, transfer, and execution directly determine latency. In summary, this paper makes the following contributions:</p><p>• We empirically analyze hybrid CPU-GPU inference on consumer devices and show why coarse layer-or expert-level placement often fails to minimize latency.</p><p>• We design ATSInfer around three coordinated mechanisms: asynchronous CPU-GPU scheduling, static tensor placement, and load-aware dynamic transfer, which together substantially alleviate the CPU bottleneck in hybrid inference and improve end-to-end execution efficiency.</p><p>• We implement ATSInfer by extending llama.cpp with about 15,000 lines of C++ code to support tensor-level offloading for both dense and MoE models.</p><p>• Compared with llama.cpp under the same GPU VRAM budget, ATSInfer improves prefill throughput by up to 1.94×, improves decode throughput by up to 3.29×, and increases average GPU utilization during decode by about 70%.</p><p>2 Background 2.1 CPU and GPU Architecture for Hybrid Inference Hybrid inference executes different parts of an LLM across the CPU and GPU. Its efficiency depends on several architectural properties of the two processors. CPU Instruction Set Optimizations. Modern x86 CPUs provide Single Instruction, Multiple Data (SIMD) extensions for accelerating matrix multiplication, the core operation in LLM inference. AVX2 and AVX-512 [15] support wide-vector execution on mainstream CPUs, while Advanced Matrix Extensions (AMX) offer higher throughput but are largely limited to server-class processors such as Intel Xeon <ref type="bibr" target="#b13">[14]</ref>. This distinction matters in practice: llama.cpp's ggml backend emphasizes broad SIMD support, whereas systems such as KTransformers rely on AMX-optimized kernels that are typically unavailable on consumer CPUs <ref type="bibr" target="#b14">[16]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>GPU Concurrent Execution and Data Transfer.</head><p>Overlapping data transfers with GPU computation is a standard way to improve concurrency. NVIDIA GPUs support CUDA streams, where operations within a stream execute in order but operations across streams may overlap <ref type="bibr" target="#b24">[26]</ref>. This allows systems to pipeline host-device transfers with GPU kernels. However, concurrent execution of multiple transfers is more constrained on consumer devices. On NVIDIA GPUs, host-device transfers are handled primarily by Copy Engines, which move data over PCIe without consuming Streaming Multiprocessor (SM) cycles. Consumergrade RTX GPUs typically expose only one Copy Engine, so even transfer requests issued from different streams execute sequentially on that engine. To supplement this hardware path, systems can use a copy kernel. When host memory is mapped and pinned, NVIDIA's Zero-Copy feature allows GPU threads to access it directly, enabling SM-driven transfers to overlap with Copy Engine-driven transfers while sharing PCIe bandwidth, as illustrated in Figure <ref type="figure" target="#fig_0">2</ref>. This distinction is important for hybrid inference as it prevents highpriority transfers from being blocked by long-running transfer tasks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">LLM Inference on Consumer Devices</head><p>LLM inference on consumer devices differs from datacenter deployment in three key respects.</p><p>First, local deployment faces tighter resource constraints. Server deployments can often keep the full model on one or more GPUs, whereas consumer devices typically cannot fit even quantized models entirely in VRAM <ref type="bibr" target="#b18">[20,</ref><ref type="bibr" target="#b36">38]</ref>. As a result, offloading becomes a common choice for LLM inference on consumer devices.</p><p>Second, the role of the key-value cache (KV-cache) differs from that in server deployments. Servers optimize for throughput under high concurrency and therefore maintain large aggregate KV-caches across many requests, making mechanisms such as paging <ref type="bibr" target="#b18">[20]</ref>, prefix sharing <ref type="bibr" target="#b18">[20,</ref><ref type="bibr" target="#b36">38]</ref>, and large KV-cache pools <ref type="bibr" target="#b26">[28]</ref> important for reducing serving cost and sustaining throughput. In local interactive inference, the KV-cache is typically far smaller than the model weights, often occupying only hundreds of MB rather than tens of GB. Thus, it is usually kept with the backend executing the corresponding attention operator to avoid extra transfers in practice.</p><p>Third, local deployment must handle both prefill and decode <ref type="bibr" target="#b18">[20]</ref> on the same machine. Prefill processes the full prompt and is more compute-intensive, whereas decode generates one token per step and is more memory-intensive <ref type="bibr" target="#b25">[27]</ref>. Server systems often separate these phases by prefill-decode disaggregation technique <ref type="bibr" target="#b25">[27,</ref><ref type="bibr" target="#b26">28]</ref> and optimize them independently, but local systems must handle both under the same hardware constraints.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Motivation</head><p>This section provides empirical evidence for the two design pressures highlighted in the introduction: coarse offloading granularity and load-unaware scheduling on consumer hardware.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Limits of Coarse Offloading Granularity</head><p>Existing offloading systems typically make placement decisions at a coarse granularity. For dense Transformer models, the common unit is the layer, while for MoE models some systems refine the unit to experts.</p><p>However, layer-or expert-level placement remains too coarse for hybrid inference on consumer devices. A layer or expert comprises multiple weight tensors, and the operators consuming these tensors differ substantially in compute intensity, memory access patterns, and kernel implementation efficiency. As a result, the latency benefit of GPU residency is not uniform: on consumer hardware, moving one tensor to the GPU may yield a much larger speedup than moving another tensor of comparable size.</p><p>This heterogeneity exposes an optimization space that coarse-grained policies cannot exploit. Figure <ref type="figure" target="#fig_1">3</ref> illustrates this point by comparing the sizes and backend execution times of major weight tensors within one layer during decode. Under tight VRAM budgets, offloading decisions should instead prioritize tensors by the latency reduction they deliver per byte of GPU memory.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Limits of Load-unaware Scheduling</head><p>Many systems rely on policies determined before execution and keep them unchanged at runtime. For example, llama.cpp <ref type="bibr" target="#b7">[8]</ref> offloads selected compute-heavy operators to the GPU when batch size or sequence length exceeds a hardcoded threshold, while KTransformers uses Expert Deferral to overlap delayed CPU-side expert computation with later GPU work during decode <ref type="bibr" target="#b5">[6]</ref>.</p><p>Some MoE systems do adapt at runtime, but mainly to input-dependent behavior rather than device conditions. Specifically, they adjust expert retention and replacement based on activation patterns to improve GPU hit rates and reduce CPU load <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b30">32,</ref><ref type="bibr" target="#b34">36,</ref><ref type="bibr" target="#b37">39,</ref><ref type="bibr" target="#b38">40]</ref>. Even so, these mechanisms still respond primarily to model structure, requestlevel demand, and expert activation, rather than to transient hardware bottlenecks.</p><p>Crucially, these approaches overlook device-level performance variability on consumer hardware. Unlike server deployments, which usually run in stable and dedicated environments, local inference often co-runs with browsers, IDEs, media applications, and other background workloads. These</p><p>0 5 10 15 Time (minute) 20 25 30 35 40 45 50 TPOT (ms) High system load Reach thermal wall Fluctuating with temperature Ideal stable TPOT TPOT affected by thermal wall The figure highlights two realistic sources of performance variation on consumer devices: interference from background tasks and later degradation caused by a thermal wall.</p><p>applications dynamically change the CPU, GPU, and memory resources available to inference. In addition, sustained high utilization on laptops and mobile devices can trigger thermal throttling or power limits, reducing processor frequencies over time. As a result, the relative benefits of CPU execution, GPU execution, and host-device transfer can shift substantially during execution, making both static policies and input-driven runtime policies suboptimal. Figure <ref type="figure" target="#fig_2">4</ref> illustrates this mismatch by showing how Time per output token (TPOT) evolves over time as the system first experiences interference from background tasks and then hits a thermal wall. Therefore, practical local inference requires a runtime scheduler that reacts to transient bottlenecks. If CPU throughput degrades due to contention or thermal throttling, the system should shift profitable computation to the GPU. Conversely, if GPU performance or PCIe transfer efficiency becomes the limiting factor, it should reduce transfers and rely more on CPU execution. The key implication is that runtime transfer decisions must be loadaware rather than fixed or merely input-driven.</p><p>Taken together, these observations motivate the design of ATSInfer, a high-performance local inference system for consumer devices that supports tensor-level fine-grained offloading and load-aware dynamic transfer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">ATSInfer Design</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Overview of ATSInfer</head><p>Figure <ref type="figure" target="#fig_3">5</ref> shows the overall architecture of ATSInfer. Built on top of llama.cpp <ref type="bibr" target="#b7">[8]</ref>, ATSInfer adds a tensor-granularity execution path organized around three components: an asynchronous CPU-GPU coordination substrate, a static tensor placement mechanism, and a load-aware dynamic transfer mechanism. Together, these components directly orchestrate CPU and GPU storage, computation, and data movement across heterogeneous hardware, while exposing userfriendly interfaces and preserving llama.cpp's broad support for dense and MoE models.</p><p>Figure <ref type="figure" target="#fig_4">6</ref> summarizes how these components interact during execution. The workflow consists of an offline initialization phase and an online execution phase.</p><p>In the offline phase, ATSInfer collects hardware characteristics and profiles tensor-level execution behavior on the target backends. Using these measurements, it derives empirical performance estimates for CPU execution, GPU execution, and transfer, then computes a default tensor placement plan under the available memory budget. It also initializes the memory layout required for hybrid inference, including the GPU resident region, CPU pinned-memory storage, and the temporary GPU buffers used for dynamic transfer.</p><p>In the online phase, ATSInfer serves each request through repeated scheduling and execution rounds. Before prefill and each decode step, it uses recent measurements to estimate current CPU speed, GPU speed, transfer cost, and overlap opportunity. It then selects a subset of CPU-resident tensors for temporary promotion to the GPU. Next, it allocates space for these tensors in the GPU temporary buffers, constructs an execution plan with backend assignments, transfer events, and synchronization points, and executes the round while recording the performance information needed for subsequent scheduling decisions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">CPU-GPU Coordination</head><p>To enable overlap between the two kinds of data movement and computation, ATSInfer first organizes CPU memory  and GPU memory carefully. On top of this memory layout, it builds a pipelined CPU-GPU coordination mechanism designed to maximize concurrency while minimizing unnecessary synchronization.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.1">Memory Layout.</head><p>As shown in Figure <ref type="figure" target="#fig_5">7</ref>, ATSInfer organizes model weights into three logical memory regions to support fine-grained hybrid execution. The first is the GPU resident region, which stores tensors selected by static placement. These tensors are loaded into GPU memory before inference and kept resident whenever possible, so frequently used high-value operators can execute without repeated transfer overhead.</p><p>The second is CPU pinned-memory storage, which holds tensors that cannot remain permanently on the GPU because of memory limits. Keeping these tensors in mapped and pinned memory improves the stability and efficiency of CPUto-GPU transfer and makes asynchronous movement with copy kernels practical at runtime.</p><p>The third is a set of GPU temporary buffers for tensors that are promoted from CPU memory to the GPU on demand. Rather than allocating a separate GPU region for every transferred tensor, ATSInfer organizes temporary storage by tensor lifetime and reuses the same buffer space across tensors whose live ranges do not overlap. In practice, tensors that play the same role in different layers can often share the same temporary space because they are consumed sequentially. This reuse strategy reduces peak GPU memory consumption without introducing additional synchronization complexity.</p><p>This layout cleanly separates long-lived residency from short-lived runtime promotion. In addition to these three regions, both the CPU and the GPU maintain their own compute buffers for operator execution; these buffers are preallocated and efficiently managed by the underlying ggml backend.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.2">Asynchronous CPU-GPU Scheduling.</head><p>Before prefill and each decode round, ATSInfer constructs an execution plan for the current round and reassigns GPU temporarybuffer space accordingly. To control synchronization precisely, it partitions the computation graph at two kinds of positions: backend-switch boundaries and operators that consume tensors stored in temporary GPU buffers. The resulting plan is a sequence of ordered splits with explicit transfer and synchronization boundaries. Figure <ref type="figure" target="#fig_6">8</ref> illustrates a representative CPU-GPU execution pipeline.</p><p>ATSInfer uses two streams to drive execution. The compute stream serializes operator execution together with the necessary transfer of activations across backends, while the transfer stream handles asynchronous CPU-to-GPU movement of dynamically selected weights. Separating the two streams is not sufficient by itself: the system also maps them to different execution engines. Activation transfer associated with computation is performed by copy kernels running on the GPU SMs, whereas weight movement is handled by the dedicated CUDA copy engine. Although the two transfer types still share PCIe bandwidth, this design prevents small activation transfers from being blocked behind large weight transfers and therefore preserves downstream computation overlap.</p><p>To maximize overlap, ATSInfer launches weight transfers as early as possible without violating data dependencies. In dense models, weight transfer can typically start as soon as the required temporary-buffer slot becomes available. In MoE models, expert-weight transfer must wait until routing has been resolved, so that only the experts selected by the current token are moved to the GPU. Although MoE models may offer only a limited overlap window between computation and transfer, decode typically activates only a small number of experts, which keeps the corresponding transfer time short.</p><p>Correctness relies on explicit synchronization among the CPU thread, the compute stream, and the transfer stream. When a GPU split finishes and triggers activation transfer, both operations remain ordered within the compute stream. When execution moves from GPU to CPU, the runtime synchronizes with the compute stream to ensure that the required data movement has completed. When asynchronous weight transfer starts or completes, lightweight GPU events coordinate cross-stream dependencies without forcing unnecessary global synchronization. Under these rules, ATSInfer overlaps transfer and computation while preserving execution consistency and avoiding races or premature temporary-buffer reuse. Qwen3-30B-A3B-Q4 Figure <ref type="figure">9</ref>. Empirical performance density of representative tensors during decode, sorted by the density difference between CPU and GPU execution. For MoE expert tensors, the size is computed as the total size of all expert weights of the operator, because the actual routed experts are unknown before model loading and all experts within the same operator follow a unified placement decision. Section 3, the benefit of offloading varies substantially across tensors, making tensor-granularity placement essential.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.1">Empirical Performance Density.</head><p>To decide which tensors deserve permanent GPU residency, ATSInfer relies on measured execution behavior rather than a purely analytic model. In practice, tensor performance depends on multiple hardware-and implementation-specific factors, so theoretical metrics alone are often insufficient for guiding placement. For tensor 𝑖, let 𝑠 𝑖 denote its memory footprint, and let 𝑡 𝑐 𝑖 and 𝑡 𝑔 𝑖 denote the measured execution time of the corresponding operator on CPU and GPU. We define the empirical performance density on backend 𝑏 ∈ {𝑐, 𝑔} as</p><formula xml:id="formula_0">𝑘 𝑏 𝑖 = 𝑡 𝑏 𝑖 𝑠 𝑖 .</formula><p>This metric measures the execution cost associated with each unit of model memory, enabling comparison across tensors of different sizes.</p><p>Compared with traditional compute-intensity metrics, empirical performance density has three advantages:</p><p>• It reflects observed runtime behavior, because 𝑡 𝑖 is derived from direct measurement and therefore captures both hardware characteristics and kernel implementation efficiency.</p><p>• It jointly captures compute and memory effects, because the measured latency already incorporates both computational bottlenecks and memory-access overheads.</p><p>• It is directly actionable for system optimization, because it maps naturally to the trade-off between latency benefit and GPU memory consumption.</p><p>As discussed in Section 3, tensor-level heterogeneity is substantial enough that coarse layer-or expert-level placement fails to capture the full performance opportunity. Figure <ref type="figure">9</ref> shows that empirical performance density varies substantially across tensors and backends. This observation motivates tensor-granularity placement and suggests that uniform treatment of tensors within a layer or expert can lead to suboptimal resource utilization.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.2">Problem Formulation.</head><p>Using the tensor-level quantities defined above, including 𝑠 𝑖 , 𝑡 𝑐 𝑖 , 𝑡 𝑔 𝑖 , and 𝑟 𝑖 , we now formulate static placement. Let 𝑏 𝑖 ∈ {CPU, GPU} denote the backend assigned to tensor 𝑖, and let 𝑀 denote the GPU memory budget available for static residency.</p><p>When two adjacent tensors are assigned to different backends, the system incurs an additional switching cost due to activation transfer. Let 𝑐 𝑖 denote the switching cost at the boundary between tensors 𝑖 -1 and 𝑖. If the measured PCIe bandwidth is 𝐵 pcie and the total size of the transferred inputs at this boundary is 𝑆 in,𝑖 , we estimate𝑐 𝑖 = 𝑆 in,𝑖 /𝐵 pcie .</p><p>Static placement therefore solves the following optimization problem:</p><formula xml:id="formula_1">max 𝑛 ∑︁ 𝑖=1 𝑟 𝑖 1{𝑏 𝑖 = GPU} - 𝑛 ∑︁ 𝑖=2 𝑐 𝑖 1{𝑏 𝑖 ≠ 𝑏 𝑖 -1 } subject to 𝑛 ∑︁ 𝑖=1 𝑠 𝑖 1{𝑏 𝑖 = GPU} ≤ 𝑀, 𝑏 𝑖 ∈ {CPU, GPU}.</formula><p>The first term captures the latency reduction from GPUresident tensors, while the second penalizes backend fragmentation. Overall, the problem is a knapsack-style optimization with an additional penalty on adjacent backend switches.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.3">Tensor Placement Solver.</head><p>Before solving the optimization, ATSInfer first profiles the target platform to obtain all required inputs. It measures per-operator latency on CPU and GPU to estimate 𝑡 𝑐 𝑖 , 𝑡 𝑔 𝑖 , and thus 𝑟 𝑖 ; records tensor sizes to obtain 𝑠 𝑖 ; and estimates switching costs 𝑐 𝑖 from activation sizes and measured PCIe bandwidth. The resulting static placement is therefore specialized to the target model, runtime, and hardware.</p><p>For dense models, ATSInfer directly solves the knapsackstyle optimization above with a standard dynamic program and then recovers the placement by backtracking. For MoE models, ATSInfer integrates the solver with an expert/nonexpert partitioning policy to avoid overestimating the value of expert residency.</p><p>If the GPU memory budget 𝑀 is discretized as the dynamicprogramming memory dimension, the dense-model solver runs in 𝑂 (𝑛𝑀) time and uses 𝑂 (𝑛𝑀) space. For MoE models, tensor partitioning and capacity checks add only linear preprocessing overhead, so overall complexity is still dominated</p><p>Algorithm 1 Static Tensor Placement 1: Input: 2: model M; 3: GPU memory budget 𝑀 4: Output: 5: placement decision 𝑏 6: 𝑠 ← ReadTensorSizes(M); 7: 𝐺 ← BuildComputationGraph(M); 8: (𝑡 𝑐 , 𝑡 𝑔 , 𝑐) ← Profile(𝐺); 9: 𝑟 ← 𝑡 𝑐 -𝑡 𝑔 ; 10: if M is dense then 11: 𝑏 ← SolveKnapsackDP(𝐺, 𝑠, 𝑟, 𝑐, 𝑀); 12: else 13: (𝑇 exp ,𝑇 nonexp ) ← PartitionTensors(𝐺); 14: 𝑠 nonexp ← TotalSize(𝑇 nonexp , 𝑠); 15: if 𝑀 ≥ 𝑠 nonexp then 16: 𝑏 nonexp ← GPU; 17: 𝑏 exp ← SolveKnapsackDP(𝑇 exp , 𝑠, 𝑟, 𝑐, 𝑀 -𝑠 nonexp ); 18: else 19: 𝑏 exp ← CPU; 20: 𝑏 nonexp ← SolveKnapsackDP(𝑇 nonexp , 𝑠, 𝑟, 𝑐, 𝑀); 21:</p><p>end if 22: end if 23: Return 𝑏 by the dynamic program. In practice, ATSInfer quantizes both 𝑠 𝑖 and 𝑀 at MB granularity. This discretization preserves sufficient accuracy for placement while substantially shrinking the search space and reducing runtime and memory overhead. Because static placement is performed offline or during initialization, its cost is amortized across subsequent inference requests.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Load-Aware Dynamic Transfer</head><p>Static placement provides an effective default configuration, but it is insufficient once inference begins. To further relieve the CPU bottleneck, ATSInfer selectively transfers some CPU-resident tensors to the GPU for execution and overlaps their weight movement with preceding computation, so that only the exposed portion of transfer time remains on the critical path. This design exploits otherwise idle PCIe bandwidth to shift part of the workload away from the CPU, thereby combining GPU-centric offloading with hybrid CPU-GPU inference and balancing pressure across CPU, GPU, and PCIe. Because its benefit depends on current CPU speed, GPU speed, transfer bandwidth, and overlap opportunity, ATSInfer makes these transfer decisions online in a load-aware manner rather than fixing them entirely through offline profiling.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4.1">Problem Formulation.</head><p>Let 𝑏 = (𝑏 1 , . . . , 𝑏 𝑛 ) denote the default backend placement produced by static placement, Algorithm 2 Dynamic Transfer Scheduling 1: Input:</p><p>2: default placement 𝑏; 3: GPU/CPU execution times 𝑡 𝑔 , 𝑡 𝑐 ; 4: activation-transfer costs 𝑐; 5: weight-transfer times 𝑤 6: Output: 7: runtime backend assignment 𝑟𝑏 8: 𝑠𝑒𝑔[ 𝑗, 𝑖] ← 𝑖 -1 𝑘=𝑗+1 𝑡 𝑏 𝑘 𝑘 + 𝑖 -1 𝑘=𝑗+1 𝑐 𝑘 1{𝑏 𝑘 -1 ≠ 𝑏 𝑘 }; 9: Initialize dynamic-programming states; 10: for 𝑖 = 1 to 𝑛 do 11: if 𝑏 𝑖 = GPU then 12: Update 𝑑𝑝 [𝑖, GPU] by extending 𝑑𝑝 [𝑖 -1]; 13: Mark 𝑑𝑝 [𝑖, CPU] as infeasible; 14: else 15: Update 𝑑𝑝 [𝑖, CPU] by extending 𝑑𝑝 [𝑖 -1]; 16: 𝑏𝑒𝑠𝑡 ← min 𝑗 &lt;𝑖 𝑏 𝑗 =CPU 𝑑𝑝 [ 𝑗, CPU] + max 𝑤 𝑖 , 𝑠𝑒𝑔[ 𝑗, 𝑖] ; 17: 𝑑𝑝 [𝑖, GPU] ← 𝑏𝑒𝑠𝑡 + 𝑐 𝑖 1{𝑏 𝑖 -1 = GPU} + 𝑡 𝑔 𝑖 ; 18: end if 19: end for 20: (𝑇 ★ , 𝑟𝑏 ★ ) ← arg min 𝑟𝑏 ∈ {GPU,CPU} 𝑑𝑝 [𝑛, 𝑟𝑏]; 21: Recover 𝑟𝑏 1 , . . . , 𝑟𝑏 𝑛 by backtracking; 22: Return 𝑟𝑏</p><p>and let 𝑟𝑏 𝑖 ∈ {CPU, GPU} denote the runtime backend assignment in the current round. Tensors with 𝑏 𝑖 = GPU remain on the GPU, whereas tensors with 𝑏 𝑖 = CPU may be temporarily transferred to the GPU and executed there.</p><p>Let 𝑡 𝑐 𝑖 , 𝑡 𝑔 𝑖 , and 𝑐 𝑖 denote the current CPU execution time, GPU execution time, and activation-transfer cost, respectively, and let 𝑤 𝑖 denote the weight-transfer time of tensor 𝑖. Unlike static placement, these quantities are refreshed from recent runtime measurements before each scheduling round. For MoE expert weights in a decode round, 𝑤 𝑖 is defined as the total transfer time of the activated experts rather than that of all experts in the operator. The objective is to minimize the end-to-end latency of the current round.</p><p>For a tensor that is CPU-resident by default but promoted to the GPU, only the non-overlapped fraction of transfer time contributes to the critical path. Let</p><formula xml:id="formula_2">𝑠𝑒𝑔( 𝑗, 𝑖) = 𝑖 -1 ∑︁ 𝑘=𝑗+1 𝑡 𝑏 𝑘 𝑘 + 𝑖 -1 ∑︁ 𝑘=𝑗+1 𝑐 𝑘 1{𝑏 𝑘 -1 ≠ 𝑏 𝑘 }</formula><p>denote the amount of computation and activation-transfer time along the default path between the previous CPU-side endpoint 𝑗 and the start of tensor 𝑖, i.e., the overlap window available to hide weight transfer. The exposed transfer time is therefore</p><formula xml:id="formula_3">𝛿 𝑖 = max 𝑤 𝑖 -𝑠𝑒𝑔( 𝑗, 𝑖), 0 .</formula><p>Under these definitions, total latency can be written as</p><formula xml:id="formula_4">𝑇 (𝑟𝑏 1 , . . . , 𝑟𝑏 𝑛 ) = 𝑛 ∑︁ 𝑖=1 𝑡 𝑟𝑏 𝑖 𝑖 + 𝑛 ∑︁ 𝑖=2 𝑐 𝑖 1{𝑟𝑏 𝑖 -1 ≠ 𝑟𝑏 𝑖 } + ∑︁ 𝑖 ∈ G 𝛿 𝑖 ,</formula><p>where G = {𝑖 | 𝑏 𝑖 = CPU, 𝑟𝑏 𝑖 = GPU} is the set of tensors dynamically promoted to the GPU.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4.2">Dynamic Transfer Algorithm.</head><p>Algorithm 2 uses dynamic programming to minimize the latency of the current round. It traverses tensors in execution order while distinguishing whether the current partial schedule ends on the GPU or on the CPU. For tensors that are GPU-resident by default, the algorithm only needs to update the backend-switch cost. For tensors that are CPU-resident by default, besides the option of keeping them on the CPU, it also enumerates the start point of the most recent CPU→GPU transfer and evaluates the corresponding exposed transfer cost. In this way, the dynamic program jointly captures execution cost, backend-switch overhead, and transfer/computation overlap within a unified optimization. Empirically, the optimal transfer pattern varies by stage. During prefill, heavier computation and a larger overlap window make GPU execution more attractive, so more CPUresident tensors tend to be promoted. During decode, the available overlap window is smaller, and the scheduler becomes correspondingly more selective, often yielding an intermittent promotion pattern. These results suggest that dynamic transfer should adapt to stage-specific execution characteristics rather than rely on a fixed policy.</p><p>In the worst case, the algorithm enumerates a legal transfer start point 𝑗 for each tensor that is CPU-resident by default, which yields 𝑂 (𝑛 2 ) time complexity. The interval values 𝑠𝑒𝑔( 𝑗, 𝑖) can be precomputed in 𝑂 (𝑛 2 ) time, so the overall runtime remains 𝑂 (𝑛 2 ). Explicitly storing all interval values requires 𝑂 (𝑛 2 ) space; if only dynamic-programming states and the information needed for backtracking are retained, auxiliary state can be reduced to 𝑂 (𝑛). In practice, the overhead is usually lower because dynamic promotion is considered only for the subset of tensors that are CPU-resident under the static placement.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4.3">Load-Aware Re-scheduling.</head><p>ATSInfer records the observed transfer and computation times of the current plan and compares them with the measurements used by the most recent scheduling decision. As summarized in Algorithm 3, rather than rerunning scheduling whenever load changes, ATSInfer triggers re-scheduling only when the measured deviation exceeds a threshold 𝜖 and sufficient time has elapsed since the previous re-scheduling event. This design is necessary because reconfiguration overhead is nonnegligible relative to decode latency. For Qwen3-14B on an RTX 3060, TPOT is approximately 40 ms, whereas rebuilding the computation graph takes about 7 ms and rerunning Algorithm 3 Load-aware Re-scheduling 1: Input: the dynamic program takes about 9 ms. In our implementation, we therefore set 𝜖 to 15% and enforce a minimum re-scheduling interval equal to five times the recent TPOT, thereby avoiding repeated re-optimization under short-term performance fluctuations. This threshold-based, rate-limited policy preserves load awareness while keeping reconfiguration overhead under control.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Evaluation</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Experimental Setup</head><p>Hardware. We evaluate on two representative classes of consumer devices: a high-performance desktop platform and a mid-range laptop platform. Table <ref type="table" target="#tab_0">1</ref> summarizes the CPU, GPU, memory, and PCIe configurations of both systems. The laptop platform is constrained by thermal and power limits, making it difficult to sustain stable decode latency over long runs, whereas the desktop platform provides more stable sustained performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Models.</head><p>We evaluate ATSInfer across a range of state-ofthe-art dense and MoE models with different parameter scales. On the RTX 3060 platform, we test GLM-Z1-9B <ref type="bibr" target="#b8">[9]</ref>, Qwen3-14B, Qwen3-30B-A3B <ref type="bibr" target="#b35">[37]</ref>, and GPT-OSS-20B <ref type="bibr" target="#b2">[3]</ref>. On the RTX 4090 platform, we test Llama3.1-70B <ref type="bibr" target="#b10">[11]</ref>, Qwen3-Next-80B-A3B, Qwen3.5-122B-A10B <ref type="bibr" target="#b32">[34]</ref>, and GPT-OSS-120B. GLM-Z1-9B is evaluated in FP16, GPT-OSS models use the native MXFP4 format, and all remaining models use INT4 quantization.</p><p>Baselines. We compare ATSInfer against three state-ofthe-art baselines: llama.cpp <ref type="bibr" target="#b7">[8]</ref>, vLLM <ref type="bibr" target="#b18">[20]</ref>, and KTransformers <ref type="bibr" target="#b5">[6]</ref>. llama.cpp serves as the primary baseline and implementation foundation of ATSInfer, and represents a high-performance C++ runtime for practical heterogeneous inference. vLLM is widely used in server-oriented deployments and also provides support for single-GPU offloading. KTransformers targets MoE inference and already integrates SGLang <ref type="bibr" target="#b36">[38]</ref> for GPU-side execution. Importantly, vLLM and KTransformers do not yet support the full model set considered in this paper. In particular, vLLM (v0.18.0) does not currently support offloading for some recent models with customized attention implementations, and KTransformers (v0.5.2) supports only a subset of MoE models because its custom CPU kernels do not support the MXFP4 format. Workloads and Metrics. We evaluate prefill throughput with prompt lengths ranging from 512 to 4096 tokens, and decode throughput with a prompt length of 2048 tokens and a generation length of 128 tokens. To study sustainedgeneration stability on the laptop platform, we further vary the output length from 32 to 2048 tokens and examine how decode throughput evolves over the course of generation.</p><p>Beyond throughput, we also measure TPOT under simulated hardware pressure and compare GPU SM utilization and effective PCIe bandwidth to better understand the source of performance differences. All experiments use batch size 1, which matches the most common local-deployment setting on consumer devices. For fairness, all systems use the same chunk size for chunked prefill (512 on the RTX 3060 platform and 2048 on the RTX 4090 platform), the same offloading policy that fills GPU memory as much as possible, and the same KV-cache size.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">End-to-End Performance</head><p>Figures 10 and 11 compare the throughput of ATSInfer against the baselines in the prefill and decode phases, respectively. In prefill, KTransformers delivers low throughput on consumer platforms because its optimized AMX-based CPU kernels are unavailable on consumer CPUs, resulting in substantial CPU-side overhead. vLLM also becomes less competitive as the activated parameter size increases, indicating that a fully GPU-centric strategy remains constrained by the PCIe bottleneck. Meanwhile, the ggml backend of llama.cpp relies on hard-coded thresholds during prefill to identify computeintensive matrix-multiplication operators and place them on the GPU. By contrast, ATSInfer combines static tensor placement with dynamic transfer to schedule tensors G L M 9 B Q W 1 4 B Q W 3 0 B G P T 2 0 B 0 5 10 15 20 25 30 Decode Throughput (tok/s) RTX 3060 L M 7 0 B Q W 8 0 B Q W 1 2 2 B G P T 1 2 0 B 0 10 20 30 40 50 RTX 4090 ATSInfer llama.cpp vllm KTransformers Figure 11. Decode throughput comparison between ATSInfer and other baselines on laptop and desktop platforms.</p><p>automatically, and further uses CPU-GPU coordination to overlap transfer with computation more effectively than the serialized execution path in llama.cpp. As a result, ATSInfer improves prefill throughput over llama.cpp from 1.28× to 1.88× on the laptop platform and from 1.15× to 1.94× on the high-end desktop platform.</p><p>In decode, the computation is less intensive than in prefill, which allows some low-parallelism operators to be handled effectively by the CPU and makes KTransformers substantially stronger in decode than in prefill. On the models it supports, KTransformers consistently outperforms llama.cpp because expert-granularity offloading effectively selects a</p><p>32 128 512 1024 2048 Gen Length 35 40 45 50 55 60 TPOT (ms/tok) GPT-OSS-20B-MXFP4 32 128 512 1024 2048 Gen Length 30 40 50 60 70 80 GPT-OSS-120B-MXFP4 ATSInfer llama.cpp platform, the corresponding maximum speedups are 3.12×, 2.03×, and 1.33×. Figure <ref type="figure" target="#fig_0">12</ref> shows how average decode TPOT changes with generation length on the laptop and desktop platforms. On the laptop platform, both llama.cpp and ATSInfer exhibit rising TPOT as generation continues, because thermal throttling prevents the device from sustaining its peak operating frequency over long runs. By contrast, the desktop platform provides more stable TPOT across different generation lengths.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Load Adaptation</head><p>Motivated by the load variation discussed in Section 3, we next evaluate whether ATSInfer can adapt to realistic changes in CPU, GPU, and PCIe pressure, as illustrated in Figure <ref type="figure" target="#fig_7">13</ref>. We compare two policies: a static policy, which is manually tuned from offline profiling data, and a load-aware policy, which is generated online by the Dynamic Transfer Scheduling algorithm in Algorithm 2. When CPU, GPU, and PCIe resources are perturbed by co-running applications, the static policy quickly becomes suboptimal, whereas the load-aware policy adjusts tensor transfer decisions according to current runtime conditions and thereby reduces performance degradation. As a result, compared with the static policy, the load-aware policy reduces the TPOT increase by 13% under 60% external CPU load and by 38% under 60% external GPU+PCIe load.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4">Hardware Utilization</head><p>Figure <ref type="figure" target="#fig_2">14</ref> compares GPU SM utilization and effective PCIe bandwidth over time for ATSInfer and llama.cpp across different inference phases, using traces collected with NVIDIA Nsight Systems <ref type="bibr" target="#b23">[25]</ref>.</p><p>During prefill, ATSInfer and llama.cpp keep a comparable amount of weights resident in GPU memory and transfer a similar total volume of data from CPU memory. The key difference is that ATSInfer benefits from its static tensor placement policy, which places more compute-intensive weights Prefill Decode 400 500 600 700 Prefill Throughput (tok/s) 6 7 8 9 Decode Throughput (tok/s) Base Base+TP Base+TP+AC Base+TP+AC+DT Figure 15. Performance breakdown of ATSInfer on Qwen3-14B. The four configurations are base (llama.cpp), base+TP, base+TP+AC, and base+TP+AC+DT (ATSInfer), where TP denotes tensor placement, AC denotes async coordination, and DT denotes dynamic transfer.</p><p>on the GPU, while also overlapping transfer and execution more effectively. As a result, ATSInfer sustains markedly higher GPU SM utilization during prefill, indicating that the GPU spends less time waiting on serialized transfer-compute interactions. During decode, ATSInfer not only transfers intermediate activations, but also continuously moves selected CPUresident weights into GPU memory according to runtime scheduling decisions. This design leads to more sustained PCIe bandwidth usage over time than in llama.cpp. In turn, the additional data movement increases PCIe bandwidth utilization and improves average GPU SM utilization by about 70% relative to llama.cpp.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.5">Ablation Study</head><p>To better understand the contribution of each component in ATSInfer, we perform a detailed performance breakdown on Qwen3-14B with prompt length 1024 and generation length 128. Starting from llama.cpp, we incrementally add three mechanisms: Static Tensor Placement, asynchronous CPU-GPU Coordination, and Load-Aware Dynamic Transfer.</p><p>Figure <ref type="figure" target="#fig_3">15</ref> shows that the gains in prefill and decode arise from different sources. In prefill, the dominant improvements come from Static Tensor Placement and asynchronous CPU-GPU Coordination, with most of the benefit already realized before dynamic transfer is enabled. During decode, static placement alone provides only a modest gain, whereas the larger improvements come from asynchronous CPU-GPU Coordination and Load-Aware Dynamic Transfer. This trend is consistent with the utilization analysis above and indicates that runtime coordination and adaptation are more important in the latency-sensitive decode phase.</p><p>6 Related Work 6.1 GPU-Centric and Hybrid LLM Inference Recent systems have made LLM inference increasingly practical under limited GPU memory, but they adopt different assumptions about the role of CPU in the execution path. GPU-centric systems such as FlexGen, DeepSpeed Offload, and Hugging Face Accelerate directly target memory-limited execution by moving weights or runtime state across a storage hierarchy while keeping GPU as the main compute backend <ref type="bibr" target="#b12">[13,</ref><ref type="bibr" target="#b27">29,</ref><ref type="bibr" target="#b29">31]</ref>. Systems such as vLLM and SGLang are primarily designed for high-throughput server-side serving, but their memory-management and offloading mechanisms are also relevant to single-GPU deployment when model size exceeds device memory <ref type="bibr" target="#b18">[20,</ref><ref type="bibr" target="#b36">38]</ref>. Across this line of work, GPU remains the dominant compute backend, and performance is fundamentally shaped by host-to-device bandwidth and by how effectively transfer latency can be hidden.</p><p>Hybrid systems move beyond this design by allowing CPU to participate directly in inference. llama.cpp shows that local hybrid execution can make LLM inference practical across a wide range of commodity devices <ref type="bibr" target="#b7">[8]</ref>. FlexInfer explores CPU-GPU cooperation to reduce transfer bottlenecks, while PowerInfer and LLM in a Flash exploit sparsity or hot-neuron behavior to retain part of the computation on the GPU while relying on CPU-side storage for the rest <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b22">24,</ref><ref type="bibr" target="#b31">33]</ref>. These systems demonstrate that hybrid execution is viable, but most still rely on layer-level partitioning, fixed placements, or coarse heuristics.</p><p>ATSInfer differs from this line of work in two key respects. First, it treats tensors rather than layers as the main scheduling unit, following the fine-grained opportunity highlighted in Section 3. Second, it combines offline static placement with runtime load-aware transfer, rather than relying on a single fixed partition or on GPU-centric transfer overlap alone.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">MoE-Aware Hybrid Inference</head><p>Mixture-of-Experts models present an additional opportunity for hybrid inference because expert sparsity reduces the amount of model state and computation required for each token. Recent systems <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b5">6,</ref><ref type="bibr" target="#b30">32,</ref><ref type="bibr" target="#b34">36,</ref><ref type="bibr" target="#b37">[39]</ref><ref type="bibr" target="#b38">[40]</ref><ref type="bibr" target="#b39">[41]</ref> exploit this structure to distribute storage and execution across CPU and GPU. Their results show that routing-aware placement and execution can make large MoE models practical on resourceconstrained devices. Some of these systems also support online scheduling by adapting expert residency and swapping decisions to input-dependent changes in the activatedexpert distribution <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b30">32,</ref><ref type="bibr" target="#b34">36,</ref><ref type="bibr" target="#b37">39,</ref><ref type="bibr" target="#b38">40]</ref>. However, they do not explicitly account for time-varying hardware load, which materially affects performance on consumer devices. Their coarse scheduling granularity and lack of load-aware adaptation therefore limit performance in local deployment.</p><p>Importantly, ATSInfer applies the same optimizations to both dense and MoE models and does not yet incorporate MoE-specific optimization mechanisms. As a result, expertresidency and swapping strategies are complementary to ATSInfer and could potentially be combined with its tensorgranularity scheduling within experts to achieve further speedups.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3">Compression and Model Reduction</head><p>Model compression is a fundamental way to reduce the deployment cost of LLMs on consumer devices. Its primary objective is to reduce parameter size, memory traffic, and runtime storage demand while preserving model quality as much as possible.</p><p>Among existing approaches, low-bit quantization is the most widely used <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b7">8,</ref><ref type="bibr" target="#b19">21,</ref><ref type="bibr" target="#b28">30,</ref><ref type="bibr" target="#b33">35]</ref>. By representing weights at lower precision, it substantially reduces both model size and transfer volume. In practice, 4-bit weight quantization is a common operating point for consumer-device deployment because it often offers a favorable balance between model accuracy and system efficiency <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b19">21]</ref>. Beyond quantization, sparsity and pruning <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b16">18,</ref><ref type="bibr" target="#b21">23,</ref><ref type="bibr" target="#b31">33]</ref> reduce the number of parameters or activations involved in inference, thereby lowering computation, storage, and memory-access overheads. Knowledge distillation <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b11">12]</ref> reduces deployment cost from the model side by transferring the capability of a large model to a smaller one, which is typically easier to deploy under constrained memory and compute budgets.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Conclusion</head><p>In this paper, we presented ATSInfer, a system for efficient hybrid CPU-GPU inference of large language models on consumer devices. By combining tensor-granularity static placement, load-aware dynamic transfer, and asynchronous CPU-GPU coordination, ATSInfer achieves substantially higher throughput than existing baselines, with up to 1.94× higher prefill throughput and 3.29× higher decode throughput than llama.cpp. These optimizations mitigate key bottlenecks in coarse-grained offloading and load-unaware scheduling under tight memory and bandwidth constraints. Overall, ATSInfer helps make local LLM deployment on resource-limited consumer devices more practical and responsive.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 .</head><label>2</label><figDesc>Figure 2. Two host-to-device transfer paths on NVIDIA GPUs. Besides the hardware Copy Engine path, mapped and pinned host memory also allows an SM-driven copy kernel to fetch data through Zero-Copy.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 .</head><label>3</label><figDesc>Figure 3. Sizes and backend execution times of major weight tensors within one layer for Qwen3-14B and Qwen3-30B-A3B on an RTX 3060 + Intel i7-11800H laptop. For MoE operators, the reported weight size includes only the activated experts rather than all experts.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 .</head><label>4</label><figDesc>Figure 4. TPOT over time under dynamic local conditions.The figure highlights two realistic sources of performance variation on consumer devices: interference from background tasks and later degradation caused by a thermal wall.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 .</head><label>5</label><figDesc>Figure 5. System architecture of ATSInfer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 6 .</head><label>6</label><figDesc>Figure 6. Workflow overview of ATSInfer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 7 .</head><label>7</label><figDesc>Figure 7. Memory layout of ATSInfer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 8 .</head><label>8</label><figDesc>Figure 8. Asynchronous CPU-GPU execution pipeline in ATSInfer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>4. 3</head><label>3</label><figDesc>Static Tensor PlacementStatic placement determines which tensors should remain resident on the GPU before inference starts. As discussed in Gate Up K V Out Q</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 10 .Figure 11 .</head><label>1011</label><figDesc>Figure 10. Prefill throughput comparison between ATSInfer and other baselines on laptop and desktop platforms. Please note that vLLM (v0.18.0) does not currently support offloading for Qwen3-Next, Qwen3.5, or GPT-OSS. KTransformers (v0.5.2) supports the MoE models except GPT-OSS, because its custom CPU kernels do not yet support the MXFP4 format.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 12 .Figure 13 .</head><label>1213</label><figDesc>Figure 12. Average decode TPOT as generation length increases on the laptop and desktop platforms.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>Figure 14 .Figure 15 .</head><label>1415</label><figDesc>Figure 14. Timeline of GPU SM utilization and effective PCIe bandwidth for ATSInfer and llama.cpp across the prefill and decode phases.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 .</head><label>1</label><figDesc>𝑑 ← ComputeDeviation(𝑚 𝑝𝑟𝑒𝑣 , 𝑚 𝑐𝑢𝑟 ); 11: if 𝑑 &lt; 𝜖 or 𝑡 𝑛𝑜𝑤 -𝑡 𝑙𝑎𝑠𝑡 &lt; 𝜏 then (𝑡 𝑔 , 𝑡 𝑐 , 𝑐, 𝑤) ← 𝑚 𝑐𝑢𝑟 ; 𝑟𝑏 ← DynamicTransferScheduling(𝑏, 𝑡 𝑔 , 𝑡 𝑐 , 𝑐, 𝑤); Update 𝑚 𝑝𝑟𝑒𝑣 ← 𝑚 𝑐𝑢𝑟 and 𝑡 𝑙𝑎𝑠𝑡 ← 𝑡 𝑛𝑜𝑤 ; Hardware platforms in the evaluation.</figDesc><table><row><cell>2:</cell><cell cols="2">previous measurement snapshot 𝑚 𝑝𝑟𝑒𝑣 ;</cell></row><row><cell>3:</cell><cell cols="2">current measurement snapshot 𝑚 𝑐𝑢𝑟 ;</cell></row><row><cell>4:</cell><cell>deviation threshold 𝜖;</cell></row><row><cell>5:</cell><cell cols="2">minimum re-scheduling interval 𝜏;</cell></row><row><cell>6:</cell><cell cols="2">time of last re-scheduling 𝑡 𝑙𝑎𝑠𝑡 ;</cell></row><row><cell>7:</cell><cell>default placement 𝑏</cell></row><row><cell cols="2">8: Output:</cell></row><row><cell>9:</cell><cell cols="2">runtime backend assignment 𝑟𝑏</cell></row><row><cell>10: 12:</cell><cell cols="2">Return previous assignment</cell></row><row><cell cols="2">13: else</cell></row><row><cell>14:</cell><cell></cell></row><row><cell>15:</cell><cell></cell></row><row><cell>16:</cell><cell>BuildRuntime(𝑟𝑏);</cell></row><row><cell>17:</cell><cell></cell></row><row><cell>18:</cell><cell>Return 𝑟𝑏</cell></row><row><cell cols="2">19: end if</cell></row><row><cell></cell><cell>Laptop</cell><cell>Desktop</cell></row><row><cell></cell><cell cols="2">CPU Intel i7-11800H Intel i7-11700</cell></row><row><cell></cell><cell cols="2">GPU RTX 3060 (6GB) RTX 4090 (24GB)</cell></row><row><cell></cell><cell>RAM 32GB DDR4</cell><cell>64GB DDR4</cell></row><row><cell></cell><cell>PCIe Gen4 x16</cell><cell>Gen4 x16</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Josh</forename><surname>Achiam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steven</forename><surname>Adler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sandhini</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lama</forename><surname>Ahmad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilge</forename><surname>Akkaya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florencia</forename><surname>Leoni Aleman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diogo</forename><surname>Almeida</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Janko</forename><surname>Altenschmidt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sam</forename><surname>Altman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shyamal</forename><surname>Anadkat</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2303.08774[cs.CL</idno>
+		<ptr target="https://arxiv.org/abs/2303.08774" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">GPT-4 Technical Report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<author>
+			<persName><forename type="first">Aaron</forename><surname>Adcock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aayushi</forename><surname>Srivastava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhimanyu</forename><surname>Dubey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Jauhri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Pande</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Pandey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Sharma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhishek</forename><surname>Kadian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhishek</forename><surname>Kumawat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Kelsey</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2601.11659</idno>
+		<ptr target="https://arxiv.org/abs/2601.11659" />
+		<title level="m">The Llama 4 Herd: Architecture, Training, Evaluation, and Deployment Notes</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note>cs.SE</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<author>
+			<persName><forename type="first">Sandhini</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lama</forename><surname>Ahmad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Ai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sam</forename><surname>Altman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andy</forename><surname>Applebaum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edwin</forename><surname>Arbus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Rahul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Arora</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haiming</forename><surname>Baker</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2508.10925[cs.CL</idno>
+		<ptr target="https://arxiv.org/abs/2508.10925" />
+		<title level="m">gpt-oss-120b &amp; gpt-oss-20b Model Card</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Llm in a flash: Efficient large language model inference with limited memory</title>
+		<author>
+			<persName><forename type="first">Keivan</forename><surname>Alizadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iman</forename><surname>Seyed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dmitry</forename><surname>Mirzadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Belenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Minsik</forename><surname>Khatamifard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlo</forename><forename type="middle">C</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Del Mundo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mehrdad</forename><surname>Rastegari</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Farajtabar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 62nd Annual Meeting of the</title>
+		<meeting>the 62nd Annual Meeting of the</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="12562" to="12584" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Moelightning: High-throughput moe inference on memory-constrained gpus</title>
+		<author>
+			<persName><forename type="first">Shiyi</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tyler</forename><surname>Griggs</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Schafhalter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoxuan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matei</forename><surname>Zaharia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 30th ACM International Conference on Architectural Support for Programming Languages and Operating Systems</title>
+		<meeting>the 30th ACM International Conference on Architectural Support for Programming Languages and Operating Systems</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="715" to="730" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Ktransformers: Unleashing the full potential of cpu/gpu hybrid inference for moe models</title>
+		<author>
+			<persName><forename type="first">Hongtao</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiyu</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boxin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingqi</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiahao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianwei</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoyuan</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziwei</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chen</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengyu</forename><surname>Qiu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGOPS 31st Symposium on Operating Systems Principles</title>
+		<meeting>the ACM SIGOPS 31st Symposium on Operating Systems Principles</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="1014" to="1029" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</title>
+		<author>
+			<persName><forename type="first">Elias</forename><surname>Frantar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Torsten</forename><surname>Saleh Ashkboos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Hoefler</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Alistarh</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2210.17323[cs.LG</idno>
+		<ptr target="https://arxiv.org/abs/2210.17323" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">Georgi</forename><surname>Gerganov</surname></persName>
+		</author>
+		<ptr target="https://github.com/ggerganov/llama.cpp" />
+		<title level="m">LLM inference in C/C++</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">Team</forename><surname>Glm</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aohan</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenhui</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Da</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>Rojas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guanyu</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanlin</forename><surname>Zhao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.12793[cs.CL</idno>
+		<ptr target="https://arxiv.org/abs/2406.12793" />
+		<title level="m">ChatGLM: A Family of Large Language Models from GLM-130B to GLM-4 All Tools</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Knowledge Distillation: A Survey</title>
+		<author>
+			<persName><forename type="first">Jianping</forename><surname>Gou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baosheng</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stephen</forename><forename type="middle">J</forename><surname>Maybank</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dacheng</forename><surname>Tao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Computer Vision</title>
+		<imprint>
+			<biblScope unit="volume">129</biblScope>
+			<biblScope unit="page" from="1789" to="1819" />
+			<date type="published" when="2021">2021. 2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<author>
+			<persName><forename type="first">Aaron</forename><surname>Grattafiori</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhimanyu</forename><surname>Dubey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Jauhri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Pandey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhishek</forename><surname>Kadian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ahmad</forename><surname>Al-Dahle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aiesha</forename><surname>Letman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akhil</forename><surname>Mathur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alan</forename><surname>Schelten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Vaughan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2407.21783</idno>
+		<ptr target="https://arxiv.org/abs/2407.21783" />
+		<title level="m">The Llama 3 Herd of Models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>cs.AI</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Hinton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oriol</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Dean</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1503.02531</idno>
+		<ptr target="https://arxiv.org/abs/1503.02531" />
+		<title level="m">Distilling the Knowledge in a Neural Network</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note>stat.ML</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<author>
+			<persName><forename type="first">Hugging</forename><surname>Face</surname></persName>
+		</author>
+		<ptr target="https://github.com/huggingface/accelerate" />
+		<title level="m">Accelerate: Training and Inference at Scale Made Easy</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Intel Advanced Matrix Extensions (AMX) Overview</title>
+		<author>
+			<persName><surname>Intel</surname></persName>
+		</author>
+		<ptr target="https://www.intel.com/content/www/us/en/products/docs/accelerator-engines/advanced-matrix-extensions/overview.html" />
+		<imprint>
+			<date type="published" when="2026-04-01">2026. April 1, 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<author>
+			<persName><surname>Intel</surname></persName>
+		</author>
+		<ptr target="https://intel.com/processorclaims" />
+		<title level="m">Intel Processor Claims</title>
+		<imprint>
+			<date type="published" when="2026-04-01">2026. April 1, 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Albert Q Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Antoine</forename><surname>Sablayrolles</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arthur</forename><surname>Roux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Blanche</forename><surname>Mensch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Savary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devendra</forename><surname>Bamford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>Singh Chaplot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emma</forename><forename type="middle">Bou</forename><surname>De Las Casas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Hanna</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bressand</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2401.04088[cs.LG</idno>
+		<ptr target="https://arxiv.org/abs/2401.04088" />
+		<title level="m">Mixtral of Experts</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Minference 1.0: Accelerating pre-filling for long-context llms via dynamic sparse attention</title>
+		<author>
+			<persName><forename type="first">Huiqiang</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yucheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengruidong</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qianhui</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xufang</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Surin</forename><surname>Ahn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenhua</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongsheng</forename><surname>Amir H Abdi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chin-Yew</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Lin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="52481" to="52515" />
+			<date type="published" when="2024">2024. 2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<author>
+			<persName><forename type="first">Keisuke</forename><surname>Kamahori</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yile</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kan</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baris</forename><surname>Kasikci</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2402.07033[cs.LG</idno>
+		<ptr target="https://arxiv.org/abs/2402.07033" />
+		<title level="m">Fiddler: CPU-GPU Orchestration for Fast Inference of Mixture-of-Experts Models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Efficient memory management for large language model serving with pagedattention</title>
+		<author>
+			<persName><forename type="first">Woosuk</forename><surname>Kwon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><forename type="middle">Hao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 29th Symposium on Operating Systems Principles</title>
+		<meeting>the 29th Symposium on Operating Systems Principles</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="611" to="626" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Awq: Activation-aware weight quantization for on-device llm compression and acceleration</title>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaming</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haotian</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shang</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Ming</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Chen</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangxuan</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingyu</forename><surname>Dang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuang</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of Machine Learning and Systems</title>
+		<meeting>Machine Learning and Systems</meeting>
+		<imprint>
+			<date type="published" when="2024">2024. 2024</date>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="page" from="87" to="100" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<author>
+			<persName><forename type="first">Aixin</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bei</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bing</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bingxuan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bochao</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengda</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenggang</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengqi</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chong</forename><surname>Ruan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2412.19437[cs.CL</idno>
+		<ptr target="https://arxiv.org/abs/2412.19437" />
+		<title level="m">DeepSeek-V3</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Technical Report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Deja Vu: Contextual Sparsity for Efficient LLMs at Inference Time</title>
+		<author>
+			<persName><forename type="first">Zichang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jue</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tri</forename><surname>Dao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianyi</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binhang</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhao</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anshumali</forename><surname>Shrivastava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ce</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuandong</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Re</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beidi</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th International Conference on Machine Learning</title>
+		<meeting>the 40th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="22137" to="22176" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">FlexInfer: Flexible LLM Inference with CPU Computations</title>
+		<author>
+			<persName><forename type="first">Seonjin</forename><surname>Na</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geonhwa</forename><surname>Jeong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Byung</forename><surname>Hoon Ahn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aaron</forename><surname>Jezghani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Young</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">J</forename><surname>Hughes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tushar</forename><surname>Krishna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyesoon</forename><surname>Kim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of Machine Learning and Systems</title>
+		<meeting>Machine Learning and Systems</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">7</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><surname>Nvidia</surname></persName>
+		</author>
+		<ptr target="https://developer.nvidia.com/nsight-systems" />
+		<title level="m">NVIDIA Nsight Systems</title>
+		<imprint>
+			<date type="published" when="2018-03-31">2018. March 31, 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">CUDA C++ Best Practices Guide</title>
+		<author>
+			<persName><surname>Nvidia</surname></persName>
+		</author>
+		<ptr target="https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/" />
+		<imprint>
+			<date type="published" when="2026-04-01">2026. April 1, 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Splitwise: Efficient generative llm inference using phase splitting</title>
+		<author>
+			<persName><forename type="first">Pratyush</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Esha</forename><surname>Choukse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chaojie</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aashaka</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Íñigo</forename><surname>Goiri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saeed</forename><surname>Maleki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ricardo</forename><surname>Bianchini</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2024 ACM/IEEE 51st Annual International Symposium on Computer Architecture (ISCA)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="118" to="132" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Mooncake: Trading more storage for less computation-a {KVCache-centric} architecture for serving {LLM} chatbot</title>
+		<author>
+			<persName><forename type="first">Ruoyu</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheming</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiran</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jialei</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feng</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingxing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongwei</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weimin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinran</forename><surname>Xu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">23rd USENIX Conference on File and Storage Technologies</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="155" to="170" />
+		</imprint>
+	</monogr>
+	<note>FAST 25</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">DeepSpeed: System Optimizations Enable Training Deep Learning Models with Over 100 Billion Parameters</title>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Rasley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samyam</forename><surname>Rajbhandari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olatunji</forename><surname>Ruwase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxiong</forename><surname>He</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 26th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining</title>
+		<meeting>the 26th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="3505" to="3506" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<author>
+			<persName><forename type="first">Wenqi</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mengzhao</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhaoyang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lirui</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiqian</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaipeng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Qiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ping</forename><surname>Luo</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2308.13137[cs.LG</idno>
+		<ptr target="https://arxiv.org/abs/2308.13137" />
+		<title level="m">OmniQuant: Omnidirectionally Calibrated Quantization for Large Language Models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Flexgen: High-throughput generative inference of large language models with a single gpu</title>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binhang</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Max</forename><surname>Ryabinin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beidi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Percy</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Ré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ce</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="31094" to="31116" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<author>
+			<persName><forename type="first">Xiaoniu</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihang</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haibo</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2410.22134[cs.DC</idno>
+		<ptr target="https://arxiv.org/abs/2410.22134" />
+		<title level="m">ProMoE: Fast MoE-based LLM Serving using Proactive Caching</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Powerinfer: Fast large language model serving with a consumer-grade gpu</title>
+		<author>
+			<persName><forename type="first">Yixin</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyu</forename><surname>Mi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haotong</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haibo</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGOPS 30th Symposium on Operating Systems Principles</title>
+		<meeting>the ACM SIGOPS 30th Symposium on Operating Systems Principles</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="590" to="606" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<author>
+			<persName><forename type="first">Qwen</forename><surname>Team</surname></persName>
+		</author>
+		<ptr target="https://qwen.ai/blog?id=qwen3.5" />
+		<title level="m">Qwen3.5: Accelerating Productivity with Native Multimodal Agents</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Smoothquant: Accurate and efficient post-training quantization for large language models</title>
+		<author>
+			<persName><forename type="first">Guangxuan</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mickael</forename><surname>Seznec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julien</forename><surname>Demouth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="38087" to="38099" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<author>
+			<persName><forename type="first">Leyang</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yao</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhan</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luo</forename><surname>Mai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mahesh</forename><surname>Marina</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2401.14361[cs.LG</idno>
+		<ptr target="https://arxiv.org/abs/2401.14361" />
+		<title level="m">MoE-Infinity: Efficient MoE Inference on Personal Machines with Sparsity-Aware Expert Cache</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title/>
+		<author>
+			<persName><forename type="first">An</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anfeng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baosong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beichen</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chang</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengen</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenxu</forename><surname>Lv</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.09388[cs.CL</idno>
+		<ptr target="https://arxiv.org/abs/2505.09388" />
+	</analytic>
+	<monogr>
+		<title level="j">Qwen</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Technical Report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">SGLang: Efficient Execution of Structured Language Model Programs</title>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liangsheng</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiqiang</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuyue</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><surname>Hao Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiyi</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christos</forename><surname>Kozyrakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Clark</forename><surname>Barrett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="62557" to="62583" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">AdapMoE: Adaptive Sensitivity-based Expert Gating and Management for Efficient MoE Inference</title>
+		<author>
+			<persName><forename type="first">Shuzhang</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ling</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Runsheng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ru</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meng</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 43rd IEEE/ACM International Conference on Computer-Aided Design</title>
+		<meeting>the 43rd IEEE/ACM International Conference on Computer-Aided Design</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="1" to="9" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Hybrimoe: Hybrid cpu-gpu scheduling and cache management for efficient moe inference</title>
+		<author>
+			<persName><forename type="first">Shuzhang</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanfan</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ling</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Runsheng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ru</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meng</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2025 62nd ACM/IEEE Design Automation Conference</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="1" to="7" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<monogr>
+		<title level="m" type="main">DALI: A Workload-Aware Offloading Framework for Efficient MoE Inference on Local PCs</title>
+		<author>
+			<persName><forename type="first">Zeyu</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peisong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zitao</forename><surname>Mo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Minnan</forename><surname>Pei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuoran</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoyao</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Cheng</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2602.03495[cs.DC</idno>
+		<ptr target="https://arxiv.org/abs/2602.03495" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

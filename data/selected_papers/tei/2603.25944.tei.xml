@@ -1,0 +1,1157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Can Small Models Reason About Legal Documents? A Comparative Study</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-03-26">26 Mar 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Snehit</forename><surname>Vaddi</surname></persName>
+							<email>vaddisnehit@gmail.com</email>
+						</author>
+						<title level="a" type="main">Can Small Models Reason About Legal Documents? A Comparative Study</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-03-26">26 Mar 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">FFD84F2460E4A5F6B7A00AF1561A8EE8</idno>
+					<idno type="arXiv">arXiv:2603.25944v1[cs.CL]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T09:23+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Large language models show promise for legal applications, but deploying frontier models raises concerns about cost, latency, and data privacy. We evaluate whether sub-10B parameter models can serve as practical alternatives by testing nine models across three legal benchmarks (ContractNLI, CaseHOLD, and ECtHR) using five prompting strategies (direct, chain-ofthought, few-shot, BM25 RAG, and dense RAG). Across 405 experiments with three random seeds per configuration, we find that a Mixture-of-Experts model activating only 3B parameters matches GPT-4o-mini in mean accuracy while surpassing it on legal holding identification, and that architecture and training quality matter more than raw parameter count. Our largest model (9B parameters) performs worst overall. Chain-of-thought prompting proves sharply task-dependent, improving contract entailment but degrading multiple-choice legal reasoning, while few-shot prompting emerges as the most consistently effective strategy. Comparing BM25 and dense retrieval for RAG, we find near-identical results, suggesting the bottleneck lies in the language model's utilization of retrieved context rather than retrieval quality. All experiments were conducted via cloud inference APIs at a total cost of $62, demonstrating that rigorous LLM evaluation is accessible without dedicated GPU infrastructure.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Large language models (LLMs) have demonstrated remarkable capabilities on legal tasks, from passing the bar exam <ref type="bibr" target="#b19">(Katz et al., 2024)</ref> to answering law school questions <ref type="bibr" target="#b9">(Choi et al., 2023)</ref>. Yet deploying frontier models for legal applications raises practical concerns: API costs scale with query volume, proprietary models introduce data privacy risks for sensitive legal documents, and latency requirements in production systems favor smaller, locally deployable models. Meanwhile, a new generation of sub-10B parameter models, including Mixture-of-Experts (MoE) architectures that activate only a fraction of their parameters per token <ref type="bibr" target="#b31">(Qwen Team, 2025)</ref>, promises competitive performance at dramatically lower cost.</p><p>This motivates four research questions: RQ1 Can sub-10B models match commercial API models on legal reasoning tasks? RQ2 How does the effectiveness of prompting strategies vary across legal task types? RQ3 What is the minimum viable model size for legal reasoning, and does architecture (e.g., MoE) matter more than raw parameter count? RQ4 Does retrieval augmentation improve small-model legal reasoning, and does the retrieval method (sparse vs. dense) matter?</p><p>Prior work has addressed aspects of these questions, but with important gaps. LEGALBENCH <ref type="bibr" target="#b15">(Guha et al., 2023)</ref> tested 20 models across 162 tasks but focused on large models with a single prompting approach (RQ2 unaddressed). <ref type="bibr" target="#b1">Arvin (2025)</ref> studied scaling effects on CASEHOLD but examined only one dataset and one prompting strategy (RQ2, RQ4 unaddressed). <ref type="bibr" target="#b5">Chalkidis (2023)</ref> evaluated GPT-3.5 on LEXGLUE but tested a single model in zero-shot mode (RQ1, RQ3 unaddressed). Studies comparing small and large models <ref type="bibr" target="#b29">(Pecher et al., 2025)</ref> have focused on general text classification rather than the specialized reasoning demands of legal text. These questions have not been jointly examined: how prompting strategies interact with model size and architecture across diverse legal tasks.</p><p>We address this gap with a comprehensive evaluation of nine models (seven open-weight, two commercial API) across three legal benchmarks spanning distinct reasoning types: contract entailment (CONTRACTNLI; <ref type="bibr" target="#b21">Koreeda &amp; Manning 2021)</ref>, legal holding identification (CASEHOLD; <ref type="bibr" target="#b36">Zheng et al. 2021)</ref>, and human rights violation prediction (ECTHR; <ref type="bibr" target="#b6">Chalkidis et al. 2019;</ref><ref type="bibr" target="#b8">2022)</ref>. We evaluate five prompting strategies: direct, chain-of-thought, few-shot, BM25 retrieval-augmented generation, and dense retrieval-augmented generation. Our experimental design comprises 405 experiments (9 models × 5 strategies × 3 datasets × 3 seeds), evaluated on 500 stratified samples per dataset (225 for ECTHR) with bootstrap confidence intervals, at a total cost of $62 using cloud inference APIs (Together AI, OpenAI, Anthropic) without dedicated GPU infrastructure.</p><p>Our study yields four key findings:</p><p>1. MoE efficiency for legal reasoning. Qwen3-A3B, a Mixture-of-Experts model activating only 3B of its 30B parameters per token, matches GPT-4o-mini in mean accuracy (46.5% vs. 47.2%) and surpasses it on CASEHOLD with few-shot prompting (71.2% vs. 67.9%). This demonstrates that architectural efficiency can substitute for raw parameter count in legal reasoning.</p><p>2. Task-dependent prompting effects. Chain-of-thought prompting is not universally beneficial for legal tasks. It improves CONTRACTNLI by 8.5 percentage points (where logical entailment reasoning is required) but degrades CASEHOLD by 16.0 percentage points (where verbose reasoning disrupts answer selection) and hurts ECTHR multi-label classification. Few-shot prompting is the most consistently effective strategy across all tasks and models.</p><p>3. Architecture matters more than parameter count. Nemotron-9B (9B parameters) is our worst performer (17.7% mean accuracy), underperforming models one-third its size. This finding challenges the assumption that larger models always perform better and highlights the importance of training methodology and architecture design.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>4.</head><p>Retrieval method is secondary to retrieval utility. Our ablation comparing BM25 (sparse) and dense retrieval (sentence-transformers) finds no significant difference between the two methods. RAG helps CONTRACTNLI but hurts CASEHOLD regardless of retrieval method, suggesting that retrieval utility is task-dependent rather than retrieval-methoddependent.</p><p>These findings provide actionable guidance for legal AI practitioners selecting models and strategies for deployment, and contribute to the broader understanding of how prompting strategies interact with model architecture on domain-specific reasoning tasks.<ref type="foot" target="#foot_0">foot_0</ref> 2 Related Work Legal NLP benchmarks. Standardized benchmarks have consolidated evaluation across legal reasoning types, from document-level entailment <ref type="bibr" target="#b21">(Koreeda &amp; Manning, 2021)</ref> and legal holding identification <ref type="bibr" target="#b36">(Zheng et al., 2021)</ref> to multi-task evaluation spanning diverse jurisdictions <ref type="bibr" target="#b8">(Chalkidis et al., 2022;</ref><ref type="bibr" target="#b15">Guha et al., 2023;</ref><ref type="bibr" target="#b13">Fei et al., 2024)</ref>. While these benchmarks established strong fine-tuned baselines, the advent of LLMs raises the question of whether prompting alone can achieve competitive performance. <ref type="bibr" target="#b5">Chalkidis (2023)</ref> showed that zeroshot GPT-3.5 underperforms fine-tuned Legal-BERT on all LEXGLUE tasks, and Arvin (2025) evaluated eight LLMs on CASEHOLD with a memorization test via citation anonymization. However, these studies target either single datasets or single prompting approaches. Small language models. Architectural innovations have driven rapid progress in the sub-10B regime: sliding-window attention <ref type="bibr" target="#b18">(Jiang et al., 2023)</ref>, scaled instruction-tuning at the 8B tier (Llama Team, Meta AI, 2024), and Mixture-of-Experts variants that achieve densemodel quality with fewer active parameters <ref type="bibr" target="#b35">(Yang et al., 2024;</ref><ref type="bibr" target="#b31">Qwen Team, 2025)</ref>. Whether such efficiency translates to competitive performance on specialized legal reasoning tasks is an open question. Domain-adapted models like Legal-BERT <ref type="bibr" target="#b7">(Chalkidis et al., 2020)</ref> and SaulLM <ref type="bibr">(Colombo et al., 2024a;</ref><ref type="bibr">b)</ref> show fine-tuning benefits, while <ref type="bibr" target="#b29">Pecher et al. (2025)</ref> found fine-tuned small models match zero-shot large LLMs on general text classification. We investigate what general-purpose small models can achieve through prompting alone.</p><p>Prompting strategies. Chain-of-thought prompting <ref type="bibr">(Wei et al., 2022)</ref> showed that intermediate reasoning steps improve LLM performance, but a meta-analysis by <ref type="bibr" target="#b33">Sprague et al. (2024)</ref> found benefits concentrated in mathematical and symbolic reasoning. Retrieval-augmented generation <ref type="bibr" target="#b22">(Lewis et al., 2020</ref>) offers a complementary approach, particularly relevant given that LLMs hallucinate on 58-88% of legal queries <ref type="bibr" target="#b12">(Dahl et al., 2024;</ref><ref type="bibr" target="#b24">Magesh et al., 2025</ref>). Yet legal-domain retrieval proves challenging for both sparse and dense methods <ref type="bibr" target="#b30">(Pipitone &amp; Alami, 2024)</ref>. We systematically evaluate direct, CoT, few-shot, and RAG strategies (including both BM25 and dense retrieval) across three legal tasks and nine models.</p><p>Table <ref type="table" target="#tab_0">1</ref> summarizes how our study compares to closely related work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Methodology</head><p>We evaluate nine language models across three legal benchmarks using five prompting strategies, totaling 405 experiments. The following subsections describe the models ( §3.1), datasets ( §3.2), prompting strategies ( §3.3), and evaluation protocol ( §3.4).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Models</head><p>We select nine models spanning three categories: seven open-weight models (3B-9B parameters) served via Together AI, and two commercial API models (GPT-4o-mini via OpenAI, Claude 3.5 Haiku via Anthropic). We select models based on cloud API availability, recency (all released 2023-2025), and coverage of the 3B-9B parameter range across distinct model families. Table <ref type="table" target="#tab_1">2</ref> summarizes the models and their characteristics.</p><p>The open-weight models span six families: Llama 3.2/3.1 (Llama Team, Meta AI, 2024), Qwen 2.5/3 <ref type="bibr" target="#b35">(Yang et al., 2024;</ref><ref type="bibr" target="#b31">Qwen Team, 2025)</ref>, Mistral <ref type="bibr" target="#b18">(Jiang et al., 2023)</ref>, Gemma (Gemma</p><p>Team, Google DeepMind, 2025), and Nemotron (Muralidharan et al., 2024). Qwen3-A3B is a Mixture-of-Experts model activating 3B of 30B total parameters per token. GPT-4o-mini (OpenAI, 2024) and Claude 3.5 Haiku (Anthropic, 2024) serve as commercial API baselines. All models are accessed via cloud inference APIs (Together AI, OpenAI, Anthropic) without dedicated GPU infrastructure, eliminating hardware-dependent confounds and ensuring reproducibility. We enforce a uniform context window of 8,192 tokens to ensure fair comparison. Model Arch. Params Provider Ctx. Llama-3.2-3B Dense 3B Together 128K Gemma-3n-E4B Dense 4B eff Together 32K Qwen2.5-7B Dense 7B Together 128K Mistral-7B Dense 7B Together 32K Llama-3.1-8B Dense 8B Together 128K Nemotron-9B Dense 9B Together 32K Qwen3-A3B MoE 3B a Together 128K GPT-4o-mini Undiscl. Undiscl. OpenAI 128K Claude 3.5 Haiku Undiscl. Undiscl. Anthropic 200K Table 3: Dataset characteristics. N is the number of stratified test samples per experiment. ECTHR Task A yields 225 samples due to the high number of unique multi-label combinations (51) under stratified sampling. Chance denotes random baseline accuracy; ECTHR chance varies by article combination.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Datasets</head><p>We evaluate on three English-language legal benchmarks that span distinct reasoning types, label structures, and jurisdictions. Table <ref type="table">3</ref> summarizes their characteristics.</p><p>CONTRACTNLI. This benchmark <ref type="bibr" target="#b21">(Koreeda &amp; Manning, 2021)</ref> tests natural language inference on contract clauses: given a contract clause (premise) and a hypothesis about its content, models must classify the relationship as Entailment, Contradiction, or Not Mentioned.</p><p>CASEHOLD. This benchmark <ref type="bibr" target="#b36">(Zheng et al., 2021)</ref> tests legal holding identification: given a court opinion excerpt with a masked citation, models select the correct legal holding from five options (A-E). This requires understanding precedent relationships and distinguishing holdings from dicta.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>ECTHR Task A.</head><p>This benchmark <ref type="bibr" target="#b6">(Chalkidis et al., 2019;</ref><ref type="bibr" target="#b8">2022)</ref> is a multi-label classification task: given the facts of a European Court of Human Rights case, models predict which articles of the Convention were violated (from 11 possible articles, or none). This multilabel setting is inherently more challenging than the single-label tasks above, as models must predict the exact subset of violated articles from among 2 11 = 2,048 possible label combinations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Sampling.</head><p>For each experiment, we draw a stratified random sample from the test split, with the seed controlling sample selection. CONTRACTNLI and CASEHOLD yield 500 samples (3 and 5 classes, respectively), balancing statistical power with API cost. ECTHR yields 225 samples because its 51 unique multi-label combinations limit stratified allocation to ⌊500/51⌋ = 9 samples per combination, with many combinations having fewer than 9 test examples.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Prompting Strategies</head><p>We evaluate five prompting strategies that represent the primary approaches available to practitioners deploying LLMs without fine-tuning.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Direct (zero-shot).</head><p>The model receives the legal text, a question, and a format instruction specifying the expected answer form. This serves as the baseline measuring raw model capability.  <ref type="formula">4</ref>) provide your answer." We allocate 512 output tokens for CoT (vs. 128 for direct) to accommodate the reasoning chain.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chain-of-Thought (CoT).</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Few-shot (3-shot).</head><p>Following the in-context learning paradigm <ref type="bibr" target="#b4">(Brown et al., 2020)</ref>, we prepend three labeled examples drawn from the training split via stratified sampling, ordered by increasing document length. We use the same three examples for all queries within a dataset-seed combination, ensuring consistency across models. Drawing examples from the training split (rather than the validation or test split) avoids data leakage.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>BM25 RAG.</head><p>We retrieve the top-3 passages from the training split using BM25 sparse retrieval <ref type="bibr" target="#b32">(Robertson &amp; Zaragoza, 2009)</ref> and prepend them as "reference material" before the input document. The prompt instructs the model to use both the retrieved context and the primary document. We truncate retrieved passages that exceed the remaining context budget after accounting for the input document and output allocation.</p><p>Dense RAG. We replace BM25 with dense retrieval using all-MiniLM-L6-v2 (Reimers &amp; Gurevych, 2019), keeping all other settings identical to BM25 RAG. Both methods use the same prompt template, corpus, and context budget; see §4.5 for the controlled comparison.</p><p>Full prompt templates for all strategies are provided in Appendix B.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Evaluation Protocol</head><p>Answer extraction. Since all models produce free-form text, we apply a four-stage extraction pipeline: (1) exact match against valid labels, (2) normalized keyword matching (case-insensitive), (3) positionally first valid label if multiple are present, (4) parse error if no valid label is found. Parse errors are counted as incorrect predictions. We report parse error rates per model as a measure of instruction-following capability.</p><p>Metrics. Our primary metric is accuracy (exact match). For CONTRACTNLI, we additionally report macro F1 across the three classes. For ECTHR, we report both subset accuracy (exact match on the full predicted article set) and per-article macro F1, as subset accuracy penalizes partially correct predictions. We do not compute F1 for CASEHOLD, as its balanced 5-way classification makes accuracy and F1 equivalent.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Statistical analysis.</head><p>We repeat each model-strategy-dataset configuration with three seeds (42, 123, 456) that control the stratified data sampling from the test split. All inference uses greedy decoding (temperature = 0) to ensure deterministic outputs, so the seeds induce variance solely through test set composition rather than model stochasticity. We report mean accuracy across seeds with 95% bootstrap confidence intervals computed by resampling the N individual predictions within each experiment (10,000 bootstrap iterations, pooled across seeds). </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Results</head><p>We present results from 405 experiments spanning 9 models (see Table <ref type="table" target="#tab_1">2</ref>), 5 prompting strategies, 3 legal benchmarks, and 3 random seeds, totaling 165,375 individual predictions.</p><p>All reported values are means across 3 seeds; 95% bootstrap confidence intervals (10,000 resamples) are provided for key comparisons.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Overall Model Performance</head><p>Table <ref type="table" target="#tab_2">4</ref> presents the main results matrix: accuracy by model and prompting strategy, averaged across all three datasets and seeds.</p><p>We find that GPT-4o-mini achieves the highest overall accuracy (47.2%), closely followed by Qwen3-A3B (46.5%), a mixture-of-experts model with only 3B active parameters. The gap between these two is not statistically significant when pooling across all conditions (p = 0.19, paired bootstrap). Notably, Qwen3-A3B outperforms all dense 7-8B models (Qwen2.5-7B, Mistral-7B, Llama-3.1-8B), suggesting that sparse MoE architectures offer a favorable efficiency-performance tradeoff for legal reasoning.</p><p>Nemotron-9B, despite having the largest nominal parameter count (9B), ranks last at 17.7%. This underscores how architecture and training regime matter more than raw parameter count for legal NLU tasks.</p><p>We next examine how these aggregate patterns break down across individual datasets.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Per-Dataset Results</head><p>We observe that performance varies dramatically across datasets, reflecting the distinct cognitive demands of each task (Table <ref type="table" target="#tab_3">5</ref>). For reference, random baselines yield 33.3% on CONTRACTNLI (3 classes) and 20.0% on CASEHOLD (5 choices).</p><p>CONTRACTNLI. This is the most tractable task: six of nine models exceed 65% accuracy, with Qwen3-A3B achieving the highest score (77.5%). The three-class NLI format aligns well with the instruction-following capabilities of modern LLMs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>CASEHOLD.</head><p>This task shows wider model separation. GPT-4o-mini leads at 62.2%, with Llama-3.1-8B (57.8%), Qwen3-A3B (55.8%), and Qwen2.5-7B (54.4%) forming a competitive Table 6: Mean accuracy by strategy and dataset, averaged across 9 models and 3 seeds (27 values per cell). CNLI = CONTRACTNLI, CH = CASEHOLD. Best in bold, second-best underlined.</p><p>middle tier. The five-choice multiple-choice format reveals a clear accuracy gap between stronger and weaker models.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>ECTHR (multi-label classification).</head><p>This task proves near-impossible for all models under prompting alone. Qwen3-A3B achieves the best result at 6.3% subset accuracy, meaning fewer than 1 in 15 predictions exactly match the full set of violated articles. We attribute this to the inherent difficulty of mapping free-text reasoning to fine-grained multi-label predictions over 11 ECHR articles.</p><p>Given these dataset-level differences, we turn to how prompting strategies interact with task type.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Prompting Strategy Analysis</head><p>Table 6 reveals that prompting strategy effectiveness is strongly task-dependent.</p><p>Few-shot is the most consistent strategy. We find that across tasks, few-shot achieves the highest overall mean (39.7%) and never ranks worst on any dataset. It provides moderate gains on CONTRACTNLI (+3.8 percentage points (pp) over direct) without the sharp CASEHOLD penalties of CoT.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chain-of-thought is strongly task-dependent.</head><p>CoT achieves the highest CONTRACTNLI accuracy (65.5%) but the lowest CASEHOLD accuracy (37.7%), a reversal of 28pp. This interaction is analyzed in detail in Section 4.4.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>RAG provides modest benefits on NLI but hurts multiple-choice.</head><p>Both BM25 and dense retrieval improve over direct on CONTRACTNLI (+4.9-5.7pp) but degrade CASEHOLD accuracy by 8.1-8.7pp, suggesting retrieved context introduces noise for tasks requiring precise citation matching.</p><p>Model CNLI CASEHOLD CoT -Dir CoT -Dir Nemotron-9B +43.8 * * * +0.6 Claude 3.5 Haiku +14.2 * * * +19.2 * * * Llama-3.2-3B +14.0 * * * -21.0 * * * Gemma-3n-E4B +4.8 * * -17.8 * * * Qwen2.5-7B +2.4 * -37.2 * * * Qwen3-A3B +1.0 -32.0 * * * GPT-4o-mini +0.0 -18.6 * * * Mistral-7B -4.2 * -25.2 * * * Llama-3.1-8B -9.0 * * * -8.8 * * *</p><p>Table 7: Accuracy change from direct to CoT on seed 42 (percentage points, n=500 per condition). CNLI = CONTRACTNLI. Paired bootstrap significance test: * * * p &lt; 0.001, * * p &lt; 0.01, * p &lt; 0.05. Results are consistent across seeds (see Appendix).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Chain-of-Thought Effects by Task</head><p>Our most striking finding is the divergent effect of chain-of-thought prompting across tasks.</p><p>Table <ref type="table">7</ref> shows the accuracy change when switching from direct to CoT prompting.</p><p>CoT universally harms CASEHOLD. We observe that seven of nine models show statistically significant accuracy drops (p &lt; 0.001) when using CoT on CASEHOLD, with degradations ranging from -8.8pp (Llama-3.1-8B) to -37.2pp (Qwen2.5-7B). The exceptions are Claude 3.5 Haiku, which is the only model where CoT significantly improves CASEHOLD performance (+19.2pp, p &lt; 0.001), and Nemotron (+0.6pp, not significant), which is already at floor performance. We hypothesize that Haiku's instruction-tuning enables it to maintain answer format fidelity during extended reasoning, while other models lose track of the multiple-choice format during CoT generation.</p><p>CoT helps weak models on NLI but not strong ones. On CONTRACTNLI, CoT produces dramatic gains for Nemotron (+43.8pp), which suffers from severe parse errors under direct prompting. CoT's structured output effectively rescues instruction-following failures. However, we find that for models already performing well (GPT-4o-mini, Qwen3-A3B), CoT provides no benefit. For Mistral-7B and Llama-3.1-8B, CoT actually hurts NLI performance (p &lt; 0.05).</p><p>Having established the task-dependent nature of CoT, we examine whether retrieval method choice similarly affects performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.5">BM25 vs. Dense Retrieval</head><p>Our controlled ablation comparing BM25 (sparse) and dense retrieval (all-MiniLM-L6-v2) yields a striking null result: mean accuracy differs by just 0.3 pp (37.1% vs. 36.8%), with BM25 slightly ahead on CONTRACTNLI (-0.8 pp) and CASEHOLD (-0.6 pp) while dense retrieval marginally leads on ECTHR (+0.5 pp). Out of 27 paired comparisons, only 1 reaches significance at p &lt; 0.01, consistent with the expected false positive rate. This suggests BM25's lexical matching is as effective as learned dense representations for legal passage retrieval.</p><p>Detailed per-dataset model×strategy breakdowns are provided in Appendix C.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Parse errors.</head><p>Parse error rates (outputs unmappable to valid labels) vary substantially: Nemotron-9B produces 16.4% unparseable outputs on average (reaching 29.8% on CON-TRACTNLI), explaining much of its poor performance, while GPT-4o-mini and Qwen2.5-7B achieve near-zero rates. Full breakdowns are in Appendix D.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.6">Comparison to Published Baselines</head><p>Our best prompted results remain below published fine-tuned baselines: Legal-BERT achieves 75.3% on CASEHOLD with fine-tuning <ref type="bibr" target="#b7">(Chalkidis et al., 2020)</ref> vs. our 71.2% (Qwen3-A3B few-shot); SaulLM-7B reaches 83.4% on CONTRACTNLI <ref type="bibr">(Colombo et al., 2024a)</ref> vs. our 79.9% (Haiku CoT); and fine-tuned LEXGLUE models achieve macro-F1 above 60% on ECTHR <ref type="bibr" target="#b8">(Chalkidis et al., 2022)</ref> vs. our 11.9% subset accuracy. For the two classification tasks, these gaps of 3.5-4.1 pp quantify the cost of prompting-only evaluation relative to domain-adapted fine-tuning.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Conclusion</head><p>We presented a systematic evaluation of nine language models across three legal reasoning tasks using five prompting strategies, comprising 405 experiments at a total cost of $62.</p><p>Our central finding is that open-weight small models can match commercial APIs on legal reasoning: Qwen3-A3B (3B active parameters) matches GPT-4o-mini in mean accuracy (46.5% vs. 47.2%) and surpasses it on CASEHOLD with few-shot prompting (71.2% vs. 67.9%), demonstrating that architectural efficiency can substitute for raw parameter count. Moreover, prompting strategy effectiveness is strongly task-dependent: chain-of-thought helps contract entailment (+8.5 pp) but hurts legal holding identification (-16.0 pp) and multi-label classification (-3.8 pp). Few-shot prompting emerges as the most consistently effective strategy. We also find that architecture and training quality matter more than scale: a 9B dense model (Nemotron) performs worst overall while a 3B-active MoE model outperforms all dense models up to 8B, and BM25 and dense retrieval yield near-identical results (0.3 pp mean difference), suggesting the bottleneck lies in the LLM's utilization of retrieved context rather than retrieval quality.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Practical guidance.</head><p>For practitioners, we recommend: (1) Qwen3-A3B as the best costperformance option, matching commercial APIs at open-source inference costs; (2) few-shot prompting as the default strategy, with CoT reserved for entailment tasks;</p><p>(3) BM25 for RAG, as it matches dense retrieval without requiring an embedding model or vector database; and (4) prioritizing well-trained 3-8B models over larger but poorly calibrated alternatives.</p><p>Future Work. Several directions merit investigation. Comparing prompted generalpurpose models against fine-tuned and domain-adapted alternatives (e.g., SaulLM; <ref type="bibr">Colombo et al. 2024a</ref>) would clarify when fine-tuning is worth the additional investment. Expanding to additional legal tasks, including statutory reasoning <ref type="bibr" target="#b3">(Blair-Stanek et al., 2023)</ref>, legal summarization, and judgment prediction, would test generalizability, as would multilingual evaluation using LEXTREME <ref type="bibr" target="#b26">(Niklaus et al., 2023)</ref> to assess whether our findings transfer across legal systems and languages. Evaluating models with longer context windows on full-length legal documents (rather than our 8K-truncated inputs) may also reveal different model rankings, particularly for ECTHR cases that average 4.5K tokens. Taken together, our results show that careful model and strategy selection enables open-weight small models to approach commercial API performance on legal reasoning tasks at a fraction of the cost.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>Prompting-only scope. We evaluate only prompting-based approaches without finetuning; parameter-efficient methods such as LoRA <ref type="bibr">(Hu et al., 2022)</ref> substantially outperform prompted models on legal benchmarks <ref type="bibr">(Colombo et al., 2024a)</ref>, so our results represent a lower bound. We also use a single prompt template per strategy without per-model optimization <ref type="bibr">(Kojima et al., 2022)</ref>.</p><p>Limited scope. Our three English-language benchmarks cover contract law (US), case law (US), and human rights (European) but cannot represent all legal reasoning types. We do not evaluate generative tasks (summarization, drafting), non-English jurisdictions, or civil law systems. The ECTHR subset of 225 samples also limits statistical power on that benchmark.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Data contamination.</head><p>We cannot rule out overlap between evaluation data and model training corpora, particularly for CASEHOLD (public judicial opinions) and CONTRACTNLI (SEC filings). Contamination detection is infeasible for closed-weight API models where training data composition is undisclosed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Reproducibility constraints.</head><p>All models are evaluated via cloud API endpoints, introducing dependence on provider-specific serving configurations (quantization, batching) that may differ from local deployments. We use greedy decoding (temperature = 0) and three data-sampling seeds, but API providers may update model weights without notice. We release our evaluation harness to facilitate replication.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Ethics Statement</head><p>Data. We use three publicly available research datasets: CONTRACTNLI <ref type="bibr" target="#b21">(Koreeda &amp; Manning, 2021)</ref>, CASEHOLD <ref type="bibr" target="#b36">(Zheng et al., 2021)</ref>, and ECTHR <ref type="bibr" target="#b6">(Chalkidis et al., 2019)</ref>, derived from published legal documents (SEC filings, judicial opinions, and court rulings, respectively). These datasets do not contain private personal information, and their use for research purposes is consistent with their intended distribution.</p><p>Cost transparency and accessibility. The total computational cost of our 405 experiments was US$61.88, processed entirely through commercial cloud APIs without dedicated GPU infrastructure. We report detailed per-model and per-provider cost breakdowns to enable other researchers to estimate budgets for similar studies. However, we acknowledge that API-based evaluation creates a dependency on commercial providers, which may present access barriers for researchers in resource-constrained settings or regions with limited API availability. The cost disparity across providers (e.g., $0.81 total for Gemma-3n-E4B vs. $13.43 for Claude 3.5 Haiku) also means that model selection in practice may be influenced by budget constraints rather than purely by task performance. Because we conducted all experiments via cloud APIs with no model training, the direct environmental footprint is limited to inference-time energy consumption.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Intended use.</head><p>We intend this study to inform the NLP and legal AI communities about the capabilities of small language models on legal reasoning tasks. By demonstrating that sub-10B models can approach commercial API-level performance on structured legal tasks, we hope to support efforts toward more accessible and cost-efficient legal NLP tools. Our results should not be interpreted as endorsements of any model for deployment in legal practice. Legal applications of language models carry significant risks, including potential for incorrect legal analysis, hallucinated citations, and encoded biases, and require careful human oversight by qualified legal professionals.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Bias considerations.</head><p>Language models may encode biases present in their training data, including biases related to jurisdiction, legal tradition, socioeconomic factors, and protected characteristics. The ECTHR dataset, which concerns human rights violations, is particularly sensitive in this regard. We evaluate models on classification accuracy but do not audit for systematic biases in model outputs across demographic or jurisdictional dimensions, which we leave as important future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>LLM Disclosure</head><p>Language model assistance was used during the drafting and editing process; all content, analysis, and experimental results have been verified for accuracy by the authors. The experimental infrastructure, data collection, and statistical analysis were designed and executed by the authors.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Reproducibility Statement</head><p>All experiments use cloud inference APIs with greedy decoding (temperature = 0) and specific model identifiers listed in Table <ref type="table" target="#tab_1">2</ref>. Each configuration is evaluated with three random seeds (42, 123, 456) controlling stratified data sampling, with 95% bootstrap confidence intervals (10,000 resamples). Prompt templates are in Appendix B. Our evaluation harness and analysis scripts will be released upon publication. The total cost of US$62 (Appendix A) makes full replication accessible. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Prompting Strategy Templates</head><p>Figure <ref type="figure" target="#fig_1">1</ref> provides a visual overview of the five prompting strategies evaluated in this study. Each strategy augments the base prompt with different context components before sending it to the model. The direct strategy serves as the baseline, while the remaining strategies add reasoning scaffolds (CoT), in-context examples (few-shot), or retrieved passages (BM25 and dense RAG).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Five Prompting Strategies</head><p>Each strategy augments the base prompt with different context before sending to the LLM</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Direct (Zero-shot)</head><p>128 max output tokens Legal Text Question </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>FollowingWei et al. (2022), we augment the direct prompt with an explicit reasoning scaffold: "Think through this step by step: (1) identify key legal concepts, (2) analyze their relation to the question, (3) consider relevant principles, (</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: Overview of the five prompting strategies. Each row shows the prompt components assembled for a given strategy. All strategies share the core components (legal text, question, format instruction) but differ in the additional context provided. Output token budgets vary by strategy: 128 tokens (direct, few-shot), 256 tokens (RAG), and 512 tokens (CoT).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Comparison with closely related work. † Includes both BM25 and dense retrieval.</figDesc><table><row><cell>Study</cell><cell cols="5">Models Tasks Strat. RAG Seeds</cell></row><row><cell>Chalkidis (2023)</cell><cell>1</cell><cell>7</cell><cell>1</cell><cell>×</cell><cell>1</cell></row><row><cell>Guha et al. (2023)</cell><cell>20</cell><cell>162</cell><cell>1</cell><cell>×</cell><cell>1</cell></row><row><cell>Arvin (2025)</cell><cell>8</cell><cell>1</cell><cell>1</cell><cell>×</cell><cell>1</cell></row><row><cell>Pecher et al. (2025)</cell><cell>6+</cell><cell>4+</cell><cell>2</cell><cell>×</cell><cell>3+</cell></row><row><cell>Ours</cell><cell>9</cell><cell>3</cell><cell>5  †</cell><cell>✓</cell><cell>3</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Models evaluated in our study, spanning 3B-9B parameters for open-weight models and two commercial API services. All models are instruction-tuned variants accessed via cloud APIs. All context windows are capped at 8,192 tokens in our experiments. eff Gemma-3n-E4B uses net-efficient architecture with 4B effective parameters. a Qwen3-A3B is a Mixture-of-Experts model activating 3B of 30B total parameters per token.</figDesc><table><row><cell>Dataset</cell><cell>Task Type</cell><cell>Labels</cell><cell>N</cell><cell cols="2">Juris. Chance</cell></row><row><cell cols="2">CONTRACTNLI NLI</cell><cell>3</cell><cell>500</cell><cell>US</cell><cell>33.3%</cell></row><row><cell>CASEHOLD</cell><cell>MC (5-way)</cell><cell>5</cell><cell>500</cell><cell>US</cell><cell>20.0%</cell></row><row><cell>ECTHR Task A</cell><cell>Multi-label</cell><cell cols="2">11 arts. 225</cell><cell>EU</cell><cell>varies</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>Mean accuracy across 3 datasets and 3 seeds (9 values per cell). Models sorted by mean accuracy. Best per-strategy value in bold, second-best underlined. * 3B active parameters (MoE). † 4B effective parameters. Dashed line separates models above and below the 0.35 threshold. retrieval comparison (9 models × 3 datasets × 3 seeds). We conduct all inference using cloud inference APIs (Together AI, OpenAI, Anthropic) without dedicated GPU infrastructure, at a total cost of US$62, totaling approximately 165,375 API calls. We set maximum generation length per strategy: 128 tokens (direct, few-shot), 256 tokens (RAG), and 512 tokens (CoT).</figDesc><table><row><cell>Model</cell><cell cols="7">Params Direct Few-Shot CoT RAG BM25 RAG Dense Mean</cell></row><row><cell>GPT-4o-mini Qwen3-A3B</cell><cell>API 3B  *</cell><cell>.498 .503</cell><cell>.499 .521</cell><cell>.425 .393</cell><cell>.471 .453</cell><cell>.470 .454</cell><cell>.472 .465</cell></row><row><cell>Qwen2.5-7B</cell><cell>7B</cell><cell>.452</cell><cell>.468</cell><cell>.325</cell><cell>.445</cell><cell>.440</cell><cell>.426</cell></row><row><cell>Mistral-7B-v0.3</cell><cell>7B</cell><cell>.447</cell><cell>.440</cell><cell>.336</cell><cell>.427</cell><cell>.411</cell><cell>.412</cell></row><row><cell>Llama-3.1-8B</cell><cell>8B</cell><cell>.439</cell><cell>.425</cell><cell>.366</cell><cell>.381</cell><cell>.381</cell><cell>.398</cell></row><row><cell>Gemma-3n-E4B</cell><cell>4B  †</cell><cell>.374</cell><cell>.440</cell><cell>.316</cell><cell>.363</cell><cell>.357</cell><cell>.370</cell></row><row><cell cols="2">Claude 3.5 Haiku API</cell><cell>.358</cell><cell>.339</cell><cell>.445</cell><cell>.313</cell><cell>.308</cell><cell>.353</cell></row><row><cell>Llama-3.2-3B</cell><cell>3B</cell><cell>.287</cell><cell>.303</cell><cell>.272</cell><cell>.300</cell><cell>.300</cell><cell>.292</cell></row><row><cell>Nemotron-9B</cell><cell>9B</cell><cell>.111</cell><cell>.139</cell><cell>.251</cell><cell>.189</cell><cell>.197</cell><cell>.177</cell></row></table><note><p>For key pairwise comparisons, we use the paired bootstrap test<ref type="bibr" target="#b2">(Berg-Kirkpatrick et al., 2012)</ref> </p><p>and McNemar's test with Bonferroni correction. We report effect sizes as Cohen's d.</p><p>Experimental scale.</p><p>The full evaluation comprises 405 experiments: 324 in the main evaluation (9 models × 4 strategies × 3 datasets × 3 seeds) and 81 in the dense RAG</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 5 :</head><label>5</label><figDesc>Accuracy by model and dataset, averaged across 5 strategies and 3 seeds (15 values per cell). 95% bootstrap CIs in brackets (pooling all predictions per model-dataset combination). Best in bold, second-best underlined.</figDesc><table><row><cell>Model</cell><cell cols="5">Params CONTRACTNLI CASEHOLD</cell><cell>ECTHR</cell><cell>Mean</cell></row><row><cell>GPT-4o-mini Qwen3-A3B</cell><cell>API 3B  *</cell><cell cols="2">.766 [.756, .776] .775 [.765, .784]</cell><cell cols="2">.622 [.611, .633] .029 [.024, .035] .558 [.548, .569] .063 [.055, .071]</cell><cell>.472 .465</cell></row><row><cell>Qwen2.5-7B</cell><cell>7B</cell><cell cols="2">.683 [.672, .693]</cell><cell cols="2">.544 [.533, .555] .051 [.044, .059]</cell><cell>.426</cell></row><row><cell>Mistral-7B</cell><cell>7B</cell><cell cols="2">.686 [.676, .697]</cell><cell cols="2">.524 [.513, .535] .027 [.021, .032]</cell><cell>.412</cell></row><row><cell>Llama-3.1-8B</cell><cell>8B</cell><cell cols="2">.578 [.567, .589]</cell><cell cols="2">.578 [.566, .589] .039 [.033, .046]</cell><cell>.398</cell></row><row><cell>Gemma-3n-E4B</cell><cell>4B  †</cell><cell cols="2">.669 [.658, .680]</cell><cell cols="2">.411 [.400, .422] .029 [.024, .035]</cell><cell>.370</cell></row><row><cell cols="2">Claude 3.5 Haiku API</cell><cell cols="2">.672 [.664, .690]</cell><cell cols="2">.344 [.336, .385] .042 [.035, .050]</cell><cell>.353</cell></row><row><cell>Llama-3.2-3B</cell><cell>3B</cell><cell cols="2">.409 [.398, .420]</cell><cell cols="2">.451 [.439, .462] .017 [.013, .022]</cell><cell>.292</cell></row><row><cell>Nemotron-9B</cell><cell>9B</cell><cell cols="2">.305 [.294, .315]</cell><cell cols="2">.204 [.195, .213] .023 [.019, .028]</cell><cell>.177</cell></row><row><cell></cell><cell>Strategy</cell><cell cols="4">CNLI CH ECTHR Mean</cell></row><row><cell></cell><cell>Direct</cell><cell>.570</cell><cell>.537</cell><cell>.049</cell><cell>.385</cell></row><row><cell></cell><cell>Few-Shot</cell><cell>.608</cell><cell>.532</cell><cell>.051</cell><cell>.397</cell></row><row><cell></cell><cell>CoT</cell><cell>.655</cell><cell>.377</cell><cell>.011</cell><cell>.348</cell></row><row><cell></cell><cell>RAG BM25</cell><cell>.627</cell><cell>.456</cell><cell>.031</cell><cell>.371</cell></row><row><cell></cell><cell>RAG Dense</cell><cell>.619</cell><cell>.450</cell><cell>.036</cell><cell>.369</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 8 :</head><label>8</label><figDesc>Per-model inference cost and latency across all 405 experiments (324 main + 81 ablation). Median and P95 latencies are averaged across all configurations per model. Models sorted by total cost.</figDesc><table><row><cell>Model</cell><cell>Provider</cell><cell cols="2">Cost Med.</cell><cell>P95</cell></row><row><cell></cell><cell></cell><cell>(USD)</cell><cell>Lat.</cell><cell>Lat.</cell></row><row><cell>Haiku 3.5</cell><cell cols="2">Anthropic $13.43</cell><cell cols="2">4.49s 12.85s</cell></row><row><cell>Qwen2.5-7B</cell><cell cols="2">Together $11.05</cell><cell>1.98s</cell><cell>5.52s</cell></row><row><cell>Qwen3-A3B</cell><cell>Together</cell><cell>$9.56</cell><cell>2.10s</cell><cell>4.32s</cell></row><row><cell>Mistral-7B</cell><cell>Together</cell><cell>$9.35</cell><cell>2.26s</cell><cell>3.83s</cell></row><row><cell>Llama-3.1-8B</cell><cell>Together</cell><cell>$6.51</cell><cell>1.08s</cell><cell>1.68s</cell></row><row><cell>GPT-4o-mini</cell><cell>OpenAI</cell><cell>$5.84</cell><cell>2.78s</cell><cell>6.59s</cell></row><row><cell>Nemotron-9B</cell><cell>Together</cell><cell>$3.20</cell><cell>2.60s</cell><cell>3.28s</cell></row><row><cell>Llama-3.2-3B</cell><cell>Together</cell><cell>$2.13</cell><cell>3.10s</cell><cell>8.61s</cell></row><row><cell>Gemma-3n-E4B</cell><cell>Together</cell><cell>$0.81</cell><cell>5.46s</cell><cell>9.99s</cell></row><row><cell>Total</cell><cell></cell><cell>$61.88</cell><cell></cell><cell></cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Code and experimental results will be released upon publication. We note concurrent work on test-time scaling for legal reasoning(Hu et al.,  </p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_1"><p>2025) and legal RAG evaluation<ref type="bibr" target="#b28">(Park et al., 2025)</ref>, which examine complementary aspects of LLM-based legal reasoning.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_2"><p>https://www.together.ai</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Experimental Infrastructure and Cost</head><p>Table <ref type="table">8</ref> provides detailed per-model inference cost and latency breakdowns for all 405 experiments across the three API providers.</p><p>All models are accessed via cloud API endpoints: Together AI 2 serves the seven openweight models, the OpenAI API serves GPT-4o-mini, and the Anthropic API serves Claude 3.5 Haiku. The total cost of US$61.88 covers approximately 165,375 individual API calls processing 314.9M input tokens and generating 26.7M output tokens. Together AI accounts for 56% of the total cost ($34.62 for 315 experiments), followed by Anthropic ($13.43 for 45 experiments) and OpenAI ($5.84 for 45 experiments).</p><p>We use separate thread pools per API provider to maximize throughput while respecting rate limits: 29 concurrent threads for Together AI, 15 for OpenAI, and 3 for Anthropic. The execution framework is resume-safe, skipping completed experiments based on output file existence, which proved essential when Anthropic credit depletion required re-running 23 Haiku experiments with a fresh API key.</p><p>Dense retrieval embeddings are computed using the all-MiniLM-L6-v2 sentencetransformer model and cached to disk, adding negligible cost to the retrieval ablation experiments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Detailed Per-Dataset Results</head><p>Tables 9-11 provide the full model×strategy accuracy for each dataset. Model names are abbreviated; see Table <ref type="table">2</ref>  Table 11: ECTHR subset accuracy (mean over 3 seeds, n=225 per experiment). Best in bold, second-best underlined. Haiku few-shot achieves 11.9%, the only configuration exceeding 10%.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Parse Error Analysis</head><p>Table <ref type="table" target="#tab_8">12</ref> reports the proportion of model outputs that could not be mapped to valid answer labels.</p><p>Nemotron-9B exhibits the highest parse error rates (16.4% overall, reaching 29.8% on CONTRACTNLI), explaining much of its poor performance. Haiku shows elevated CON-TRACTNLI parse errors (13.2%). GPT-4o-mini and Qwen2.5-7B achieve near-zero parse error rates across all conditions, indicating strong instruction-following capabilities. </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 9 :</head><label>9</label><figDesc>for full names.CONTRACTNLI accuracy (mean over 3 seeds). Dir = Direct, FS = Few-Shot, R B = RAG BM25 , R D = RAG Dense . Best in bold, second-best underlined.</figDesc><table><row><cell>Model</cell><cell>Dir FS CoT R B R D</cell></row><row><cell>GPT-4o-mini</cell><cell>.761 .791 .771 .754 .755</cell></row><row><cell>Qwen3-A3B</cell><cell>.759 .767 .776 .787 .785</cell></row><row><cell>Haiku</cell><cell>.657 .618 .799 .638 .645</cell></row><row><cell>Mistral-7B</cell><cell>.675 .678 .659 .723 .696</cell></row><row><cell>Qwen2.5-7B</cell><cell>.657 .697 .680 .688 .691</cell></row><row><cell cols="2">Gemma-3n-E4B .605 .719 .687 .678 .655</cell></row><row><cell>Llama-3.1-8B</cell><cell>.641 .608 .544 .558 .539</cell></row><row><cell>Llama-3.2-3B</cell><cell>.273 .421 .432 .474 .447</cell></row><row><cell>Nemotron</cell><cell>.101 .175 .544 .343 .360</cell></row><row><cell>Model</cell><cell>Dir FS CoT R B R D</cell></row><row><cell>Qwen3-A3B</cell><cell>.692 .712 .373 .498 .513</cell></row><row><cell>GPT-4o-mini</cell><cell>.681 .679 .499 .634 .615</cell></row><row><cell>Qwen2.5-7B</cell><cell>.649 .649 .277 .583 .563</cell></row><row><cell>Mistral-7B</cell><cell>.606 .619 .342 .540 .511</cell></row><row><cell>Llama-3.1-8B</cell><cell>.618 .595 .535 .561 .579</cell></row><row><cell>Llama-3.2-3B</cell><cell>.577 .482 .371 .407 .415</cell></row><row><cell>Haiku</cell><cell>.343 .281 .537 .285 .275</cell></row><row><cell cols="2">Gemma-3n-E4B .464 .575 .261 .381 .374</cell></row><row><cell>Nemotron</cell><cell>.203 .199 .201 .211 .205</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 10 :</head><label>10</label><figDesc>CASEHOLD accuracy (mean over 3 seeds). Best in bold, second-best underlined. Note the consistent CoT degradation across models, with Haiku as the sole exception.</figDesc><table><row><cell>Model</cell><cell>Dir FS CoT R B R D</cell></row><row><cell>Haiku</cell><cell>.073 .119 .000 .016 .004</cell></row><row><cell>Qwen3-A3B</cell><cell>.059 .085 .031 .074 .064</cell></row><row><cell>Llama-3.1-8B</cell><cell>.058 .073 .018 .024 .024</cell></row><row><cell>Qwen2.5-7B</cell><cell>.050 .059 .019 .062 .065</cell></row><row><cell>Mistral-7B</cell><cell>.061 .022 .006 .019 .025</cell></row><row><cell cols="2">Gemma-3n-E4B .052 .025 .000 .028 .042</cell></row><row><cell>GPT-4o-mini</cell><cell>.050 .028 .004 .024 .039</cell></row><row><cell>Nemotron</cell><cell>.028 .042 .007 .013 .027</cell></row><row><cell>Llama-3.2-3B</cell><cell>.010 .006 .013 .019 .037</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 12 :</head><label>12</label><figDesc>Mean parse error rate by model and dataset (proportion of unparseable outputs). Worst (highest) per column in bold.</figDesc><table><row><cell>Model</cell><cell cols="4">CNLI CH ECTHR Mean</cell></row><row><cell>GPT-4o-mini</cell><cell>.000</cell><cell>.000</cell><cell>.001</cell><cell>.000</cell></row><row><cell>Qwen2.5-7B</cell><cell>.000</cell><cell>.000</cell><cell>.001</cell><cell>.000</cell></row><row><cell>Mistral-7B</cell><cell>.003</cell><cell>.000</cell><cell>.002</cell><cell>.002</cell></row><row><cell>Llama-3.1-8B</cell><cell>.003</cell><cell>.000</cell><cell>.007</cell><cell>.003</cell></row><row><cell>Llama-3.2-3B</cell><cell>.001</cell><cell>.002</cell><cell>.010</cell><cell>.004</cell></row><row><cell>Qwen3-A3B</cell><cell>.001</cell><cell>.004</cell><cell>.035</cell><cell>.013</cell></row><row><cell>Gemma-3n-E4B</cell><cell>.001</cell><cell>.005</cell><cell>.079</cell><cell>.028</cell></row><row><cell>Haiku</cell><cell>.132</cell><cell>.006</cell><cell>.038</cell><cell>.059</cell></row><row><cell>Nemotron</cell><cell>.298  †</cell><cell>.004</cell><cell>.189  †</cell><cell>.164  †</cell></row></table><note><p>† Rates exceeding 10%.</p></note></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Claude 3.5 Haiku model card</title>
+		<author>
+			<persName><surname>Anthropic</surname></persName>
+		</author>
+		<ptr target="https://www.anthropic.com/news/claude-3-5-haiku" />
+	</analytic>
+	<monogr>
+		<title level="m">Anthropic Model Card</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Identifying legal holdings with LLMs: A systematic study of performance, scale, and memorization</title>
+		<author>
+			<persName><forename type="first">Chuck</forename><surname>Arvin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Twenty-first International Conference on Artificial Intelligence and Law (ICAIL)</title>
+		<meeting>the Twenty-first International Conference on Artificial Intelligence and Law (ICAIL)</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">An empirical investigation of statistical significance in NLP</title>
+		<author>
+			<persName><forename type="first">Taylor</forename><surname>Berg-Kirkpatrick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Burkett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Klein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2012 Joint Conference on Empirical Methods in Natural Language Processing and Computational Natural Language Learning</title>
+		<meeting>the 2012 Joint Conference on Empirical Methods in Natural Language Processing and Computational Natural Language Learning<address><addrLine>Jeju Island, Korea</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2012-07">July 2012</date>
+			<biblScope unit="page" from="995" to="1005" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Can GPT-3 perform statutory reasoning?</title>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Blair-Stanek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nils</forename><surname>Holzenberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Van Durme</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Nineteenth International Conference on Artificial Intelligence and Law (ICAIL)</title>
+		<meeting>the Nineteenth International Conference on Artificial Intelligence and Law (ICAIL)</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Language models are few-shot learners</title>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Brown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Mann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nick</forename><surname>Ryder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Melanie</forename><surname>Subbiah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jared</forename><forename type="middle">D</forename><surname>Kaplan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prafulla</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arvind</forename><surname>Neelakantan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pranav</forename><surname>Shyam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Girish</forename><surname>Sastry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanda</forename><surname>Askell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems 33 (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">ChatGPT may pass the bar exam soon, but has a long way to go for the LexGLUE benchmark</title>
+		<author>
+			<persName><forename type="first">Ilias</forename><surname>Chalkidis</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2304.12202</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Neural legal judgment prediction in English</title>
+		<author>
+			<persName><forename type="first">Ilias</forename><surname>Chalkidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Androutsopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikolaos</forename><surname>Aletras</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 57th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="4317" to="4323" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Prodromos Malakasiotis, Nikolaos Aletras, and Ion Androutsopoulos</title>
+		<author>
+			<persName><forename type="first">Ilias</forename><surname>Chalkidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manos</forename><surname>Fergadiotis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2020</title>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="2898" to="2904" />
+		</imprint>
+	</monogr>
+	<note>LEGAL-BERT: The muppets straight out of law school</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">LexGLUE: A benchmark dataset for legal language understanding in English</title>
+		<author>
+			<persName><forename type="first">Ilias</forename><surname>Chalkidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhik</forename><surname>Jana</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dirk</forename><surname>Hartung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Bommarito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Androutsopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">Martin</forename><surname>Katz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikolaos</forename><surname>Aletras</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 60th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="4310" to="4330" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">ChatGPT goes to law school</title>
+		<author>
+			<persName><forename type="first">Jonathan</forename><forename type="middle">H</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kristin</forename><forename type="middle">E</forename><surname>Hickman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amy</forename><surname>Monahan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Schwarcz</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Legal Education</title>
+		<imprint>
+			<biblScope unit="volume">71</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="387" to="400" />
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<author>
+			<persName><forename type="first">Pierre</forename><surname>Colombo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pessoa</forename><surname>Telmo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Malik</forename><surname>Pires</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dominic</forename><surname>Boudiaf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Culver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Caio</forename><surname>Melo</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Corro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">T</forename><surname>Andre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabrizio</forename><surname>Martins</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Esposito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sofia</forename><surname>Vera L Úcia Raposo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Morgado</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Desa</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2403.03883</idno>
+		<title level="m">SaulLM-7B: A pioneering large language model for law</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">SaulLM-54B &amp; SaulLM-141B: Scaling up domain adaptation for the legal domain</title>
+		<author>
+			<persName><forename type="first">Pierre</forename><surname>Colombo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Large legal fictions: Profiling legal hallucinations in large language models</title>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Dahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Varun</forename><surname>Magesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mirac</forename><surname>Suzgun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">E</forename><surname>Ho</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Legal Analysis</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="64" to="93" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">LawBench: Benchmarking legal knowledge of large language models</title>
+		<author>
+			<persName><forename type="first">Zhiwei</forename><surname>Fei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoyu</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dawei</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fengzhe</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuo</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Songyang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zongwen</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jidong</forename><surname>Ge</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2024 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<author>
+			<persName><forename type="first">Gemma</forename><surname>Team</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Google</forename><surname>Deepmind</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2503.19786</idno>
+		<ptr target="https://ai.google.dev/gemma/docs/gemma-3n" />
+		<title level="m">Gemma 3 technical report</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">LegalBench: A collaboratively built benchmark for measuring legal reasoning in large language models</title>
+		<author>
+			<persName><forename type="first">Neel</forename><surname>Guha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Nyarko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">E</forename><surname>Ho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Re</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Chilton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Datasets and Benchmarks Track</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelong</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<biblScope unit="page">2022</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Evaluating test-time scaling LLMs for legal reasoning: OpenAI o1, DeepSeek-R1, and beyond</title>
+		<author>
+			<persName><forename type="first">Yinghao</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaoyao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leilei</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kun</forename><surname>Kuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Wu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2025</title>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="13759" to="13781" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Albert</forename><forename type="middle">Q</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Sablayrolles</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arthur</forename><surname>Mensch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Bamford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devendra</forename><surname>Singh Chaplot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>De Las Casas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Bressand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gianna</forename><surname>Lengyel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Lample</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lucile</forename><surname>Saulnier</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2310.06825</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Mistral 7B. arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">GPT-4 passes the bar exam</title>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Daniel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><forename type="middle">James</forename><surname>Katz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shang</forename><surname>Bommarito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pablo</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Arredondo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Philosophical Transactions of the Royal Society A</title>
+		<imprint>
+			<biblScope unit="volume">382</biblScope>
+			<biblScope unit="page">20230254</biblScope>
+			<date type="published" when="2024">2270. 2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Large language models are zero-shot reasoners</title>
+		<author>
+			<persName><forename type="first">Takeshi</forename><surname>Kojima</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shane</forename><surname>Shixiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Machel</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yutaka</forename><surname>Reid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yusuke</forename><surname>Matsuo</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Iwasawa</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page">2022</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">ContractNLI: A dataset for document-level natural language inference for contracts</title>
+		<author>
+			<persName><forename type="first">Yuta</forename><surname>Koreeda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2021</title>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="1907" to="1919" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Retrieval-augmented generation for knowledge-intensive NLP tasks</title>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ethan</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aleksandra</forename><surname>Piktus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabio</forename><surname>Petroni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladimir</forename><surname>Karpukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Naman</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Heinrich K Üttler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen-Tau</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Yih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Rocktäschel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Douwe</forename><surname>Riedel</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kiela</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">Llama</forename><surname>Team</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">I</forename><surname>Meta</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2407.21783</idno>
+		<title level="m">The Llama 3 herd of models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Hallucination-free? Assessing the reliability of leading AI legal research tools</title>
+		<author>
+			<persName><forename type="first">Varun</forename><surname>Magesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Faiz</forename><surname>Surani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Dahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mirac</forename><surname>Suzgun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">E</forename><surname>Ho</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Empirical Legal Studies</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="page" from="216" to="242" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Compact language models via pruning and knowledge distillation</title>
+		<author>
+			<persName><surname>Saurav Muralidharan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Turuvekere</forename><surname>Sharath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raviraj</forename><surname>Sreenivas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marcin</forename><surname>Joshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mostofa</forename><surname>Chochowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Patwary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bryan</forename><surname>Shoeybi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jan</forename><surname>Catanzaro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pavlo</forename><surname>Kautz</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Molchanov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">LEXTREME: A multi-lingual and multi-task benchmark for the legal domain</title>
+		<author>
+			<persName><forename type="first">Joel</forename><surname>Niklaus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Veton</forename><surname>Matoshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pooja</forename><surname>Rani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Galassi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Stuermer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilias</forename><surname>Chalkidis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2023</title>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">GPT-4o system card</title>
+		<idno type="arXiv">arXiv:2410.21276</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+		<respStmt>
+			<orgName>OpenAI</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">LRAGE: Legal retrieval augmented generation evaluation tool</title>
+		<author>
+			<persName><forename type="first">Minhu</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongseok</forename><surname>Oh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eunkyung</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wonseok</forename><surname>Hwang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2504.01840</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Comparing specialised small and general large language models on text classification: 100 labelled samples to achieve break-even performance</title>
+		<author>
+			<persName><forename type="first">Branislav</forename><surname>Pecher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ivan</forename><surname>Srba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maria</forename><surname>Bielikova</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2025 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<title level="m" type="main">LegalBench-RAG: A benchmark for retrievalaugmented generation in the legal domain</title>
+		<author>
+			<persName><forename type="first">Nicholas</forename><surname>Pipitone</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ghita</forename><surname>Houir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alami</forename></persName>
+		</author>
+		<idno type="arXiv">arXiv:2408.10343</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Nils Reimers and Iryna Gurevych. Sentence-BERT: Sentence embeddings using Siamese BERT-networks</title>
+		<author>
+			<persName><forename type="first">Qwen</forename><surname>Team</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.09388</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)</title>
+		<meeting>the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)<address><addrLine>Hong Kong, China</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2025. November 2019</date>
+			<biblScope unit="page" from="3982" to="3992" />
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+	<note>Qwen3 technical report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">The probabilistic relevance framework: BM25 and beyond</title>
+		<author>
+			<persName><forename type="first">Stephen</forename><surname>Robertson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hugo</forename><surname>Zaragoza</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Foundations and Trends in Information Retrieval</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="333" to="389" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">Zayne</forename><surname>Sprague</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Juan</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>Rodriguez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongwei</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manya</forename><surname>Wadhwa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prasann</forename><surname>Singhal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xi</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyle</forename><surname>Mahowald</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Greg</forename><surname>Durrett</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2409.12183</idno>
+		<title level="m">To CoT or not to CoT? Chain-of-thought helps mainly on math and symbolic reasoning</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Chain-of-thought prompting elicits reasoning in large language models</title>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuezhi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dale</forename><surname>Schuurmans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maarten</forename><surname>Bosma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Ichter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ed</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quoc</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Denny</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page">2022</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<author>
+			<persName><forename type="first">An</forename><surname>Yang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2412.15115</idno>
+		<title level="m">Qwen2.5 technical report</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">When does pretraining help? Assessing self-supervised learning for law and the CaseHOLD dataset of 53,000+ legal holdings</title>
+		<author>
+			<persName><forename type="first">Lucia</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neel</forename><surname>Guha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brandon</forename><forename type="middle">R</forename><surname>Anderson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Henderson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">E</forename><surname>Ho</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Eighteenth International Conference on Artificial Intelligence and Law (ICAIL)</title>
+		<meeting>the Eighteenth International Conference on Artificial Intelligence and Law (ICAIL)</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="159" to="168" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,1410 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">DecideSQL: Probabilistic Semantic Query Processing with Decision Models</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-12-01">1 Dec 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Oktie</forename><surname>Hassanzadeh</surname></persName>
+							<email>hassanzadeh@us.ibm.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">IBM</orgName>
+								<address>
+									<country key="US">USA</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Long</forename><surname>Vu</surname></persName>
+							<email>lhvu@us.ibm.com</email>
+							<affiliation key="aff1">
+								<orgName type="institution">IBM</orgName>
+								<address>
+									<country key="US">USA</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Dharmashankar</forename><surname>Subramanian</surname></persName>
+							<affiliation key="aff2">
+								<orgName type="institution">IBM</orgName>
+								<address>
+									<country key="US">USA</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">DecideSQL: Probabilistic Semantic Query Processing with Decision Models</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-12-01">1 Dec 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">B942B7A9D3869F44AE9FEA9CC5FCBD0A</idno>
+					<idno type="arXiv">arXiv:2612.00962v1[cs.DB]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:56+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>semantic query processing</term>
+					<term>decision models</term>
+					<term>probabilistic databases</term>
+					<term>lineage</term>
+					<term>calibration</term>
+					<term>large language models</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Semantic query engines let SQL filter and aggregate rows by what their text says, by prompting a large language model (LLM) for every row they read. Most return the rows the model accepts without a probability for each answer, and those that bound their errors do so relative to an LLM or to labels collected for one query, not to a reading of the text that the user chooses. Decision models, small models that return the probability of a yes instead of generating text, make per-answer probabilities cheap, and probabilistic databases have long known how to query such probabilities. We present DecideSQL, a semantic query engine on DuckDB that treats a natural-language predicate as a probabilistic relation whose probabilities a model supplies on demand. A decision store keys every decision by its decider, question and text, so a stored decision is not requested again, and Explain counts the decisions a query needs before any model is called. Calibration maps turn a model's scores into the probability that a reference of the user's choice says yes, where the reference can be the labels that came with the data or what the text says. References are stored like deciders, so one SQL query yields both an answer and the reference's answer. Answer probabilities are SQL aggregates that implement the independent project of safe plans, and for the benchmark's queries a label planner follows each answer's lineage to the decisions whose labels would most reduce its expected error. DecideSQL is an open-source Python package with a web interface, and it served as the testbed of an experimental study of decision models. On that study's benchmark, it answers every query from its store in tens of milliseconds on a laptop, and Explain predicts exactly the decisions of every query that carries probabilities to its answers.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Semantic query engines such as LOTUS <ref type="bibr" target="#b32">[33]</ref>, Palimpzest <ref type="bibr" target="#b25">[26]</ref>, Do-cETL <ref type="bibr" target="#b42">[43]</ref> and FlockMTL <ref type="bibr" target="#b8">[9]</ref>, and the AI functions of cloud data warehouses <ref type="bibr" target="#b10">[11,</ref><ref type="bibr" target="#b24">25]</ref>, let a query ask what only a reader of the data can answer. Does this complaint report a crash? Is this review positive? The engine evaluates such a predicate by prompting a large language model (LLM) for each row it reads and keeps the rows on which the model says yes. What the user usually gets back is a set of rows with no probability attached, because the LLM's yes is final. Where an engine bounds its errors, the bound is relative to an LLM oracle or to labels the user supplies for that query (Section 9). Optimizers estimate what a plan will cost, but an engine that keeps no record of past decisions cannot say how much of a query earlier queries have already paid for. Nor does the user choose whose reading of the text the answer follows: the labels that came with the data, a careful reader of the text, or the LLM's own.</p><p>Decision models <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b34">35,</ref><ref type="bibr" target="#b45">46]</ref> are a new kind of model, trained for a single job. Given a text and a question, they return the probability that the answer is yes; they generate no text, and they answer several questions about one text in a single request. Evaluated by a decision model, a semantic predicate becomes a probability, and a query over such predicates becomes a query over uncertain data. That is the setting probabilistic databases have studied for two decades <ref type="bibr" target="#b44">[45]</ref>. Their possible-worlds semantics, lineage and safe plans tell an engine how likely each answer is and which inputs that likelihood depends on.</p><p>Three differences from that setting shape the design of an engine.</p><p>• The probabilistic relation is not given. Any phrase is a predicate, so the relation of decisions is infinite, and each tuple a query touches costs a model call. An engine should count a query's decisions before paying for them, and store them so that a decision already made is not requested again.</p><p>• The probabilities need a reference. A model's probabilities mean little until they are calibrated, and calibration needs labels. Whose labels is a real choice. For movie reviews, the critic's own verdict and what the quoted snippet says are both reasonable meanings of "positive", and they disagree often enough to change which engine looks best <ref type="bibr" target="#b13">[14]</ref>.</p><p>• Decisions are not independent. Complaints about one vehicle and reviews of one movie share errors, so answer probabilities computed as if they were independent are optimistic. An engine has to show how far its probabilities can be trusted, and where more evidence would help most. We present DecideSQL, a semantic query engine on DuckDB <ref type="bibr" target="#b36">[37]</ref> built around these observations. Its central abstraction is the SQL function decide(text, q), which returns the calibrated probability that question q holds for text. We treat decide as a tupleindependent probabilistic relation with one tuple per item and question, whose probabilities a model supplies lazily: the model is asked once per distinct question and text, and items with identical texts share its answer. The components of the system follow from that view.</p><p>• A decision store materializes the relation. Every decision is stored under its decider, its question and a hash of its text, so a decision that a query repeats, or that an earlier query or session made, is read from the store instead of being requested again. Before a query runs, Explain evaluates it once with placeholder probabilities and reports the decisions it needs, how many the store holds, and what all of them would cost on each decider.</p><p>• Calibration is relative to a reference. A Platt map per decider, question and source of labels turns a model's probabilities into probabilities of the reference saying yes. References are stored like deciders, so the same SQL computes an answer and its reference answer, and the user chooses what a predicate means.</p><p>• Answer probabilities are SQL. Aggregates p_any and p_none implement the independent project of a safe plan <ref type="bibr" target="#b5">[6]</ref> and its negation, so the probability of an answer is an expression in the SELECT list, and expected counts, their variances, and the expected precision of an answer set and an estimate of its recall follow.</p><p>• Lineage drives what-if questions and labeling. DecideSQL compiles the lineage of the benchmark's queries, which come with lineage queries, into arrays, which evaluate the answer under any decider, calibration map, reference or set of labels without rerunning SQL. A label planner uses them to pick the decision whose label would most reduce the answer's expected error.</p><p>• Deciders are interchangeable. Decision models on a GPU server, a small model on a laptop, LLMs, cascades of a decision model and an LLM, and recorded decisions all answer the same call, so comparing them changes nothing but the decider.</p><p>DecideSQL is an open-source Python package with a web interface; its engine proper, from the decide functions to the planner, is 1,024 lines of Python. It ships with 1.0 million recorded decisions by 18 deciders over three domains. It was the testbed of our experimental study of decision models <ref type="bibr" target="#b13">[14]</ref>. With 200 labels per predicate, engines built on the best open decision model made 5.5% to 10% fewer answer errors against the data's own labels than engines built on the best open-weight LLM, at a small fraction of the inference cost at list prices. A companion paper demonstrates the interface <ref type="bibr" target="#b12">[13]</ref>. This report describes the system itself. Section 2 casts semantic queries as probabilistic queries and says where the two differ. Sections 3-6 present the architecture, query execution, deciders and references, and lineage. Section 7 shows the interface, Section 8 evaluates the engine and summarizes what the study found with it, and Section 9 relates DecideSQL to prior work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Semantic Queries as Probabilistic Queries</head><p>This section introduces the running example, defines decisions and deciders, gives semantic queries a possible-worlds semantics, and identifies where that semantics departs from classic probabilistic databases. The departures motivate the components of Sections 4-6.</p><p>Running example. NHTSA, the US vehicle safety regulator, publishes the complaints that owners file about their vehicles. Each complaint has a free-text narrative and a form whose fields state whether there was a fire, a crash, an injury or a tow. DecideSQL ships these complaints as a database with tables vehicle(vid, make, model, year) and complaint(cid, vid, narrative, . . . ). An analyst who wants the vehicles with a crash complaint but no fire complaint writes the query of Figure <ref type="figure" target="#fig_0">1</ref>. It asks two questions of every narrative and returns, for each vehicle, the probability that the vehicle is an answer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Decisions and deciders.</head><p>An event 𝑒 = (𝑖, 𝑞) asks question 𝑞 about item 𝑖, a row with a text 𝑥 𝑖 such as a complaint, for instance "answer yes if, according to this complaint, the vehicle was involved in a crash". A decider returns a probability that the answer to 𝑞 about the text 𝑥 𝑖 is yes, and that probability is a decision. Items with identical texts share one decision, so 𝑝 𝑒 = 𝑝 𝑥 𝑖 ,𝑞 , but they remain distinct events. A decision model reads the probability off its output distribution; an LLM states an answer and a confidence, which the engine turns into a probability. A reference 𝑅 assigns each event a label 𝑦 𝑅 𝑒 ∈ {0, 1}: the form field the complainant ticked, say, or what a careful reader of the narrative concludes. A decider is calibrated with respect to 𝑅 if, among the events it gives probability about 𝜋, a fraction 𝜋 have 𝑦 𝑅 𝑒 = 1. Calibration is therefore a property of a decider and a reference together.</p><p>Possible worlds. Consider the relation 𝐷 (𝑖, 𝑞) of all events, each present with probability 𝑝 𝑒 independently of the others. A world 𝑊 is a subset of 𝐷, the events that are true in it, and a query 𝑄 over the base tables and 𝐷 returns 𝑄 (𝑊 ) in each world. A candidate answer 𝑡 belongs to 𝑄 (𝑊 ) if and only if its lineage 𝜑 𝑡 , a Boolean formula over events, is true in 𝑊 <ref type="bibr" target="#b44">[45]</ref>. In Figure <ref type="figure" target="#fig_0">1</ref>, a vehicle with complaints 1, . . . , 𝑛 has the lineage</p><formula xml:id="formula_0">𝜑 𝑡 = 𝑛 𝑖=1 crash 𝑖 ∧ ¬ 𝑛 𝑗=1 fire 𝑗 .</formula><p>The formula is read-once: no event occurs in it twice, because the join returns each complaint once per vehicle and the two disjunctions ask different questions. Its probability is therefore a product of independent factors,</p><formula xml:id="formula_1">𝑃 (𝜑 𝑡 ) = 1 - 𝑖 (1 -𝑝 crash 𝑖 ) • 𝑗 (1 -𝑝 fire 𝑗 ),</formula><p>which is exactly what the query computes: p_any is the independent project 1-(1-𝑝) of a safe plan <ref type="bibr" target="#b5">[6]</ref>, and p_none is its complement. Read as one relation 𝐷 𝑞 per question, the query is hierarchical and free of self-joins, the tractable side of the dichotomy for tupleindependent databases <ref type="bibr" target="#b6">[7]</ref>, which extends to negation <ref type="bibr" target="#b9">[10]</ref>. Every query template of DecideBench has read-once lineage of this kind. For other queries, such as one whose lineage repeats an event, for example through a join that returns a complaint twice in one group, the product is only an approximation. DecideSQL leaves the plan to the author of the query, as SQL, and does not check that it is safe.</p><p>Expected counts and answer sets. Aggregates follow the same semantics. The number of true events in a group has expectation 𝑒 𝑝 𝑒 and, under independence, variance 𝑒 𝑝 𝑒 (1 -𝑝 𝑒 ), and De-cideSQL exposes both (p_count, p_var). A query that returns a set returns the candidates whose probability exceeds a threshold 𝜏. For the answer set 𝐴 𝜏 = {𝑡 : 𝑃 𝑡 &gt; 𝜏 }, the expected number of errors against the reference answer is The second is a ratio of expected counts, the expected number of true answers in 𝐴 𝜏 over the expected number among all candidates, and not the expected recall, which is the expectation of a ratio. At 𝜏 = 1/2, the expected errors reduce to 𝑡 min(𝑃 𝑡 , 1 -𝑃 𝑡 ), the quantity the label planner of Section 6 reduces. These expectations are what the interface shows next to every answer.</p><formula xml:id="formula_2">E |𝐴 𝜏 △ 𝐺 | = 𝑡 ∈𝐴𝜏 (1 -𝑃 𝑡 ) + 𝑡 ∉𝐴𝜏 𝑃 𝑡 ,</formula><p>Where semantic queries depart. Three differences from a classic probabilistic database shape the system (Table <ref type="table" target="#tab_0">1</ref>). First, the tuples of 𝐷 are not stored with the data. A model makes each one when a query first asks for it, the relation is infinite because any phrase is a question, and each tuple costs a model call. The engine must therefore materialize 𝐷 lazily, remember what it has made, and tell the user what is missing before paying for it (Section 4). Decisions are keyed by content: two complaints with the same narrative are two events that share one decision, which makes reuse possible and is what Explain counts. Second, a probability is not part of the input but a claim about a reference, so the engine must let the user choose the reference and must score answers against it (Section 5). Third, independence is an assumption the data do not grant. The decisions about one vehicle share errors, through the same owner's writing or the same defect, and our study estimated a random effect per answer with a standard deviation of 0.7 to 1.8 on the logit scale <ref type="bibr" target="#b13">[14]</ref>. DecideSQL evaluates answers under independence, as safe plans require, but puts the expected errors next to the actual errors against the reference, so that a user sees how far the probabilities can be trusted (Section 8.3), and it uses lineage to send labels where the answer is least certain (Section 6).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Architecture</head><p>DecideSQL is a layer on DuckDB rather than a new engine (Figure <ref type="figure" target="#fig_2">2</ref>). DuckDB parses, optimizes and executes every query; DecideSQL contributes the two decide functions, the answer-probability aggregates, and the services behind them. A query reaches DuckDB from the web interface, the Python API or the command line. When DuckDB evaluates a decide call, it hands DecideSQL a batch of rows. DecideSQL looks the batch up in the decision store, applies the calibration map of the current decider, question and source of labels, and returns the probabilities; only decisions the store does not hold reach a decider, and only if the decider has a live endpoint. Explain runs the same query in a probe mode that records the decisions it would read instead of reading them. References are stores that hold labels instead of decisions, so the same query, run over a reference, returns the reference answer. Finally, the lineage component compiles the lineage of a benchmark query, given as lineage queries, into arrays, which re-evaluate its answers under new probabilities or labels far faster than rerunning the SQL. The label planner needs exactly that, since it re-evaluates an answer for every candidate label, and our study used the same arrays to score every engine on every query.</p><p>DuckDB does the joins, grouping, filters and aggregates, and DecideSQL stays out of them. The only work DecideSQL adds to a query is hashing the text of each row that asks for a decision and looking the hash up, which Section 8.1 measures. Everything that depends on the semantics of decisions, from the cost of a query to the meaning of a probability, lives in components that DuckDB never sees.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Query Execution</head><p>This section follows a query through the engine: the decide functions and their evaluation, the decision store, Explain, live decisions, and the aggregates that turn decisions into answer probabilities.</p><p>Decide functions. decide(text, q) returns the calibrated probability that the answer to question q about text is yes, and decide_raw returns the decider's own probability. A question is either the name of one of a domain's predicates, such as 'crash' or 'positive', which maps to the exact question the benchmark asks, or any phrase, such as 'the driver lost power steering', which the engine rewrites into the benchmark's form: "Answer yes if, according to this text, the driver lost power steering, and no otherwise." A decision that the decider refuses, or that is neither stored nor decidable live, is NULL, never a no, and the answer aggregates return NULL for a group with a missing decision, so an answer that rests on one is unknown rather than silently negative. The engine reports how many decisions a query was missing. (Our study, which compared engines on complete answer sets, counted a provider's refusal as a no instead <ref type="bibr" target="#b13">[14]</ref>.) Vectorized evaluation. Both functions are DuckDB scalar functions over Arrow arrays. DuckDB passes a batch of rows as two string arrays, texts and questions; DecideSQL groups the batch by question, hashes each text, and resolves the batch against the store in one pass, then returns a double array in row order with NULL where no decision exists. A batch is the natural unit for a model as well: when a batch has misses and the decider is live, DecideSQL </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Calibration maps</head><p>Platt map per decider, question and source of labels</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Lineage and planner</head><p>Query lineage compiled into arrays.</p><p>Answers under any decider, map, reference or set of labels.</p><p>Label planner: the expected error reduction of every decision.</p><p>Deciders decision models (/v1/systemone) • laptop decider (decide-sql serve) • LLMs • cascades • recorded decisions References the data's labels • the text • an LLM probe lookup by batch maps misses, packed per text labels sends the distinct missing texts of the batch to the decider in one call, under the engine's lock, so that DuckDB threads that reach the same misses do not request them twice.</p><p>The decision store. The store holds, for each decider, a map from the hash of a question to a map from the hash of a text to a probability. Hashes are prefixes of SHA-1 digests, so a decision is identified by its decider, what was asked and what was read, not by the row that held the text. This makes reuse automatic at three levels. Within a query, rows with identical text are one decision: the 5,968 complaints of the running example hold 5,932 distinct narratives, so its two questions need 11,864 decisions rather than twice the number of complaints. Across queries, any query that asks a question about a text already decided reads the stored probability. Across sessions, the store persists: new decisions are appended to an in-memory buffer and flushed as a new Parquet shard per decider, under a name no other writer uses, and a store rebuilds its maps from the shards when it starts. Processes that share a store do not lose decisions, but they do not coordinate their requests either. The key does not record a model's revision, prompt or packing, so a changed configuration needs a decider name of its own. Recorded decisions of the bundle enter the same maps when a domain is first opened, so that a recorded decider and a live one differ only in whether misses can be filled. One store per decider is shared by every engine in a process, which lets the interface open an engine per decider, per calibration setting and per reference without copying decisions.</p><p>Explain. Explain answers two questions before a query runs: how many decisions it needs, and what they would cost. It runs the query once in probe mode, in which the decide functions record each (question, text hash) pair they are asked for and return the placeholder 0.5, uncalibrated, without consulting a decider. It then compares the recorded pairs with the store, per question, and prices all of the decisions on each decider, as if none were stored, from that decider's tokens per decision in the domain and its list price. For the running example, Explain reports 11,864 decisions, all stored, so the query is free; from scratch it would cost $0.02 on pplx-decider and $5.51 on GPT-4.1. The probe is exact whenever the rows that reach each decide call do not depend on other decisions, which holds for every query that carries probabilities to its answers, such as Figure <ref type="figure" target="#fig_0">1</ref>: such a query reads every decision of every candidate. A query that filters rows on one decision before asking another is different, because the placeholder then decides which rows the second call sees. A filter decide(x,'crash') &gt;= 0.5 lets every row through and a strict &gt; 0.5 lets none through, so in general the count is neither an upper nor a lower bound; the same holds for CASE, joins and LIMIT on a decision. Explain runs a query; it does not analyze its SQL. For a cascade, it counts the first decider's decisions, since how many reach the LLM depends on the probabilities. The probe costs about as much as running the query over the store, since it executes the same plan (Section 8.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Live decisions and packing.</head><p>A query whose decisions are missing could fetch them batch by batch as DuckDB asks for them, but the misses of one text would then arrive in different batches, one question at a time. DecideSQL instead offers a prefetch: it runs the probe, groups the missing decisions by text, and sends one request per text that carries all of its missing questions. Decision models answer several questions about a text in one request, reading the text once, so packing saves both requests and computation; it can also change the answers of models that read a request's questions together, which our study measured to be small on the benchmark's questions <ref type="bibr" target="#b13">[14]</ref>. Requests go to the decider in batches of a configurable size with bounded concurrency; a failed batch is split in half and retried, down to single requests, so one bad text does not lose a batch, and transient errors are retried with exponential backoff. The interface runs the prefetch as a background job and shows its progress, and running the query afterwards reads every decision from the store.</p><p>Answer probabilities. The aggregates of Section 2 are DuckDB macros: p_any(p) is 1 -product(1 -p), p_none(p) is product(1 -p), p_count(p) is sum(p), the expected count, and p_var(p) is sum(p * (1 -p)); each is NULL for a group with a missing decision. Each row of a group is one event, so a join that repeats an item within a group has to be undone before the aggregate. Because they are ordinary aggregates, an answer probability can combine them freely with CASE, joins and filters on the base tables, and DuckDB parallelizes and optimizes them like any other aggregate. A conjunction of two questions about the same text, such as a brake complaint that was reported to the police, is written as the product of two decide calls inside p_any; it treats the two decisions as independent, which decisions about one text need not be. Counting conditions such as "at least 𝑘 crash complaints" need the tail of a Poisson-binomial distribution, which the lineage component computes by dynamic programming in 𝑂 (𝑛𝑘) time for a group of 𝑛 decisions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Deciders, Calibration and References</head><p>A probability in DecideSQL has three ingredients: the decider that produced it, the calibration map that adjusted it, and the reference that the map was fit to. This section describes each.</p><p>Deciders. A decider is a name, a store and optionally a live backend, configured in TOML files that map decider names to endpoints. Live deciders come in four kinds. Decision models sit behind the /v1/systemone API that decision-model servers share: a request carries one text and a set of named questions, and the response carries the probability of a yes for each. A batch endpoint takes many requests at once. DecideSQL ships wrappers for the reference runtimes of pplx-decider <ref type="bibr" target="#b34">[35]</ref>, pplx-decider-flash <ref type="bibr" target="#b33">[34]</ref> and elephant-1 <ref type="bibr" target="#b0">[1]</ref>, which need a CUDA machine. The laptop decider runs anywhere: decide-sql serve wraps a zero-shot NLI cross-encoder behind the same API, rewrites each question into a statement, and returns the probability of entailment against contradiction. It is not a decision model, but it is the study's zero-shot baseline and reproduces that baseline's recorded decisions exactly, so a user without a GPU can decide predicates of their own and check the result against the recorded runs. LLMs sit behind any OpenAI-compatible endpoint. The engine asks for a final yes or no and a confidence from 50 to 100, and turns a yes with confidence 𝑐 into 𝑐/100 and a no into 1 -𝑐/100. Cascades are named cascade:dm&gt;llm@lo-hi: they keep the decision model's calibrated probability outside the band [lo, hi] and take the LLM's decision inside it, which is how published cascades spend an LLM on uncertain decisions <ref type="bibr" target="#b32">[33,</ref><ref type="bibr" target="#b46">47]</ref>. Any decider can also run from its recorded decisions alone, which replay exactly and return NULL on a miss. Because every decider returns a probability per event, the rest of a query never changes when the decider does.</p><p>Calibration. DecideSQL calibrates with Platt scaling <ref type="bibr" target="#b35">[36]</ref>, which fits p = 𝜎 (𝑎 • logit(𝑝) + 𝑏) on labeled events and suits small label sets better than isotonic regression <ref type="bibr" target="#b29">[30]</ref>. A map is kept per decider, question and source of labels, and decide applies the map of the engine's current setting, while decide_raw bypasses it. Labels are drawn in strata: the decider's probabilities are split into five quantile strata of equal size, the same number of labels is drawn from each, and each label carries the inverse of its inclusion probability as a weight. Without strata, a rare predicate such as fire would receive few or no positive labels, and the map would distort the probabilities it is meant to correct. The fit minimizes the weighted log loss with an 𝐿 2 penalty on the slope, by Newton's method with a backtracking line search, and matches the logistic regression the study used. The default map is fit on 200 labels per predicate, the budget that calibrated every decision model on the study's predicates <ref type="bibr" target="#b13">[14]</ref>. In the interface, users can also label 20 texts of their own and see the map, its reliability diagram and the answers of a query change at once, with no model call.</p><p>References. A reference is a set of labels against which the engine calibrates and scores. DecideSQL ships three kinds. The data's own labels are fields that the people who produced the data entered: the complaint form, the critic's fresh or rotten verdict, the reviewer's stars. The text reference records what each text says, as read by a blind panel of LLM annotators from three vendors: two readers label every question, a third model adjudicates their disagreements, and none of them sees the data's labels or any decider's answer (Cohen's 𝜅 between the readers, 0.78 to 0.94 per predicate). Variants of the text reference leave out one vendor's reader, or count ambiguous texts as yes. Finally, an LLM's own answers can serve as a reference, which is how a benchmark labeled by an LLM scores engines. Each reference is loaded into a store under its own decider name, with 1 for yes and 0 for no. The reference answer of any query is then the same SQL, run by an engine whose decider is the reference: p_any over labels is 1 exactly when some label is 1, and p_none is 1 exactly when none is. The engine never needs a second implementation of a query to score it.</p><p>This design makes the meaning of a probability explicit. A probability calibrated on the complaint form is the probability that the form says yes, and one calibrated on the text reference is the probability that a reader of the narrative would. The two can differ for good reasons: complaints often say the vehicle was towed while the form says it was not, and the form sometimes records an injury that the narrative never mentions. DecideSQL shows both, lets the user choose which one scores an answer, and in the Who decides? view (Section 7) shows how the choice reorders the engines.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Lineage, What-If Evaluation and Labels</head><p>SQL computes an answer probability, but the interface also needs to ask what the answers would be under a different decider, map, reference or set of labels, and which decision a label would help most. Rerunning SQL for each question would cost a full query per click, or per candidate label. This section describes how DecideSQL answers these questions from a compiled form of the lineage instead.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Compiled lineage.</head><p>DecideSQL does not derive lineage from an arbitrary query. Each query template of DecideBench, whose answers have read-once lineage, comes with lineage queries, and DecideSQL extracts its lineage once with that SQL, which returns, for each literal of the formula, the pairs of a candidate answer and an item, the row that holds a text, whose decision is an event of that literal. It then stores the lineage as parallel integer arrays with one entry per event occurrence: the answer it belongs to, its literal, its item and its predicate, plus a sign per literal for existential or negated quantification. An assignment gives every item and predicate a value: a decider's calibrated probability, a reference's label, or a mix in which labeled events take their labels. Under an assignment, the probability of every answer takes three array operations: gather the values of the events, sum log(1 -𝑝) per answer and literal in one grouped sum, and multiply the literal factors per answer. Counts, HAVING and top-𝑘 queries use the same arrays with sums in place of products. The compiled lineage and the SQL agree to within 10 -12 on every set query of DecideBench. The planner of Figure <ref type="figure">3</ref>: The Ask view on the running example. <ref type="bibr" target="#b0">1</ref> The query of Figure <ref type="figure" target="#fig_0">1</ref>; 2 Explain: the decisions it needs, all in the store; 3 the answers with their expected errors, expected precision and recall estimate, and their errors against the reference; 4 the threshold on answer probabilities, expected (solid) against actual (dashed); 5 an answer that the complaint form contradicts; 6 its lineage, least certain decision first, with every reference's label.</p><p>the interface evaluates the compiled form, and our study used the same representation to score every engine on every query of its benchmark.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Decision rules.</head><p>An answer set can be formed from decisions in more than one way, and the lineage arrays evaluate each of them. As-is thresholds every decision at 0.5 and evaluates the query over the resulting world; this is what an engine that does not keep probabilities does. Tuned thresholds every calibrated decision at one threshold per query, chosen among quantiles of the query's probabilities to minimize the expected errors of the answer. Late keeps the probabilities to the end and returns the answers with 𝑃 𝑡 &gt; 1/2, as a probabilistic database would. In our study, deciding late was no better than a tuned threshold for queries that return sets, and no rule won on every query shape <ref type="bibr" target="#b13">[14]</ref>. Carrying probabilities through a query therefore rarely changes its answers. What it adds is an estimate of how many answers are wrong, and of which decisions to check.</p><p>The label planner. When an answer depends on hundreds of decisions, a person cannot label them all, and labeling the most uncertain decisions, as a confidence band or uncertainty sampling <ref type="bibr" target="#b41">[42]</ref> would, often spends labels on decisions that cannot change the answer. The planner instead asks how much a label on event 𝑒 would reduce the expected error of the answer 𝑡 whose lineage contains it. Write 𝐿(𝑃) = min(𝑃, 1 -𝑃) for the expected error of deciding 𝑡 at 1/2. Let 𝑙 be the literal of 𝑒, 𝐹 the product of the factors of the other literals of 𝑡, and 𝑃 𝑙\𝑒 = 1 -𝑒 ′ ≠𝑒 (1 -𝑝 𝑒 ′ ) the probability of 𝑙's disjunction without 𝑒. If 𝑒 is labeled yes, the answer's probability becomes 𝑃 1 = 𝐹 for an existential literal and 0 for a negated one; if it is labeled no, it becomes 𝑃 0 = 𝐹 • 𝑃 𝑙\𝑒 or 𝐹 • (1 -𝑃 𝑙\𝑒 ). The expected gain of labeling 𝑒 is 𝑔(𝑒) = 𝐿(𝑃 𝑡 ) -𝑝 𝑒 𝐿(𝑃 1 ) + (1 -𝑝 𝑒 ) 𝐿(𝑃 0 ) , which the lineage arrays compute for every event at once, from the per-literal sums of log(1 -𝑝) with the event's own term removed. The planner proposes the event with the largest gain, shows its text, the answer it affects and every reference's label, and after the label arrives sets the item's value to it and recomputes all gains. An item in the lineage of several answers is proposed when one of its occurrences has the largest gain, and its label then applies to every answer it belongs to. (The study's planner selected in four batched rounds and set only the selected occurrences <ref type="bibr" target="#b13">[14]</ref>.) The rule is greedy and myopic, a one-step value-of-information criterion in the spirit of probabilistic data cleaning <ref type="bibr" target="#b3">[4]</ref> and crowd-powered query processing <ref type="bibr" target="#b31">[32]</ref>. Per-tuple pricing <ref type="bibr" target="#b22">[23]</ref> ranks decisions instead by their uncertainty times their influence on the output. In our study, per-tuple prices did slightly better on most queries, and the planner's criterion did far better where answers rest on many uncertain decisions, which gave it the lower error overall <ref type="bibr" target="#b13">[14]</ref>. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">The Interface</head><p>The interface makes the components of the previous sections visible. A top bar selects the four settings that a probability in DecideSQL depends on: the dataset, the decider, the source of calibration labels, and the reference that answers are scored against. Four views, one per question a user of a semantic engine might ask, share that bar. The interface is plain HTML and JavaScript modules served by the package, with no build step, on IBM's Carbon design system; a server on aiohttp exposes the operations of each view as a JSON API. A scripted tour plays every view with captions, and the screenshots of this section are taken from it.</p><p>Ask: how sure is the answer, and why is it an answer? The Ask view (Figure <ref type="figure">3</ref>) runs a query and explains it. Before running, Explain 2 shows the decisions the query needs, how many are stored, and what all of them would cost. After running, the view shows the answers 3 with their expected errors, expected precision and recall estimate; the running example returns 64 vehicles with about 15 expected errors. A threshold slider 4 trades expected precision for the recall estimate and plots both next to the actual values against the reference. An answer that rests on a missing decision is shown as unknown and left out of these numbers. Clicking an answer 5 opens its lineage 6 : every decision behind it, least certain first, with the decider's raw and calibrated probabilities and the label of every reference. The panel lists every text of the answer, which is the lineage of the example queries; for a query with other joins, filters or grouping, it shows none. The GMC Terrain in the figure is an answer because pplx-decider reads "I wasn't even going 2 m.p.h. and hit a piece of wood" as a crash. The complaint form says there was no crash, while both readers of the text say there was. Against the data's labels the answer is an error, and switching the reference to the text lowers the query's errors from 16 to 9, without a model call.</p><p>Your own predicate: decide live, calibrate with a few labels. Any phrase is a predicate (Figure <ref type="figure">5</ref>). Explain finds none of its decisions Figure <ref type="figure">5</ref>: A predicate of the user's own. 1 A phrase as a predicate; 2 none of its 308 decisions is stored; 3 a decision model decides them live, and a rerun makes no model call.</p><p>in the store, the prefetch decides them on the configured live decider, and the query runs again with no model call. To calibrate a predicate, the view draws 20 texts across the decider's probabilities, the user labels them, and the engine fits a map; the reliability diagram, the answers and their errors update at once from stored decisions (Figure <ref type="figure" target="#fig_4">6a</ref>). On movie reviews, 20 labels lower elephant-1's calibration error from 0.10 to 0.02. A second draw of 20 labels can make the map worse, which shows users why the engine defaults to 200.</p><p>Who decides? The reference reorders the engines. The leaderboard (Figure <ref type="figure" target="#fig_3">4</ref>) ranks 15 engines, the three decision models and the open and hosted LLM setups of our study, by their answer error over DecideBench's queries. Each engine is calibrated with 200 labels, and its row shows an interval over 25 draws of those labels and the tokens and dollars it spent. The user picks the source of calibration labels and the reference 1 . On movie reviews, calibrated and scored with the critics' own verdicts, pplx-decider ranks first. Scored against what the text says, it ranks last 2 3 : a critic's verdict is not always visible in a one-line snippet, and the decision model's answers agree with the verdict where the snippet does not state it. Calibrated on the text reference instead, it returns to rank 4. Beside the leaderboard, users judge texts on which the data's label and the text reference disagree 4 , and then see both labels, the readers' reasons and the models' answers.</p><p>Label where it matters. The planner view (Figure <ref type="figure" target="#fig_4">6b</ref>) runs the planner of Section 6 on a set query. For vehicles with a complaint that reports a tow, 300 candidate answers rest on 5,968 decisions. The planner proposes a decision with its text and the answer it affects; the user labels it, or lets the reference's label stand, and the answer probabilities and the error curves update. After 40 labels, the planner has cut the answer's errors by about half, while labeling the decisions closest to 0.5 leaves them almost unchanged.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">Evaluation</head><p>We evaluate the engine on DecideBench <ref type="bibr" target="#b13">[14]</ref>, the benchmark of our study, whose 253 queries over vehicle complaints, movie reviews and product reviews combine many decisions through joins, quantifiers, negation and aggregates. The evaluation answers four questions:</p><p>• What does DecideSQL add to the latency of a query, and how fast does it decide live (Section 8.1)? • Does Explain predict the decisions a query needs (Section 8.2)?</p><p>• How far can the answer probabilities be trusted (Section 8.3)?</p><p>• What did the study that used DecideSQL as its testbed find about decision models (Section 8.4)?</p><p>Setup. We run DecideSQL on a laptop with an Apple M4 Max and DuckDB 2.0.0, with the engine's default of two DuckDB threads, over all 253 queries of DecideBench. The 169 queries that return sets are written as SQL that computes each answer's probability from its lineage with p_any and p_none (Section 2); the count, HAVING and top-𝑘 queries, as SQL that computes the expected count and its variance per group (the tail probability that a HAVING answer also needs comes from the lineage component). The decider is pplxdecider <ref type="bibr" target="#b34">[35]</ref>, the best decision model of the study, with its recorded decisions and a Platt map fit on 200 labels per predicate from the reference the answers are scored against. A latency is the median of repeated runs after a warm-up run, on the released code; the live run of Section 8.1 dates from 13 November 2026.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.1">Latency and Live Decisions</head><p>The first question is what the decide functions cost once the decisions are stored, since that is the cost of every rerun, every change of reference and every query over recorded decisions. We compare each query with the same SQL over a materialized table of its probabilities, which a probabilistic database that stored the decisions</p><p>10 1 10 2 10 3 10 4 decisions the query reads 10 -2 10 -1</p><p>10 0 10 1 latency (ms) decide() over the store table of probabilities compiled lineage Figure 7: Latency of every DecideBench set query against the number of decisions it reads: SQL with decide over the decision store, the same SQL over a materialized table of the same probabilities, and the compiled lineage of Section 6.</p><p>with the data would read. Over the store, queries take a few milliseconds up to a few thousand decisions, and no query of DecideBench takes more than 58 ms (Figure <ref type="figure">7</ref>). The median query is 1.8 times slower than over the table; the difference is the cost of passing each row's text to the function, hashing it and looking it up. The slowest queries return pairs of texts by joining the complaint table with itself and have more than ten thousand candidate answers each; the lineage of each pair is still read-once. The compiled lineage is two orders of magnitude faster than SQL and evaluates any query in at most 1.8 ms, fast enough to re-evaluate an answer for every candidate label of the planner. Live decisions cost far more than stored ones, which is why the store matters. With two new predicates over the complaints of 15 vehicles, the laptop decider made 616 decisions, one packed request per text, at about 20 decisions per second on the laptop's GPU, and rerunning the query made no model call. A stored decision thus costs microseconds, where a live one costs tens of milliseconds of model time on this decider and, on a hosted model, money.</p><p>Takeaway. Over stored decisions, DecideSQL answers DecideBench's queries in milliseconds, within a small factor of a table of probabilities. The compiled lineage is fast enough for interactive what-if questions, and the store turns the cost of a decision into a one-time cost.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.2">Explain</head><p>Explain is useful only if its count is right, so we compare the decisions it reports with the distinct decisions that a run of the same query asks the store for. The two are equal on all 253 queries of DecideBench, as Section 4 argues for queries that carry probabilities to their answers. The probe costs about the same as a run over the store, because it executes the same plan with placeholder probabilities. For a query over decisions that are not stored, Explain therefore costs milliseconds, while the query it describes may cost dollars: $5.51 on GPT-4.1 for the running example.</p><p>Takeaway. Explain predicts exactly the decisions of every query that computes answer probabilities or expected counts, at the cost of a run over the store. Queries that filter on one decision before asking another get only an approximate count. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.3">How Far Answer Probabilities Can Be Trusted</head><p>Answer probabilities let DecideSQL say how many of its answers are likely wrong, but only as far as calibration and independence hold. We therefore compare, for every set query, the expected number of errors of its answers at threshold 0.5 with the actual number against the reference whose labels calibrated it. Figure <ref type="figure" target="#fig_5">8</ref> shows that the expectations track the actual errors over three orders of magnitude, and that they are optimistic: pooled over all queries, the actual errors exceed the expected ones by a factor of 1.33 against the data's labels and 1.22 against the text. The gap is largest for vehicle complaints scored against the form, the reference that the narratives support least. Count queries show the same effect in their intervals: the 95% intervals 𝑝 ± 1.96 √︁ 𝑝 (1 -𝑝) contain the reference count in 92% of the groups.</p><p>These results agree with our study, which found that decisions about one answer are correlated, and that modeling the correlation with a random effect per answer corrects the expected errors but barely changes the answers <ref type="bibr" target="#b13">[14]</ref>. DecideSQL therefore keeps independence for evaluation, which keeps every answer probability a SQL aggregate, and shows the expected errors next to the actual errors whenever a reference is available, so that the user sees the gap.</p><p>Takeaway. Answer probabilities computed under independence track the errors of an answer, but they are optimistic, by about a fifth to a third overall and by more where the text supports the reference weakly. An engine should present them next to the actual errors on a reference, as DecideSQL does, rather than as guarantees.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.4">DecideSQL as a Testbed</head><p>The study used DecideSQL as its testbed. Because every decision was recorded, each of its comparisons changed only the decider, and every experiment could be replayed offline at no cost. We summarize the findings that bear on the design of the system and refer to the study for the details <ref type="bibr" target="#b13">[14]</ref>.</p><p>Decision models are good deciders. Against the data's own labels, the best decision model had the lowest answer error in every domain (Table <ref type="table">2</ref>), 5.5% to 10% fewer errors than the best open-weight LLM, Table <ref type="table">2</ref>: Answer error (lower is better) of engines on De-cideBench, averaged over the templates of each domain, with 200 calibration labels per predicate from the reference that scores them: the data's own labels (Data) or what the text says (Text). Means over 25 draws of the labels, each engine with its best decision rule; best in each column in bold. 𝑡: probabilities from tokens. A subset of the leaderboard of Figure <ref type="figure" target="#fig_3">4</ref>, whose 15 ranked engines leave out baselines such as the DeBERTa NLI model of the laptop decider; details in <ref type="bibr" target="#b13">[14]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Vehicles</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Movies Products</head><p>Engine Data Text Data Text Data Text pplx-decider (26B) .412 .084 .122 .133 .160 .096 elephant-1 (9B) .433 .106 .175 .159 .173 .095 pplx-flash (4.5B) .426 .111 .162 .150 .174 .109 Llama 3.1 405B 𝑡 .436 .104 .136 .126 .173 .107 gpt-oss-120b .457 .135 .205 .172 .178 .120 GPT-4.1 .487 .098 .144 .127 .164 .110 Gemini 2.5 Flash 𝑡 .463 .116 .155 .141 .183 .133 DeBERTa-v3 NLI .536 .356 .216 .215 .213 .212 and neither hosted LLMs nor small models trained on the same labels beat it. The LLMs closest to it in accuracy cost 19 to 91 times as much at list prices. Against what the text says, it kept its lead on vehicle complaints and was within noise of the best LLM engine on product reviews. On movie reviews, three LLM engines moved slightly ahead, within noise, where the decision model's answers follow the critic's verdict although the snippet does not state it. Which engine is best thus depends on what the user means by a predicate, which is why DecideSQL makes the reference a setting rather than a constant.</p><p>Escalating to an LLM rarely helps. Cascades send uncertain decisions to an LLM and take its answer as final. The study sent each LLM the decisions with the largest expected effect on the answer, chosen by the planner's criterion in rounds, and replayed the answers through DecideSQL. Taken as final, they made answers worse in most combinations of LLM and domain under either reference, in 17 of 26 against the data's labels. Resolving the same decisions with the reference's labels instead cut the error by 80% to 98%, an idealized stand-in for a person who labels them. This is why De-cideSQL's planner asks for labels from the reference rather than for LLM calls.</p><p>Where labels go matters. For answers that depend on many decisions, choosing the decisions to label by the planner's criterion cut the error of a confidence band, which labels the decisions closest to 0.5, by 52% at 1,600 labels on vehicle complaints.</p><p>Takeaway. On DecideBench, decision models answered as accurately as the best LLMs at a small fraction of their cost, the reference decided which engine looked best, and labels chosen by their effect on the answer helped far more than escalation to an LLM.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="9">Related Work</head><p>Semantic query engines. LOTUS <ref type="bibr" target="#b32">[33]</ref> defines semantic operators over tables, Palimpzest <ref type="bibr" target="#b25">[26]</ref> and its optimizer Abacus <ref type="bibr" target="#b37">[38]</ref> choose models and implementations per operator, DocETL <ref type="bibr" target="#b42">[43]</ref> rewrites document pipelines with agents, FlockMTL <ref type="bibr" target="#b8">[9]</ref> adds LLM functions to DuckDB, and cloud warehouses expose similar functions over hosted LLMs <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b10">11,</ref><ref type="bibr" target="#b24">25]</ref>. ThalamusDB <ref type="bibr" target="#b19">[20]</ref> answers naturallanguage predicates approximately with zero-shot models and labels it requests from the user, and its result bounds are the closest prior notion of an engine that knows how sure it is. SemBench compares such engines <ref type="bibr" target="#b23">[24]</ref>. These systems return rows decided by a model and, when they offer guarantees, state them relative to an LLM oracle <ref type="bibr" target="#b32">[33,</ref><ref type="bibr" target="#b48">49]</ref>. DecideSQL differs in returning calibrated probabilities to the query, in making the reference explicit and selectable, and in storing every decision. DeciDB <ref type="bibr" target="#b27">[28]</ref> shares De-cideSQL's base system and SQL keyword but not its problem: its DECIDE clause assigns values to decision variables over a query's rows under constraints and an objective, and hands the resulting optimization problem to a solver.</p><p>Decision models. Jev <ref type="bibr" target="#b45">[46]</ref> introduced the decision-model interface as a closed service, and open-weight models followed <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b33">34,</ref><ref type="bibr" target="#b34">35]</ref>. Two concurrent papers use them in query processing. JevDB <ref type="bibr" target="#b46">[47]</ref> prunes candidate pairs with semijoin reduction and semantic Bloom filters, decides the rest with Jev, and escalates a probability band to an LLM. Kim <ref type="bibr" target="#b22">[23]</ref> prices each decision by its contribution to the output and relates plan quality to the dichotomy of tuple-independent databases, without an engine. DecideSQL is a complete engine on open models, keeps the probabilities to the answer, and calibrates them against a reference rather than taking them as given.</p><p>Probabilistic databases and lineage. Probabilistic databases give queries over uncertain tuples a possible-worlds semantics <ref type="bibr" target="#b44">[45]</ref>. Over tuple-independent tables, a query is either computable by a safe plan or #P-hard <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b6">7]</ref>, also with negation <ref type="bibr" target="#b9">[10]</ref>, and readonce lineage can be evaluated in polynomial time <ref type="bibr" target="#b39">[40]</ref>. MystiQ <ref type="bibr" target="#b2">[3]</ref>, Trio <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b47">48]</ref>, MayBMS <ref type="bibr" target="#b17">[18]</ref>, SPROUT <ref type="bibr" target="#b30">[31]</ref> and ProvSQL <ref type="bibr" target="#b40">[41]</ref> built systems on these results. MCDB <ref type="bibr" target="#b18">[19]</ref> generates uncertain values on demand from stochastic models, as DecideSQL generates decisions from decision models, and DeepDive <ref type="bibr" target="#b43">[44]</ref> outputs calibrated marginal probabilities from statistical inference and checks them with calibration plots. Recent work takes input probabilities from LLMs. Saadeh and Senellart <ref type="bibr" target="#b38">[39]</ref> share DecideSQL's premise: they keep an LLM's distribution over the values of an attribute it adds to a table, rather than its top value, as mutually exclusive events in ProvSQL, and show that queries over the top values miss answers. Their probabilities are the LLM's own, which they note are not calibrated, and their demonstration computes them before any query. OrLog <ref type="bibr" target="#b16">[17]</ref> treats LLM scores as probabilistic facts, and possible worlds have modeled the run-to-run variation of semantic queries <ref type="bibr" target="#b11">[12]</ref>. DecideSQL adds lazy materialization by a model, at a cost the engine estimates before paying, and calibration relative to a chosen reference. Its planner follows work that spends a budget of cleaning or human answers where the answer needs them <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b28">29,</ref><ref type="bibr" target="#b31">32]</ref>, with calibrated model probabilities as the prior and lineage as the measure of influence.</p><p>Expensive predicates, caching and cascades. Optimizers have long treated user-defined predicates as expensive, placing them in a plan by cost and selectivity <ref type="bibr" target="#b15">[16]</ref> and caching their results across invocations <ref type="bibr" target="#b14">[15]</ref>; the decision store is such a cache, keyed by content and persistent across queries and sessions. Video and ML analytics screen expensive model predicates with cheap proxies <ref type="bibr" target="#b20">[21,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b26">27]</ref>, and LLM cascades carry the idea to text <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b32">33,</ref><ref type="bibr" target="#b48">49]</ref>. In DecideSQL a cascade is one more decider, so it can be compared with the decision model it extends, against a reference it did not produce.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="10">Conclusion</head><p>DecideSQL treats a semantic predicate as a probabilistic relation whose probabilities a decision model supplies on demand. A store of decisions keyed by content makes reruns free, and a probe run tells the user what a query will cost before it runs. Probabilities are calibrated against a reference the user chooses, answer probabilities are ordinary SQL aggregates, and lineage tells the engine which labels would improve an answer most. On DecideBench, the engine answers queries over stored decisions in milliseconds, predicts the decisions of every benchmark query exactly, and shows how far its answer probabilities can be trusted. In the study it served as the testbed for, decision models answered as accurately as the best LLMs at a fraction of their cost, and the choice of reference decided which engine looked best. DecideSQL and its data are open source at <ref type="url" target="https://github.com/decidesql/decide-sql">https://github.com/decidesql/decide-sql</ref>.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: Vehicles with a crash complaint but no fire complaint, with the probability of each answer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><figDesc>own predicate • Who decides? • Label Python API DecideSQL: sql, explain, prefetch Command line decide-sql sql, explain, serve DuckDB SQL over the domain's tables (attached read-only) decide(text, q), decide_raw: Arrow UDFs p_any, p_none, sum, p_var: answer probabilities Explain probe pass with placeholders: decisions needed, stored, cost Decision store (decider, question, text hash) → 𝑝 hash maps; Parquet shards</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Architecture of DecideSQL. A query flows from a front end into DuckDB, whose decide calls look up their decisions in the store; only the missing ones reach a decider. References are stored like deciders, and the lineage component evaluates answers under any assignment of probabilities or labels.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Who decides? 1 The source of calibration labels and the reference; 2 calibrated on the critics' verdicts but scored against what the text says, pplx-decider falls from first to last of 15 engines on movie reviews; 3 its row; 4 users judge a disputed review themselves.</figDesc><graphic coords="7,53.80,83.69,504.40,196.16" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: (a) Calibrating a predicate with 20 labels: reliability before and after, scored on the texts the user did not label. (b) The label planner on vehicles with a complaint that reports a tow: answer errors as labels arrive, for the planner, a band around 0.5, and the user.</figDesc><graphic coords="8,63.89,93.08,232.03,295.91" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 8 :</head><label>8</label><figDesc>Figure 8: Expected against actual errors of the answers of DecideBench's set queries at threshold 0.5, pooled per domain and query template, with calibration labels and scoring from (a) the data's own labels and (b) the text reference. Points above the diagonal: more errors than the answer probabilities predict.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><graphic coords="6,53.80,83.69,504.40,280.22" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Where semantic queries over decision models depart from classic probabilistic databases, and the component of DecideSQL that addresses each departure.𝑃 (𝜑 𝑡 ).The expected precision of 𝐴 𝜏 and an estimate of its recall are𝑡 ∈𝐴𝜏 𝑃 𝑡 / |𝐴 𝜏 | and 𝑡 ∈𝐴𝜏 𝑃 𝑡 / 𝑡 𝑃 𝑡 .</figDesc><table><row><cell></cell><cell>Classic probabilistic</cell><cell>DecideSQL</cell></row><row><cell></cell><cell>database</cell><cell></cell></row><row><cell>Tuples</cell><cell>stored with the data</cell><cell>any (item, question) pair; its</cell></row><row><cell></cell><cell></cell><cell>probability made on demand</cell></row><row><cell></cell><cell></cell><cell>by a model, once per distinct</cell></row><row><cell></cell><cell></cell><cell>text, at a cost (decision store,</cell></row><row><cell></cell><cell></cell><cell>Explain)</cell></row><row><cell>Probability</cell><cell>part of the input</cell><cell>a model's score, calibrated</cell></row><row><cell></cell><cell></cell><cell>with labels from a chosen</cell></row><row><cell></cell><cell></cell><cell>reference (Platt maps,</cell></row><row><cell></cell><cell></cell><cell>references)</cell></row><row><cell cols="2">Independence assumed</cell><cell>assumed for evaluation;</cell></row><row><cell></cell><cell></cell><cell>expected errors shown next</cell></row><row><cell></cell><cell></cell><cell>to actual errors</cell></row><row><cell>Evidence</cell><cell>cleaning or conditioning</cell><cell>labels from the reference,</cell></row><row><cell></cell><cell></cell><cell>placed by lineage (label</cell></row><row><cell></cell><cell></cell><cell>planner)</cell></row><row><cell>Plans</cell><cell>safe plans or approximate</cell><cell>safe plans written as SQL</cell></row><row><cell></cell><cell>inference</cell><cell>aggregates</cell></row><row><cell>where 𝑃 𝑡 =</cell><cell></cell><cell></cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">Mammoth-1 and Elephant-1: Frontier Decision Models. Base Labs (Baseten) technical report</title>
+		<ptr target="https://labs.baseten.co/articles/mammoth-1-and-elephant-1-frontier-decision-models" />
+		<imprint>
+			<date type="published" when="2026-10-21">2026. 21 October 2026. 8 November 2026</date>
+		</imprint>
+		<respStmt>
+			<orgName>Base Labs</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<author>
+			<persName><forename type="first">Omar</forename><surname>Benjelloun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anish</forename><forename type="middle">Das</forename><surname>Sarma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alon</forename><surname>Halevy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Theobald</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jennifer</forename><surname>Widom</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/s00778-007-0080-z</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Databases with Uncertainty and Lineage</title>
+		<imprint>
+			<date type="published" when="2008">2008. 2008</date>
+			<biblScope unit="volume">17</biblScope>
+			<biblScope unit="page" from="243" to="264" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">MYSTIQ: A System for Finding More Answers by Using Probabilities</title>
+		<author>
+			<persName><forename type="first">Jihad</forename><surname>Boulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nilesh</forename><surname>Dalvi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bhushan</forename><surname>Mandhani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shobhit</forename><surname>Mathur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Ré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Suciu</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/1066157.1066277</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2005 ACM SIGMOD International Conference on Management of Data</title>
+		<meeting>the 2005 ACM SIGMOD International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+			<biblScope unit="page" from="891" to="893" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Cleaning Uncertain Data with Quality Guarantees</title>
+		<author>
+			<persName><forename type="first">Reynold</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinchuan</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xike</forename><surname>Xie</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/1453856.1453935</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2008">2008. 2008</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="722" to="735" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Alon Halevy, and Yannis Papakonstantinou. 2026. 100x Cost &amp; Latency Reduction: Performance Analysis of AI Query Approximation using Lightweight Proxy Models</title>
+		<author>
+			<persName><forename type="first">Yeounoh</forename><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rushabh</forename><surname>Desai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thibaud</forename><surname>Hottelier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yves-Laurent Kom</forename><surname>Samo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pushkar</forename><surname>Khadilkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xianshun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sam</forename><surname>Idicula</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fatma</forename><surname>Özcan</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3802002</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page" from="1" to="23" />
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Efficient Query Evaluation on Probabilistic Databases</title>
+		<author>
+			<persName><forename type="first">Nilesh</forename><surname>Dalvi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Suciu</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/B978-012088469-8.50076-0</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 30th International Conference on Very Large Data Bases (VLDB)</title>
+		<meeting>the 30th International Conference on Very Large Data Bases (VLDB)</meeting>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+			<biblScope unit="page" from="864" to="875" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">The Dichotomy of Probabilistic Inference for Unions of Conjunctive Queries</title>
+		<author>
+			<persName><forename type="first">Nilesh</forename><surname>Dalvi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Suciu</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/2395116.2395119</idno>
+	</analytic>
+	<monogr>
+		<title level="j">J. ACM</title>
+		<imprint>
+			<biblScope unit="volume">59</biblScope>
+			<biblScope unit="page">87</biblScope>
+			<date type="published" when="2012">2012. 2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><surname>Databricks</surname></persName>
+		</author>
+		<ptr target="https://docs.databricks.com/aws/en/large-language-models/ai-functions" />
+		<title level="m">Transform Unstructured Data Using AI Functions. Databricks Documentation</title>
+		<imprint>
+			<date type="published" when="2026-10-25">2026. 25 October 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">Beyond Quacking: Deep Integration of Language Models and RAG into DuckDB. Proceedings of the VLDB</title>
+		<author>
+			<persName><forename type="first">Anas</forename><surname>Dorbani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sunny</forename><surname>Yasser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jimmy</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amine</forename><surname>Mhedhbi</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="page" from="5415" to="5418" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Dichotomies for Queries with Negation in Probabilistic Databases</title>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Fink</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Olteanu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Database Systems</title>
+		<imprint>
+			<biblScope unit="volume">41</biblScope>
+			<biblScope unit="page">47</biblScope>
+			<date type="published" when="2016">2016. 2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<author>
+			<persName><forename type="first">Google</forename><surname>Cloud</surname></persName>
+		</author>
+		<ptr target="https://docs.cloud.google.com/bigquery/docs/generative-ai-overview" />
+		<title level="m">Generative AI Overview. Google Cloud BigQuery Documentation</title>
+		<imprint>
+			<date type="published" when="2026-10-25">2026. 25 October 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<author>
+			<persName><forename type="first">Oktie</forename><surname>Hassanzadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dharmashankar</forename><surname>Subramanian</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2610.13823</idno>
+		<ptr target="https://arxiv.org/abs/2610.13823" />
+		<title level="m">Same Query, Different Answer: Run-to-Run Variance in Semantic Query Processing</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">De-cideSQL: Semantic SQL That Knows How Sure It Is</title>
+		<author>
+			<persName><forename type="first">Oktie</forename><surname>Hassanzadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Long</forename><surname>Vu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dharmashankar</forename><surname>Subramanian</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note>In preparation</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Do Semantic Query Engines Need LLMs? An Experimental Study of Decision Models</title>
+		<author>
+			<persName><forename type="first">Oktie</forename><surname>Hassanzadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Long</forename><surname>Vu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dharmashankar</forename><surname>Subramanian</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note>Under submission</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Query Execution Techniques for Caching Expensive Methods</title>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">M</forename><surname>Hellerstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><forename type="middle">F</forename><surname>Naughton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 1996 ACM SIGMOD International Conference on Management of Data</title>
+		<meeting>the 1996 ACM SIGMOD International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="1996">1996</date>
+			<biblScope unit="page" from="423" to="434" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Predicate Migration: Optimizing Queries with Expensive Predicates</title>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">M</forename><surname>Hellerstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Stonebraker</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 1993 ACM SIGMOD International Conference on Management of Data</title>
+		<meeting>the 1993 ACM SIGMOD International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="1993">1993</date>
+			<biblScope unit="page" from="267" to="276" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">OrLog: Resolving Complex Queries with LLMs and Probabilistic Reasoning</title>
+		<author>
+			<persName><forename type="first">Mohanna</forename><surname>Hoveyda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jelle</forename><surname>Piepenbrock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Arjen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maarten</forename><surname>De Vries</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Faegheh</forename><surname>De Rijke</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hasibi</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/978-3-032-21289-4_7</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Information Retrieval: 48th European Conference on Information Retrieval (ECIR)</title>
+		<title level="s">Lecture Notes in Computer Science</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="98" to="114" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">MayBMS: A Probabilistic Database Management System</title>
+		<author>
+			<persName><forename type="first">Jiewen</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lyublena</forename><surname>Antova</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christoph</forename><surname>Koch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Olteanu</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/1559845.1559984</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2009 ACM SIGMOD International Conference on Management of Data</title>
+		<meeting>the 2009 ACM SIGMOD International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="1071" to="1074" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">MCDB: A Monte Carlo Approach to Managing Uncertain Data</title>
+		<author>
+			<persName><forename type="first">Ravi</forename><surname>Jampani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingxi</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luis</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leopoldo</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">M</forename><surname>Jermaine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">J</forename><surname>Haas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2008 ACM SIGMOD International Conference on Management of Data</title>
+		<meeting>the 2008 ACM SIGMOD International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+			<biblScope unit="page" from="687" to="700" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">ThalamusDB: Approximate Query Processing on Multi-Modal Data</title>
+		<author>
+			<persName><forename type="first">Saehan</forename><surname>Jo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Immanuel</forename><surname>Trummer</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3654989</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="1" to="26" />
+			<date type="published" when="2024">2024. 2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">NoScope: Optimizing Neural Network Queries over Video at Scale</title>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Kang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Emmons</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Firas</forename><surname>Abuzaid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Bailis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matei</forename><surname>Zaharia</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3137628.3137664</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2017">2017. 2017</date>
+			<biblScope unit="volume">10</biblScope>
+			<biblScope unit="page" from="1586" to="1597" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Approximate Selection with Guarantees using Proxies</title>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Kang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Bailis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tatsunori</forename><surname>Hashimoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matei</forename><surname>Zaharia</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3407790.3407804</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2020">2020. 2020</date>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="page" from="1990" to="2003" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">When Plans Change Answers: Formalizing Cost-Accuracy Optimization for Semantic Queries</title>
+		<author>
+			<persName><forename type="first">Kyoungmin</forename><surname>Kim</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2610.08089</idno>
+		<ptr target="https://arxiv.org/abs/2610.08089" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">SemBench: A Benchmark for Semantic Query Processing Engines</title>
+		<author>
+			<persName><forename type="first">Jiale</forename><surname>Lao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Zimmerer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olga</forename><surname>Ovcharenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianji</forename><surname>Cong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Russo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gerardo</forename><surname>Vitagliano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Cochez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fatma</forename><surname>Özcan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gautam</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thibaud</forename><surname>Hottelier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">V</forename><surname>Jagadish</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kris</forename><surname>Kissel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Schelter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Kipf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Immanuel</forename><surname>Trummer</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3811243.3811249</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2026">2026. 2026</date>
+			<biblScope unit="volume">19</biblScope>
+			<biblScope unit="page" from="1754" to="1767" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Cortex AISQL: A Production SQL Engine for Unstructured Data</title>
+		<author>
+			<persName><forename type="first">Paweł</forename><surname>Liskowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paritosh</forename><surname>Aggarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boxin</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nitish</forename><surname>Jindal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aaron</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyle</forename><surname>Schmaus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jay</forename><surname>Tayade</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weicheng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anupam</forename><surname>Datta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nathan</forename><surname>Wiegand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dimitris</forename><surname>Tsirogiannis</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3788853.3803093</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Companion of the 2026 International Conference on Management of Data (SIGMOD Companion &apos;26)</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note>Industry Track. 400-412</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Palimpzest: Optimizing AI-Powered Analytics with Declarative Query Processing</title>
+		<author>
+			<persName><forename type="first">Chunwei</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Russo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Cafarella</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Baile Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zui</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Franklin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Kraska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Madden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rana</forename><surname>Shahout</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gerardo</forename><surname>Vitagliano</surname></persName>
+		</author>
+		<ptr target="https://vldb.org/cidrdb/papers/2025/p12-liu.pdf" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 15th Conference on Innovative Data Systems Research (CIDR)</title>
+		<meeting>the 15th Conference on Innovative Data Systems Research (CIDR)</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Accelerating Machine Learning Inference with Probabilistic Predicates</title>
+		<author>
+			<persName><forename type="first">Yao</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aakanksha</forename><surname>Chowdhery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Srikanth</forename><surname>Kandula</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Surajit</forename><surname>Chaudhuri</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3183713.3183751</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 International Conference on Management of Data (SIGMOD)</title>
+		<meeting>the 2018 International Conference on Management of Data (SIGMOD)</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1493" to="1508" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<author>
+			<persName><forename type="first">Anh</forename><forename type="middle">L</forename><surname>Mai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Filip</forename><surname>Milisov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hatim</forename><surname>Rehmanjee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Azza</forename><surname>Abouzied</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">J</forename><surname>Haas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandra</forename><surname>Meliou</surname></persName>
+		</author>
+		<ptr target="https://decidb.comSubmittedtoCIDR2027" />
+		<title level="m">DeciDB: In-Database Processing of Decision Queries</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Human-powered Sorts and Joins</title>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eugene</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Karger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Madden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Miller</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/2047485.2047487</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2011">2011. 2011</date>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page" from="13" to="24" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Predicting Good Probabilities with Supervised Learning</title>
+		<author>
+			<persName><forename type="first">Alexandru</forename><surname>Niculescu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">-Mizil</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rich</forename><surname>Caruana</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/1102351.1102430</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 22nd International Conference on Machine Learning (ICML)</title>
+		<meeting>the 22nd International Conference on Machine Learning (ICML)</meeting>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+			<biblScope unit="page" from="625" to="632" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">SPROUT: Lazy vs. Eager Query Plans for Tuple-Independent Probabilistic Databases</title>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Olteanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiewen</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christoph</forename><surname>Koch</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 25th International Conference on Data Engineering (ICDE)</title>
+		<meeting>the 25th International Conference on Data Engineering (ICDE)</meeting>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="640" to="651" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">CrowdScreen: Algorithms for Filtering Data with Humans</title>
+		<author>
+			<persName><forename type="first">Aditya</forename><forename type="middle">G</forename><surname>Parameswaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hector</forename><surname>Garcia-Molina</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyunjung</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neoklis</forename><surname>Polyzotis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jennifer</forename><surname>Widom</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/2213836.2213878</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2012 ACM SIGMOD International Conference on Management of Data</title>
+		<meeting>the 2012 ACM SIGMOD International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="page" from="361" to="372" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Semantic Operators and Their Optimization: Enabling LLM-Based Data Processing with Accuracy Guarantees in LOTUS</title>
+		<author>
+			<persName><forename type="first">Liana</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siddharth</forename><surname>Jha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Melissa</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harshit</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Parth</forename><surname>Asawa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlos</forename><surname>Guestrin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matei</forename><surname>Zaharia</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3749646.3749685</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="page" from="4171" to="4184" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">I</forename><surname>Perplexity</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.2" />
+		<title level="m">pplx-decider-flash-v1.2 Model Card. Hugging Face</title>
+		<imprint>
+			<date type="published" when="2026-11-08">2026. 8 November 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">I</forename><surname>Perplexity</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/perplexity-ai/pplx-decider-v1.2" />
+		<title level="m">pplx-decider-v1.2 Model Card. Hugging Face</title>
+		<imprint>
+			<date type="published" when="2026-11-08">2026. 8 November 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Probabilistic Outputs for Support Vector Machines and Comparisons to Regularized Likelihood Methods</title>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">C</forename><surname>Platt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Large Margin Classifiers</title>
+		<editor>
+			<persName><forename type="first">Alexander</forename><forename type="middle">J</forename><surname>Smola</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Peter</forename><surname>Bartlett</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Bernhard</forename><surname>Schölkopf</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Dale</forename><surname>Schuurmans</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>MIT Press</publisher>
+			<date type="published" when="1999">1999</date>
+			<biblScope unit="page" from="61" to="74" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">DuckDB: an Embeddable Analytical Database</title>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Raasveldt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hannes</forename><surname>Mühleisen</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3299869.3320212</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2019 International Conference on Management of Data (SIGMOD)</title>
+		<meeting>the 2019 International Conference on Management of Data (SIGMOD)</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1981" to="1984" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Abacus: A Cost-Based Optimizer for Semantic Operator Systems</title>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Russo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunwei</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sivaprasad</forename><surname>Sudhir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gerardo</forename><surname>Vitagliano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Cafarella</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Kraska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Madden</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3796195.3796215</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2026">2026. 2026</date>
+			<biblScope unit="volume">19</biblScope>
+			<biblScope unit="page" from="1060" to="1073" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Preserving LLM Output Distributions for Probabilistic Query Evaluation</title>
+		<author>
+			<persName><forename type="first">Angelo</forename><surname>Saadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pierre</forename><surname>Senellart</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3799682.3840264</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 35th ACM International Conference on Information and Knowledge Management (CIKM)</title>
+		<meeting>the 35th ACM International Conference on Information and Knowledge Management (CIKM)</meeting>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="9245" to="9249" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Read-Once Functions and Query Evaluation in Probabilistic Databases</title>
+		<author>
+			<persName><forename type="first">Prithviraj</forename><surname>Sen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amol</forename><surname>Deshpande</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lise</forename><surname>Getoor</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2010">2010. 2010</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page" from="1068" to="1079" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">ProvSQL: Provenance and Probability Management in PostgreSQL</title>
+		<author>
+			<persName><forename type="first">Pierre</forename><surname>Senellart</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Louis</forename><surname>Jachiet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Silviu</forename><surname>Maniu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yann</forename><surname>Ramusat</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3229863.3236253</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2018">2018. 2018</date>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="page" from="2034" to="2037" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">Active Learning Literature Survey</title>
+		<author>
+			<persName><forename type="first">Burr</forename><surname>Settles</surname></persName>
+		</author>
+		<idno>1648</idno>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+		</imprint>
+		<respStmt>
+			<orgName>University of Wisconsin-Madison</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">Computer Sciences Technical Report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">DocETL: Agentic Query Rewriting and Evaluation for Complex Document Processing</title>
+		<author>
+			<persName><forename type="first">Shreya</forename><surname>Shankar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tristan</forename><surname>Chambers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tarak</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><forename type="middle">G</forename><surname>Parameswaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eugene</forename><surname>Wu</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3746405.3746426</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="page" from="3035" to="3048" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Incremental Knowledge Base Construction Using DeepDive</title>
+		<author>
+			<persName><forename type="first">Jaeho</forename><surname>Shin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sen</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feiran</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">De</forename><surname>Sa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ce</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Ré</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the VLDB Endowment</title>
+		<imprint>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page" from="1310" to="1321" />
+			<date type="published" when="2015">2015. 2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Probabilistic Databases</title>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Suciu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Olteanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Ré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christoph</forename><surname>Koch</surname></persName>
+		</author>
+		<idno type="DOI">10.2200/S00362ED1V01Y201105DTM016</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Morgan &amp; Claypool</title>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Introducing System One Models &amp; Jev</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">I</forename><surname>Typesafe</surname></persName>
+		</author>
+		<ptr target="https://typesafe.ai/blog/introducing-system-one-models-and-jev" />
+	</analytic>
+	<monogr>
+		<title level="j">TypeSafe AI Blog</title>
+		<imprint>
+			<date type="published" when="2026-09-15">2026. 15 September 2026. 8 November 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<monogr>
+		<author>
+			<persName><forename type="first">Zhengle</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanxu</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fuheng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunwei</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2610.02046</idno>
+		<ptr target="https://arxiv.org/abs/2610.02046" />
+		<title level="m">Prune First, Decide Fast: Scalable Semantic Query Processing with JEVDB</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Trio: A System for Integrated Management of Data, Accuracy, and Lineage</title>
+		<author>
+			<persName><forename type="first">Jennifer</forename><surname>Widom</surname></persName>
+		</author>
+		<ptr target="https://www.cidrdb.org/cidr2005/papers/P22.pdf" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Second Biennial Conference on Innovative Data Systems Research (CIDR)</title>
+		<meeting>the Second Biennial Conference on Innovative Data Systems Research (CIDR)</meeting>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Cut Costs, Not Accuracy: LLM-Powered Data Processing with Guarantees</title>
+		<author>
+			<persName><forename type="first">Sepanta</forename><surname>Zeighami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shreya</forename><surname>Shankar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><surname>Parameswaran</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3769776</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page" from="1" to="26" />
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,1600 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Learning to Navigate in Mazes with Novel Layouts using Abstract Top-down Maps</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Khoury College of Computer Sciences Northeastern University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Lawson</forename><forename type="middle">L S</forename><surname>Wong</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">Khoury College of Computer Sciences Northeastern University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Learning to Navigate in Mazes with Novel Layouts using Abstract Top-down Maps</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">251A9DFA473D8577267748952DDE8B52</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T09:17+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Learning navigation capabilities in different environments has long been one of the major challenges in decision-making. In this work, we focus on zero-shot navigation ability using given abstract 2-D top-down maps. Like human navigation by reading a paper map, the agent reads the map as an image when navigating in a novel layout, after learning to navigate on a set of training maps. We propose a modelbased reinforcement learning approach for this multi-task learning problem, where it jointly learns a hypermodel that takes top-down maps as input and predicts the weights of the transition network. We use the DeepMind Lab environment and customize layouts using generated maps. Our method can adapt better to novel environments in zero-shot and is more robust to noise.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>If we provide a rough solution of a problem to a robot, can the robot learn to follow the solution effectively? In this paper, we study this question within the context of maze navigation, where an agent is situated within a maze whose layout has never been seen before, and the agent is expected to navigate to a goal without first training on or even exploring this novel maze. This task may appear impossible without further guidance, but we will provide the agent with additional information: an abstract 2-D top-down map, treated as an image, that illustrates the rough layout of the 3-D environment, as well as indicators of its start and goal locations ("abstract map" in Figure <ref type="figure">1</ref>). This is akin to a tourist attempting to find a landmark in a new city: without any further help, this would be very challenging; but when equipped with a 2-D map of environment layout, the tourist can easily plan a path to reach the goal without needing to explore or train excessively.</p><p>In our case, we are most concerned with zero-shot navigation in novel environments, where the agent cannot perform further training or even exploration of the new environment; all that is needed to accomplish the task is technically provided by the abstract 2-D map. This differs from the vast set of approaches based on simultaneous localization and mapping (SLAM) typically used in robot navigation <ref type="bibr" target="#b33">(Thrun et al., 2005)</ref>, where the agent can explore and build an accurate but specific occupancy map of each environment prior to navigation. Recently, navigation approaches based on deep reinforcement learning (RL) approaches have also emerged, although they often require extensive training in the same environment <ref type="bibr" target="#b23">(Mirowski et al., 2017;</ref><ref type="bibr">2018)</ref>. Some deep RL approaches are even capable of navigating novel environments with new goals or layouts without further training; however, these approaches typically learn the strategy of efficiently exploring the new environment to understand the layout and find the goal, then exploiting that knowledge for the remainder of the episode to repeatedly reach that goal quickly <ref type="bibr" target="#b16">(Jaderberg et al., 2017)</ref>. In contrast, since the solution is essentially provided to the agent via the abstract 2-D map, we require a more stringent version of zero-shot navigation, where it should not explore the new environment; instead, we expect the agent to produce a near-optimal path in its first (and only) approach to the goal. Figure <ref type="figure">1</ref>: We develop an agent that can perform zero-shot navigation on unseen maps T (in DeepMind Lab, blue box), without needing to first explore the new 3-D environment. Instead, the agent is given the top-down view as additional guidance: an abstract 2-D occupancy map, and a goal and start position (bottom-left black dot and top-right gray dot). The map provides a rough solution solution, the path cannot be directly followed due to the continuous nature of the agent's environment, as well as unknown map scale, inaccuracies in the map, and noisy localization.</p><p>The solution to navigation using the provided abstract map seems obvious: we should localize ourselves on the abstract map (image), plan a path, and simply follow it. However, this approach suffers from a key difficulty: determining the correspondence between 2-D image maps and 3-D environments. It is not obvious how to execute the abstract plan in practice because the state and action spaces are completely different, and may even be discrete in the abstract map but continuous in the real environment.</p><p>Instead, in this paper we explore an alternative approach that avoids explicitly localizing and planning on the abstract map. The key idea is to plan in a learned model that only considers the abstract map (and start/goal information) as contextual input, but does not directly plan on the map image itself. Specifically, we propose learning a task-conditioned hypermodel that uses the abstract map context to produce the environment-specific parameters (weights) of a latent-state transition dynamics model. We then perform planning by using sampling-based forward search on this task-specific dynamics model. Importantly, although the learned transition model operates in latent state space, it uses the agent's original action space, so that planned trajectories can be directly executed in the environment, without needing to solve the aforementioned correspondence problem. The hypermodel and the state encoder are learned in an end-to-end fashion, using loss functions that assess whether the learned components were able to support effective planning.</p><p>We refer to our method as the Map-conditioned Multi-task Navigator (MMN). We start with a model-based RL algorithm, MuZero <ref type="bibr" target="#b31">(Schrittwieser et al., 2020)</ref>, and introduce the above taskconditioned hypermodel based on HyperNetworks <ref type="bibr" target="#b11">(Ha et al., 2017)</ref>. To tackle challenges in training, we additionally introduce an n-step generalization of Hindsight Experience Replay (HER) <ref type="bibr" target="#b1">(Andrychowicz et al., 2017)</ref> and an auxiliary hypermodel loss. Additionally, we introduce a modelfree RL baseline, named Map-conditioned Ape-X HER DQN (MAH). This method builds upon DQN <ref type="bibr" target="#b25">(Mnih et al., 2015;</ref><ref type="bibr" target="#b13">Horgan et al., 2018)</ref> and augments the input with the provided abstract map, and uses standard single-step HER.</p><p>In experiments performed in DeepMind Lab <ref type="bibr" target="#b3">(Beattie et al., 2016)</ref>, a 3-D maze simulation environment shown in Figure <ref type="figure">1</ref>, we show that both approaches achieve effective zero-shot navigation in novel environment layouts, though the model-based MMN is significantly better at long-distance navigation. Additionally, whereas a baseline approach using deterministic path planning and reactive navigation quickly fails when the map is inaccurate or localization is noisy, our experiments suggest that MMN is significantly more robust to such noise.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Related work</head><p>Navigation is widely studied in robotics, vision, RL, and beyond; to limit the scope, we focus on zero-shot navigation in novel environments, which is most relevant to this work. This excludes traditional approaches based on SLAM <ref type="bibr" target="#b33">(Thrun et al., 2005)</ref>, since those methods need to explicitly build a map before navigation, and the map can only be used for the corresponding environment and cannot be transferred to other layouts. Learning-based methods (e.g., <ref type="bibr" target="#b23">Mirowski et al. (2017;</ref><ref type="bibr">2018)</ref>) also require extensive training data from the same environment; they demonstrate generalization to new goals in the environment, but not transfer to new layouts. <ref type="bibr">Jaderberg et</ref>  <ref type="formula">al. (2017); Chen  et al. (2019); Gupta et al. (2020); Chaplot et al. (2020)</ref>demonstrate agents that learn strategies to explore the new environment and potentially build maps of the environment during exploration; in contrast, we are interested in agents that do not need to explore the new environment. <ref type="bibr" target="#b10">Gupta et al. (2020)</ref> learns to exploit semantic cues from its rich visual input, which is orthogonal to our work since we use the state directly. Other domains such as first-person-shooting games also involve agents navigating in novel environments <ref type="bibr" target="#b20">(Lample &amp; Chaplot, 2017;</ref><ref type="bibr" target="#b8">Dosovitskiy &amp; Koltun, 2017;</ref><ref type="bibr" target="#b43">Zhong et al., 2020)</ref>, but since navigation is not the primary task in those domains, the agents may not need to actually reach the specified goal (if any). Most closely related to our work is <ref type="bibr" target="#b4">Brunner et al. (2018)</ref>, who also use 2-D occupancy maps as additional input and perform experiments in DeepMind Lab. Their approach is specific to map-based navigation, whereas our methodology aims to be less domain specific. <ref type="formula">Huang et al. (2021)</ref>also use HyperNetworks on robot manipulation tasks.</p><p>Our work is an instance of end-to-end model-based planning <ref type="bibr" target="#b32">(Tamar et al., 2016;</ref><ref type="bibr" target="#b27">Oh et al., 2017;</ref><ref type="bibr" target="#b31">Schrittwieser et al., 2020;</ref><ref type="bibr">Zhao et al., 2023c)</ref>. It has also been referred to as implicit model-based planning since the model is learned implicitly, compared to approaches with explicit models <ref type="bibr" target="#b36">(Xie et al., 2020;</ref><ref type="bibr" target="#b19">Kumar et al., 2024)</ref>. It rolls out trajectories using a learnable transition model and jointly trains the value and policy networks along with the transition network. This is different from decoupled model learning and planning, such as Dyna-style <ref type="bibr" target="#b30">(Pong et al., 2018)</ref>. One important distinction in end-to-end planning is whether the gradients are passed through the planning computation. For example, MuZero <ref type="bibr" target="#b31">(Schrittwieser et al., 2020)</ref> uses sampling-based search method, Monte Carlo tree search (MCTS), that is hard to differentiate though. Other sampling-based approaches include <ref type="bibr" target="#b12">(Hafner et al., 2019;</ref><ref type="bibr" target="#b7">Chua et al., 2018;</ref><ref type="bibr">Zhao et al., 2024a;</ref><ref type="bibr">2023a)</ref>. Another thread of work includes Value Iteration Networks and its variants <ref type="bibr" target="#b32">(Tamar et al., 2016;</ref><ref type="bibr" target="#b21">Lee et al., 2018;</ref><ref type="bibr">Zhao et al., 2023c;</ref><ref type="bibr">b;</ref><ref type="bibr">2024b</ref>; ?), which iteratively applies Bellman operators and is easily differentiable. They have also been used in end-to-end navigation, including CMP <ref type="bibr" target="#b10">(Gupta et al., 2020)</ref> and DAN <ref type="bibr" target="#b18">(Karkus et al., 2019)</ref>. However, they are limited to grid-like structure as the VIN backbone is 2-D convolution. Additionally, a body of work <ref type="bibr">(Parisotto &amp; Salakhutdinov, 2018;</ref><ref type="bibr" target="#b2">Banino et al., 2018;</ref><ref type="bibr" target="#b9">Fortunato et al., 2019;</ref><ref type="bibr" target="#b35">Wayne et al., 2018;</ref><ref type="bibr" target="#b22">Ma et al., 2020;</ref><ref type="bibr" target="#b29">Park et al., 2022;</ref><ref type="bibr" target="#b37">Zhao et al., 2022;</ref><ref type="bibr" target="#b14">Howell et al., 2023;</ref><ref type="bibr" target="#b17">Jia et al., 2024)</ref> studies learning structured latent models or representations useful for planning, such as using symmetry.</p><p>Our method is based on MuZero <ref type="bibr" target="#b31">(Schrittwieser et al., 2020)</ref>, which has only been used on singlemap/goal navigation because it learns purely from rewards. We augment the approach with task conditioning (map and goal) to generalize to new layouts. <ref type="bibr" target="#b26">Moro et al. (2022)</ref> also introduced goalrelabeling for AlphaZero and applied it in 2-D navigation; however, AlphaZero requires a given model, whereas MuZero jointly learns and plans with a model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Problem statement</head><p>We consider a distribution of navigation tasks ρ(T ). Each task is different in two aspects: map layout and goal location. (1) Abstract map. The layout of each navigation task is specified by an abstract map. Specifically, an abstract map m ∈ R N ×N is a 2-D occupancy grid, where cell with 1s (black) indicate walls and 0s (white) indicate nagivable spaces. A cell does not correspond to the agent's world, so the agent needs to learn to localize itself on an abstract 2-D map (i.e., to know which part of map it is currently at). We generate a set of maps and guarantee that any valid positions are reachable, i.e., there is only one connected component in a map. (2) Goal position. Given a map, we can then specify a pair of start and goal position. Both start and goal are represented as a "one-hot" occupancy grid g ∈ R 2×N ×N provided to the agent. For simplicity, we use g to refer to both start and goal, and we denote the provided map and start-goal positions c = (m, g) as the task context.</p><p>We formulate each navigation task as a goal-reaching Markov decision process (MDP), consisting of a tuple ⟨S, A, P, R G , ρ 0 , γ⟩, where S is the state space, A is the action space, P is the transition probability function P : S × A → ∆(S), ρ 0 = ρ(s 0 ) is the initial state distribution, and γ ∈ (0, 1] is the discount factor. In the learning, we assume transitions are deterministic. For each task, the objective is to reach a subset of state space S G ⊂ S indicated by a reward function R G : S × A → R. We denote a task as T = ⟨P, R G , ρ 0 ⟩, since a map and goal specify the dynamics and reward function of a MDP, respectively. In the episodic goal-reaching setting, the objective is typically not discounted (γ = 1) and the reward is -1 for all non-goal states, i.e., R G (s, a) = -I[s ̸ = g] for g ∈ S G .</p><p>We emphasize that although the abstract map's occupancy grid corresponds to the environmental layout, the correspondence between abstract "states" (grid cells) and agent states (pose and velocity) is not known in advance, and likewise for actions (grid-cell transitions vs. forward/backward/rotate). Furthermore, the learned correspondence may not be reliable due to inaccuracies in the abstract map and localization error. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Learning to navigate using abstract maps</head><p>This section presents an approach that can effectively use abstract maps (in image form) by end-toend model-based planning based on MuZero <ref type="bibr" target="#b31">(Schrittwieser et al., 2020)</ref>. We expect the agent to be able to efficiently train on multiple maps as well as generalize to new maps. This poses several technical challenges. (i) A local change in map may introduce entirely different environment structure, so we need the model and planner to adapt to the task context in a different way than conditioning on state, and not directly condition on the entire task context. (ii) During training, we can only rely on a very small proportion of training tasks (e.g., 20 of 13×13 maps). This requires compositional generalization from existing map patches to novel combinations of patches. (iii) The reward signal is sparse, but model learning is done jointly and purely relies on reward signal. To this end, we first introduce the idea of using a hypermodel that learns to predict weights of transition model, instead of state output directly, to tackle (i) and (ii). For challenge (iii), we use the idea from Hindsight Experience Replay (HER) <ref type="bibr" target="#b1">(Andrychowicz et al., 2017)</ref> to reuse failure experience and also add an auxiliary loss of predicting transitions (described in Appendix A).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Task-conditioned hypermodel</head><p>Our goal is to create a transition model that accurately handles various map inputs, enabling planning in 3D environments with arbitrary layouts. In a single-task training schema, a straightforward approach would be to learn a parameterized transition function f i (s, a) for each individual map. However, we aim to leverage shared knowledge between navigation tasks, where maps often exhibit common local patterns and require the ability to generalize to recombination of known patterns.</p><p>For instance, in Figure <ref type="figure" target="#fig_0">2</ref>, moving right on the center of the box in the left map shares computation with the right map. By enabling the agent to recognize these local computational patterns, it can transfer to new tasks by compositional generalization.</p><p>We propose to build a meta network h ψ , or hypermodel, to learn the "computation" of the transition model f ψ simultaneously for all maps with abstract 2-D maps as input. The transition model for task T (map-goal pair) is a function f i that maps current (latent) state and action to a next (latent) state. We parameterize a transition function f i as a neural network with its parameter vector ϕ i . The set {f i } represents transition functions of all tasks belonging to a navigation schema (e.g., a certain size of map), and these tasks have similar structure. This set of transition functions/networks are characterized by the context variables c = (m, g), i.e., the abstract 2-D map and goal. <ref type="foot" target="#foot_0">1</ref> This implies that parameter vectors ϕ i live in a low-dimensional manifold. Thus, we define a mapping h : C → Φ that maps the context of a task to the parameter vector ϕ i of its transition function f i , predicting state s ′ and reward r. We parameterize h also as a network with parameter ψ:</p><formula xml:id="formula_0">2 h ψ : c → ϕ, f ϕ : s, a → s ′ , r.</formula><p>This can be viewed as soft weight sharing between multiple tasks. It efficiently maps low-dimensional structure in the MDP, specified by the map, to computation of the transition model. It may also be viewed as a structured learned "dot-product" between task context c T and state and action s t , a t to predict the next state. The idea of predicting the weights of a main network using another meta-network is also known as HyperNetworks <ref type="bibr" target="#b11">(Ha et al., 2017;</ref><ref type="bibr" target="#b34">von Oswald et al., 2020)</ref>. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Planning using a learned hypermodel</head><p>Equipped with a map-conditioned model, we use it to search for actions according to the map layout and goal location: (a 1 , ..., a k ) = Plan({s i }, c, f ϕ ). We follow MuZero <ref type="bibr" target="#b31">Schrittwieser et al. (2020)</ref> to use Monte-Carlo tree search (MCTS) to search with the learned hypermodel f ϕ . The planner needs to act based on different task inputs, which necessitates a task-dependent value function that differs from the single-task setup in MuZero. Consequently, the planner Plan(s i , c, f ϕ ) must strongly correlate its computation with the map and goal input c = (m, g), which presents a challenge for model-free reactive agents. As shown in Figure <ref type="figure" target="#fig_1">3</ref> (left), we begin by encoding the observed joint state o t into a latent space s t using the learned encoder e θ (o t ). This serves as the root node of the search tree. To predict the next state given a latent state and a candidate action, we use the hypermodel f ϕ . For each state (blue circle nodes), we use another network g θ (s t , c) to predict the policy π t and value function v t (not shown). These networks guide the search, where the value network estimates the future value and the policy network provides candidate actions for rollout in MCTS (blue circles), as described in <ref type="bibr" target="#b31">Schrittwieser et al. (2020)</ref>. During training, they are trained to minimize the loss with searched values and actions. Once a number of MCTS simulations are completed (yellow rounded boxes), we backup the statistics to the root node and sample an action (green boxes) from the searched action distribution (purple boxes). The trajectory and corresponding abstract map and goal (c T , {s t , a t , r t , s t+1 } t ) are saved to a centralized replay buffer for training.</p><p>At zero-shot evaluation time, given a new abstract map, we plan with the trained hypermodel:</p><p>(1) given a map and goal c T = (m T , g T ), at the beginning of the episode, compute the hypermodel weights ϕ = h(c; ψ) by applying the meta-network on the task context c T , (2) start MCTS simulations using the hypermodel f (s, a; ϕ) for latent state predictions, (3) get an action and transit to next state, and go to step (2) and repeat. Moreover, if we assume access to a landmark oracle on given maps, we can perform hierarchical navigation by generating a sequence of local subgoals {(m, g i )} n i=1 , and plan to sequentially achieve each landmark; see Section 5.3 for more details. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Experiments</head><p>In the experiments, we assess our method and analyze its performance on DeepMind Lab <ref type="bibr" target="#b3">(Beattie et al., 2016)</ref> maze navigation environment. We focus on zero-shot evaluation results.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Experimental setup</head><p>We perform experiments on DeepMind Lab <ref type="bibr" target="#b3">(Beattie et al., 2016)</ref>, an RL environment suite supporting customizing 2-D map layout. As shown in Figure <ref type="figure">1</ref>, we generate a set of abstract 2-D maps, and use them to generate 3-D environments in DeepMind Lab. Each cell on the abstract map corresponds to 100 units in the agent world. In each generated map, all valid positions are reachable, i.e., there is only one connected component in the map. Given a sampled map, we then generate a start-goal position within a given distance range. Throughout each task, the agent receives the abstract map and start/goal location indicators, the joint state vector o ∈ R 12 (consisting of position R 3 , orientation R 3 , translational and rotational velocity R 6 ), and reward signal r. The action space is {forward, backward, strafe left, strafe right, look left, look right}, with an action repeat of 10. This means that, at maximum forward velocity, the agent can traverse a 100 × 100 block in two steps, but typically takes longer because the agent may slow down for rotations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Training settings</head><p>We train a set of agents on a variety of training settings, which have several key options: (1) Map size. We mainly train on sets of 13 × 13, 15 × 15, 17 × 17, 19 × 19, 21 × 21 maps. One cell in the abstract map is equivalent to a 100 × 100 block in the agent's world. (2) Goal distance. During training, we generate local start-goal pairs with distance between 1 and 5 in the abstract map. (3) Map availability. For each map size, we train all agents on the same set of 20 generated maps, with different randomly sampled start-goal pairs in each episode.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Evaluation settings</head><p>We have several settings for evaluation: (1) Zero-shot transfer. We mainly study this type of generalization, where the agent is presented with 20 unseen evaluation maps, and has to navigate between randomly generated start-goal pairs of varying distances. (2) Goal distance on abstract map. We consider both local navigation and hierarchical navigation. In the local case, we evaluate on a range of distances <ref type="bibr">([1, 15]</ref>) on a set of maps, while in the hierarchical case, we generate a set of landmarks with a fixed distance of 5 between them and provide these to agents sequentially. (3) Perturbation. To understand how errors in the abstract map and in localization affects performance, we evaluate agents with maps and poses perturbed by different strategies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Evaluation metrics</head><p>We mainly report success rate and (approximate) SPL metric <ref type="bibr" target="#b0">(Anderson et al., 2018)</ref> with 95% confidence intervals (higher SPL is better). We report results from fully trained agents to compare asymptotic performance; no training is performed on evaluation maps.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Methods</head><p>We compare our model-based approach against two model-free baselines.</p><p>1. Map-conditioned Multi-task Navigator (MMN), model-based. Our map-conditioned planner based on MuZero and improved with n-step HER and multi-task training. 2. Map-conditioned Ape-X HER DQN (MAH), model-free. Based on Ape-X DQN <ref type="bibr" target="#b13">(Horgan et al., 2018)</ref> and single-step HER <ref type="bibr" target="#b1">(Andrychowicz et al., 2017)</ref>, conditioned on map and goal. 3. Single-task Ape-X HER DQN (DQN † ). Similar to above, but no task context c provided. 4. Random, a reference of the navigation performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Zero-shot local navigation in novel layouts</head><p>For zero-shot generalization of locally trained agents, we train all four agents on 20 of 13 × 13 maps with randomly generated local start-goal pairs with distance <ref type="bibr">[1,</ref><ref type="bibr">5]</ref> in each episode. We train the agents until convergence; MAH typically takes 3× more training episodes and steps. We evaluate all agents on 20 unseen 13 × 13 maps and generate 5 start-goal pairs for each distance from 1 to 15 on each map. The results are shown in Figure <ref type="figure" target="#fig_3">4</ref> left. MMN and MAH generally outperforms the other two baselines. MMN has better performance especially over longer distances, both in success rate and successful-trajectory length (not shown), even though it was only trained on distances ≤ 5. Since we compare fully trained agents, we found MMN performs asymptotically better than MAH. Additionally, as shown in Figure <ref type="figure" target="#fig_3">4</ref> right, we also train and evaluate MMN on larger maps from 15 × 15 to 21 × 21. Observed with similar trend to 13 × 13 maps, when trained with start-goal distance ≤ 5, the agent will find distant goals and larger maps more difficult.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Hierarchical navigation in novel layouts</head><p>We also performed a hierarchical navigation experiment, which requires an additional landmark oracle to generate sequences of subgoals between long-distance start-goal pairs, and evaluate the performance of hierarchical navigation. The agent is trained on 13 × 13 maps, and evaluate on 20 unseen 13 × 13 maps. On each map, we use the top-right corner as the global start position and the bottom-left corner as the global goal position, then plan a shortest path in the abstract 2-D map, and generate a sequence of subgoals with distance 5 between them; this typically results in 3 to 6 intermediate subgoals. The choice of distance 5 is motivated by our previous experiment, and because the agent is trained on distances ≤ 5. Consecutive subgoal pairs are provided sequentially to the agent as local start-goal pairs to navigate. The navigation is considered successful only if the agent reaches the global goal by the end.</p><p>We evaluated MMN and MAH on the 20 evaluation maps. We provide the next subgoal when the current one is reached or until timeout. As shown in Table <ref type="table" target="#tab_0">1</ref>, our model-based MMN outperforms the model-free counterpart by a large margin. MMN can reach 16 out of 20 global goals, which include all 9 successful cases of MAH. We visualize five trajectories of zero-shot hierarchical navigation in Figure <ref type="figure" target="#fig_4">5</ref>. The model-based MMN is more robust to the intermediate failed subgoals by navigating to the new subgoal directly, where the model-free MAH gets stuck frequently. 0.00 0.00 0.00 0.00 0.00 0.00 Random 0.00 0.00 0.00 0.00 0.00 0.00</p><p>In Appendix B, we provide further experiments studying the robustness of our method to various perturbations, including situations where the abstract map contains inaccuracies and where the agent is only provided a noisy version of its location. In general, our learning-based agent is robust to these changes, though performance gradually degrades as the magnitude of perturbation increases.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>In this work, we have presented an end-to-end model-based approach, MMN, for enabling agents to navigate in environments with novel layouts. By using provided abstract 2-D maps and start/goal information, MMN does not require further training or exploration (zero-shot). Compared to the map-conditioned model-free counterpart MAH, both approaches performed well in zero-shot navigation for short distances; for longer distances (with access to a landmark oracle), our model-based approach MMN performed significantly better. In future work, we will explore learned subgoal generators, handle visual observation input, and perform navigation in rich visual environments.</p><p>sampled tasks T ∼ ρ(T ): max h ψ E T ∼ρ(T ) [I(c T ; τT )] , where h ψ (c T ) = ϕ is the meta network predicting the weight of transition network f ϕ . Observe that: I(τ ; c) = H(τ ) -H(τ |c) ≥ H(τ ) + E τ,c [log q(τ |c)], we can equivalently optimize the RHS max h E T [log q(τ |c)] ⇐⇒ max h E (s,a,s ′ ) [log q(s ′ |s, a; h(c))] (subscripts omitted)</p><p>. This objective is equivalent to minimizing the loss between predicted states and true states from environment, for all transition tuples across all tasks. The final loss is given by the sum over multiple steps:</p><formula xml:id="formula_1">L(ψ, ϕ, θ) = n k=1 L k task + L k model ,</formula><p>where k = 1, ..., K, and K is the length of training segment.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Further experiments and results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.1 Robustness to map and localization errors</head><p>To further study the robustness of our method and the importance of each component, we considered breaking three components in closed-loop map-based navigation: Map -(1) → Path -(2) → Environment -(3) → Map (repeat). In general, our learning-based agent is robust to these changes.</p><p>To illustrate the difficulty of the problem, we considered a hard-coded strategy (hand-crafted deterministic planner) based on perfect information of the environment (e.g., can plan on map) for comparison correspondingly:  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Perturbing action mapping</head><p>We break the implicit requirement of known scaling between map and environment. We provide the agent with randomly transformed maps with random perspective transformation, where the ratio (in both x and y directions) is different. As shown in Table <ref type="table" target="#tab_1">2</ref>, Published as a conference paper at RLC 2024 perturbed MMN's performance decreases gracefully compared to unperturbed one, which shows that our agent rely little on this knowledge or any perfect relation. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Perturbing location</head><p>We break the identifiability of agent position (a part of its joint state) by applying random noise to given position. We aim to show that our agent does not rely on the position to understand the map, since providing position in the agent world has no relation with localizing on abstract maps and our learning-based method can adapt to the noise. In Figure <ref type="figure" target="#fig_6">6</ref> (right), even though MMN is trained without noise, it tolerates some amount of noise and maintains relatively high SPL even at 50 units of noise (corresponding to 0.5 cell width). In Figure <ref type="figure" target="#fig_7">7</ref>, we visualize the trajectories of MMN and the deterministic planner to qualitatively demonstrate MMN's robustness to noise. </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 :</head><label>2</label><figDesc>Figure2: Applying the hypermodel h ψ on map m1 and m2 outputs two sets of transition network weights ϕ1 = h ψ (m1, g1) and ϕ2 = h ψ (m2, g2). Each transition network uses their weight ϕi to predict the next state f (s, a; ϕi) = s ′ , illustrated at the bottom. Since the maps may share local patterns at some scales (illustrated by the cropped 3 × 3 patches in light blue), they can be captured by the hypermodel h ψ .</figDesc><graphic coords="4,219.60,234.83,172.78,135.96" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: The planning/learning process. Yellow boxes indicate predictions; grey boxes come from actual interactions. (Left) Inference: search with learned model. Applying MCTS with hypermodel to search for policy and value, and act with a sampled action. (Right) Training: building learning targets. Computing targets and backpropagating from loss. The dark blue line indicates n-step relabelling. We only illustrate backpropagation for one reward node for simplicity. The solid red line shows the gradient flow from auxiliary model loss to the meta-network's weight ψ. The dashed red line is the gradient from task loss.</figDesc><graphic coords="5,90.00,339.43,432.00,171.36" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><figDesc>Figure 3 (right) shows our goal-relabeling scheme and loss functions; see Appendix A for details.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: (Left) Zero-shot evaluation performance on 13 × 13 maps. Local navigation with different distances between start and goal, from 1 to 15. (Right) Performance of our method on larger maps.</figDesc><graphic coords="7,90.00,72.86,196.50,129.60" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Trajectories from hierarchical navigation in zero-shot on 13 × 13 maps. The top row is for MMN and bottom row is for MAH. Since there is a fixed scaling factor from maps to environments, we can compute the corresponding location on the abstract map and visualize trajectories, although this information is not known to the agent. The top-right corner is the start, and the bottom-left is the goal. Darker cells indicate provided subgoals from the landmark oracle. For the first 4 tasks (columns), MMN successfully reached the goals, while MAH failed. Both methods failed in the last task (right-most column).</figDesc><graphic coords="8,90.00,72.86,431.99,161.47" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><figDesc>(1) known perfect maps and intermediate landmarks, (2) scaling factor (unavailable to MMN), and (3) world position on map. Since we assume that it has perfect localization and landmarks, the key step is to reach a landmark given current location, which consists of several procedures: (a) change the orientation to the target landmark, (b) move forward along the direction, and (c) stop at the target cell as soon as possible.Perturbing planningWe try to break the implicit assumption of requiring perfect abstract map information. We adopt the hierarchical setting, but generating subgoals on perturbed maps, where some proportion of the map's occupancy information is flipped. In Figure6(left), as the perturbation level increases, MMN's performance gradually decreases, but it still navigates successfully with significant noise levels.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Violin plots show the SPL of MMN with different map flip ratio (left) and localization noise level (right). The two figures clearly show the negative impact of imperfect information, which also justify the importance of the guidance.</figDesc><graphic coords="14,108.28,492.78,194.38,130.24" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: (left pair) MMN visualized with perturbed locations; even though the provided state is noisy, MMN successfully reaches the goal. (right pair) Deterministic planner is unable to reach the goal when the provided state is noisy. (We only show the unperturbed locations in this case for clarity in visualization.) MMN still reaches the goal with 50 units of noise (0.5 cell), while the deterministic planner gets stuck at some subgoals or runs out of budget.</figDesc><graphic coords="15,118.26,303.65,86.40,85.37" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Hierarchical navigation performance for various distances between the landmarks, measured by SPL and success rate (SR only shown for distance 5). Landmarks are provided subgoals between fixed start-goal pairs on 20 maps. SPL performance is not monotonic because it reflects (lack of) optimality.</figDesc><table><row><cell>Landmark Distance</cell><cell>1</cell><cell>2</cell><cell>3</cell><cell>4</cell><cell cols="2">5 5 (SR)</cell></row><row><cell>MMN</cell><cell cols="5">0.61 0.59 0.68 0.45 0.63</cell><cell>0.80</cell></row><row><cell>MAH</cell><cell cols="5">0.24 0.42 0.45 0.41 0.28</cell><cell>0.45</cell></row><row><cell>DQN  †</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Success rate for perturbing action mapping, comparing with unperturbed MMN for reference.</figDesc><table><row><cell>Goal Distance</cell><cell>2</cell><cell>4</cell><cell>6</cell><cell>8</cell><cell>10</cell></row><row><cell cols="6">MMN (Perturbed) 0.80 0.85 0.71 0.40 0.36</cell></row><row><cell>MMN (Default)</cell><cell cols="5">0.91 0.90 0.71 0.58 0.43</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Concretely, a task context c ∈ R 4×N ×N has four components: downsampled global occupancy map, cropped local occupancy map, and one-hot goal and start occupancy maps; N is downsampled size.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_1"><p>We only predict weights of the transition model f ϕ : S × A → S which operates on a latent state space. The mapping from environment observations to latent states e : O → S is not predicted by a meta network. Since the latent space is low-dimensional, it is feasible to predict weight matrices of a transition network for it.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_2"><p>In our extremely low data regime, the agent only has one start-goal pair on a small set of map. While on low data regime, the agent can train on randomly sampled pairs on the maps. See the Setup for more details.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Further details on our approach</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.1 n-step goal relabelling: Denser reward</head><p>Jointly training a planner with learned model can suffer from lack of reward signal, especially when the model training entirely relies on reward from multiple tasks, which is common in modelbased agents based on value gradients <ref type="bibr" target="#b31">(Schrittwieser et al., 2020;</ref><ref type="bibr" target="#b27">Oh et al., 2017)</ref>. Motivated by this, we introduce a straightforward strategy to enhance the reward signal by implicitly defining a learning curriculum, named n-step hindsight goal relabelling. This generalizes the single-step version of Hindsight Experience Replay (HER) <ref type="bibr" target="#b1">(Andrychowicz et al., 2017)</ref> to n-step return relabeling.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Motivation.</head><p>As shown in Figure <ref type="figure">3</ref> (right), we sample a trajectory of experience (c T , {s t , a t , r t , s t+1 } t ) on a specific map and goal c T = (m T , g T ) from the replay buffer. Observe that, if the agent does not reach the goal area S G (a 100 × 100 cell in the agent's 3-D environment, denoted by a 2-D position g T on the abstract 2-D map), it will only receive reward r t = -1 during the entire episode until timeout. In large maps, this hinders the agent to learn effectively from the current map m T . Even if the agent partially understands a map, it would rarely experiences a specific goal area on the map again. 3 This is more frequent on larger maps in which possible navigable space is larger.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Relabelling n-step returns.</head><p>Motivated by single-step HER, we relabel failed goals to randomly sampled future states (visited area) from the trajectory, and associating states with the relabelled n-step return. Concretely, the task-conditioned bootstrapped n-step return is</p><formula xml:id="formula_2">G T t . = r t+1 + γr t+2 + • • • + γ n v T n , v T n , π T n = g θ (s t , c T )</formula><p>where v T n is the state-value function bootstrapping n steps into the future from the search value and conditional on task context c T . This task-conditioned value function is</p><formula xml:id="formula_3">asymmetric since R 12 = S ̸ = S g = R 2 .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Steps.</head><p>To relabel the task-conditioned bootstrapped n-step return, there are three steps, demonstrated by the blue lines from "N -step Relabel" box. (1) Goal (red boxes). Randomly select a reached state s t ∈ R 12 from the trajectories, then take the 2-D position (x, y) ∈ R 2 in agent world and convert it to a 2-D goal support grid g T S . Then, relabel the goal in task context c T S = (m T , g T S ), keeping the abstracted map and start position unchanged. (2) Reward (orange boxes). Recompute the rewards along the n-step segment. In episodic case, we need to terminate the episode if the agent can reach the relabelled goal area g T S , by marking "done" at the certain timestep or assigning zero discount after that step γ t = 0 to mask the remaining segment. (3) Value (purple circles). Finally, we need to recompute the bootstrapping task-conditioned value v T S n , π T S n = g θ (s t , c T S ). Empirically, this strategy significantly increases the efficiency of our multi-task training by providing smoothing gradients when sampling a mini-batch of n-step targets from successful or failed tasks. It can also be applied to other multi-task agents based on n-step return.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2 Joint optimization: Multi-task value learning</head><p>Our training target has two components. The first component is based on the value gradient objective in MuZero <ref type="bibr" target="#b31">(Schrittwieser et al., 2020;</ref><ref type="bibr" target="#b27">Oh et al., 2017)</ref>, using relabelled experiences from proposed n-step HER. It is denoted by L k task for step k = 1, . . . , K. However, this loss is only suitable for single-task RL.</p><p>Thus, we propose an auxiliary model prediction loss, denoted by L k model in Figure <ref type="figure">3</ref> (right). The motivation is to regularize that the hypermodel f ϕ (s, a, h ψ (c T )) should predict trajectory based on the information of given abstract map and goal c T . The objective corresponds to maximizing the mutual information between task context c T and predicted trajectories τT from the hypermodel on</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Anderson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Angel</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devendra</forename><surname>Singh Chaplot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexey</forename><surname>Dosovitskiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saurabh</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladlen</forename><surname>Koltun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jana</forename><surname>Kosecka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jitendra</forename><surname>Malik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roozbeh</forename><surname>Mottaghi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manolis</forename><surname>Savva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><forename type="middle">R</forename><surname>Zamir</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1807.06757</idno>
+		<title level="m">On evaluation of embodied navigation agents</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Hindsight experience replay</title>
+		<author>
+			<persName><forename type="first">Marcin</forename><surname>Andrychowicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Filip</forename><surname>Wolski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Ray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonas</forename><surname>Schneider</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rachel</forename><surname>Fong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Welinder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bob</forename><surname>Mcgrew</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Josh</forename><surname>Tobin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pieter</forename><surname>Abbeel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wojciech</forename><surname>Zaremba</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Demis Hassabis, Raia Hadsell, and Dharshan Kumaran. Vector-based navigation using grid-like representations in artificial agents</title>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Banino</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Caswell</forename><surname>Barry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benigno</forename><surname>Uria</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Blundell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timothy</forename><surname>Lillicrap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Mirowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Pritzel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><forename type="middle">J</forename><surname>Chadwick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Degris</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><surname>Modayil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Greg</forename><surname>Wayne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hubert</forename><surname>Soyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabio</forename><surname>Viola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ross</forename><surname>Goroshin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neil</forename><surname>Rabinowitz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Razvan</forename><surname>Pascanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charlie</forename><surname>Beattie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stig</forename><surname>Petersen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Sadik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stephen</forename><surname>Gaffney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Helen</forename><surname>King</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koray</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Nature</title>
+		<imprint>
+			<biblScope unit="volume">557</biblScope>
+			<biblScope unit="issue">7705</biblScope>
+			<biblScope unit="page" from="429" to="433" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Beattie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><forename type="middle">Z</forename><surname>Leibo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Denis</forename><surname>Teplyashin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Ward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marcus</forename><surname>Wainwright</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heinrich</forename><surname>Küttler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Lefrancq</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simon</forename><surname>Green</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Víctor</forename><surname>Valdés</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Sadik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Schrittweiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keith</forename><surname>Anderson</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1612.03801</idno>
+		<title level="m">Shane Legg, and Stig Petersen. DeepMind lab</title>
+		<meeting><address><addrLine>Sarah York, Max Cant, Adam Cain, Adrian Bolton, Stephen Gaffney, Helen King</addrLine></address></meeting>
+		<imprint>
+			<publisher>Demis Hassabis</publisher>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Teaching a machine to read maps with deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Gino</forename><surname>Brunner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oliver</forename><surname>Richter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuyi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roger</forename><surname>Wattenhofer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">AAAI Conference on Artificial Intelligence</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Learning to explore using active neural SLAM</title>
+		<author>
+			<persName><forename type="first">Devendra</forename><surname>Singh Chaplot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dhiraj</forename><surname>Gandhi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saurabh</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruslan</forename><surname>Salakhutdinov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Learning exploration policies for navigation</title>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saurabh</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Gupta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Deep reinforcement learning in a handful of trials using probabilistic dynamics models</title>
+		<author>
+			<persName><forename type="first">Kurtland</forename><surname>Chua</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roberto</forename><surname>Calandra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rowan</forename><surname>Mcallister</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Learning to act by predicting the future</title>
+		<author>
+			<persName><forename type="first">Alexey</forename><surname>Dosovitskiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladlen</forename><surname>Koltun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Generalization of reinforcement learners with working and episodic memory</title>
+		<author>
+			<persName><forename type="first">Meire</forename><surname>Fortunato</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Melissa</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Faulkner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steven</forename><surname>Hansen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adrià</forename><surname>Puigdomènech Badia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gavin</forename><surname>Buttimore</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charlie</forename><surname>Deck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><forename type="middle">Z</forename><surname>Leibo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Blundell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Cognitive mapping and planning for visual navigation</title>
+		<author>
+			<persName><forename type="first">Saurabh</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Varun</forename><surname>Tolani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Davidson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rahul</forename><surname>Sukthankar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jitendra</forename><surname>Malik</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal on Computer Vision</title>
+		<imprint>
+			<biblScope unit="volume">128</biblScope>
+			<biblScope unit="page" from="1311" to="1330" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<author>
+			<persName><forename type="first">David</forename><surname>Ha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quoc V</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hypernetworks</surname></persName>
+		</author>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Learning latent dynamics for planning from pixels</title>
+		<author>
+			<persName><forename type="first">Danijar</forename><surname>Hafner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timothy</forename><surname>Lillicrap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ian</forename><surname>Fischer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruben</forename><surname>Villegas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Ha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Honglak</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Davidson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Distributed prioritized experience replay</title>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Horgan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Quan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Budden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Barth-Maron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matteo</forename><surname>Hessel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hado</forename><surname>Van Hasselt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Silver</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Equivariant single view pose prediction via induced and restriction representations</title>
+		<author>
+			<persName><forename type="first">Owen</forename><surname>Howell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Klee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ondrej</forename><surname>Biza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Walters</surname></persName>
+		</author>
+		<ptr target="https://proceedings.neurips.cc/paper_files/paper/2023/file/93" />
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<editor>
+			<persName><forename type="first">A</forename><surname>Oh</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">T</forename><surname>Naumann</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">A</forename><surname>Globerson</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">K</forename><surname>Saenko</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">M</forename><surname>Hardt</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">S</forename><surname>Levine</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="47251" to="47263" />
+		</imprint>
+	</monogr>
+	<note>b3d975f9a2448964a906199db98a9d-Paper-Conference.pdf</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Continual model-based reinforcement learning with hypernetworks</title>
+		<author>
+			<persName><forename type="first">Yizhou</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Homanga</forename><surname>Bharadhwaj</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Shkurti</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Conference on Robotics and Automation</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Reinforcement learning with unsupervised auxiliary tasks</title>
+		<author>
+			<persName><forename type="first">Max</forename><surname>Jaderberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Volodymyr</forename><surname>Mnih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wojciech</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marian</forename><surname>Czarnecki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Schaul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><forename type="middle">Z</forename><surname>Leibo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koray</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Open-vocabulary pick and place via patch-level semantic maps</title>
+		<author>
+			<persName><forename type="first">Mingxi</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haojie</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhewen</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenghao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dian</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><forename type="middle">Xinyu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Walters</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Platt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefanie</forename><surname>Tellex</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>id= cY3jXubzpR&amp;referrer=%5BAuthor%20Console%5D(%2Fgroup%3Fid%3Drobot-learning.org% 2FCoRL%2F2024%2FConference%2FAuthors%23your-submissions</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Differentiable algorithm networks for composable robot learning</title>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Karkus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiao</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Hsu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leslie</forename><surname>Pack Kaelbling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wee</forename><surname>Sun Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tomás</forename><surname>Lozano-Pérez</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Robotics: Science and Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">Nishanth</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Willie</forename><surname>Mcclinton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stephen</forename><surname>Proulx</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tomás</forename><surname>Lozano-Pérez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leslie</forename><surname>Pack Kaelbling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jennifer</forename><surname>Barry</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2402.15025</idno>
+		<title level="m">Practice makes perfect: Planning to learn skill parameter policies</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Playing FPS games with deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Lample</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devendra</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chaplot</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">AAAI Conference on Artificial Intelligence</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Gated path planning networks</title>
+		<author>
+			<persName><forename type="first">Lisa</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emilio</forename><surname>Parisotto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devendra</forename><surname>Singh Chaplot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Xing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruslan</forename><surname>Salakhutdinov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Discriminative particle filter reinforcement learning for complex partial observations</title>
+		<author>
+			<persName><forename type="first">Xiao</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Karkus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Hsu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wee</forename><surname>Sun Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Ye</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Learning to navigate in complex environments</title>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Mirowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Razvan</forename><surname>Pascanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabio</forename><surname>Viola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hubert</forename><surname>Soyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">J</forename><surname>Ballard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Banino</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Misha</forename><surname>Denil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ross</forename><surname>Goroshin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laurent</forename><surname>Sifre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koray</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dharshan</forename><surname>Kumaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raia</forename><surname>Hadsell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Learning to navigate in cities without a map</title>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Mirowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><forename type="middle">Koichi</forename><surname>Grimes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mateusz</forename><surname>Malinowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karl</forename><forename type="middle">Moritz</forename><surname>Hermann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keith</forename><surname>Anderson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Denis</forename><surname>Teplyashin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karen</forename><surname>Simonyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koray</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Zisserman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raia</forename><surname>Hadsell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Daan Wierstra, Shane Legg, and Demis Hassabis. Human-level control through deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Volodymyr</forename><surname>Mnih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koray</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrei</forename><forename type="middle">A</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><surname>Veness</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marc</forename><forename type="middle">G</forename><surname>Bellemare</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Graves</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Riedmiller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><forename type="middle">K</forename><surname>Fidjeland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Georg</forename><surname>Ostrovski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stig</forename><surname>Petersen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Beattie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Sadik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ioannis</forename><surname>Antonoglou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Helen</forename><surname>King</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dharshan</forename><surname>Kumaran</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Nature</title>
+		<imprint>
+			<biblScope unit="volume">518</biblScope>
+			<biblScope unit="page" from="529" to="533" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Goal-directed planning via hindsight experience replay</title>
+		<author>
+			<persName><forename type="first">Lorenzo</forename><surname>Moro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amarildo</forename><surname>Likmeta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Enrico</forename><surname>Prati</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marcello</forename><surname>Restelli</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note>Published as a conference paper at RLC 2024</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Value prediction network</title>
+		<author>
+			<persName><forename type="first">Junhyuk</forename><surname>Oh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Satinder</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Honglak</forename><surname>Lee</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Neural map: Structured memory for deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Emilio</forename><surname>Parisotto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruslan</forename><surname>Salakhutdinov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Learning symmetric embeddings for equivariant world models</title>
+		<author>
+			<persName><forename type="first">Jung</forename><surname>Yeon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Park</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ondrej</forename><surname>Biza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jan</forename><surname>Willem Van De Meent</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Walters</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Temporal difference models: Modelfree deep RL for model-based control</title>
+		<author>
+			<persName><forename type="first">Vitchyr</forename><surname>Pong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shixiang</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Murtaza</forename><surname>Dalal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Mastering Atari, Go, chess and shogi by planning with a learned model</title>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Schrittwieser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ioannis</forename><surname>Antonoglou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Hubert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karen</forename><surname>Simonyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laurent</forename><surname>Sifre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simon</forename><surname>Schmitt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arthur</forename><surname>Guez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><surname>Lockhart</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Demis</forename><surname>Hassabis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thore</forename><surname>Graepel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timothy</forename><surname>Lillicrap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Silver</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Nature</title>
+		<imprint>
+			<biblScope unit="volume">588</biblScope>
+			<biblScope unit="page" from="604" to="609" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Value iteration networks</title>
+		<author>
+			<persName><forename type="first">Aviv</forename><surname>Tamar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Garrett</forename><surname>Thomas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pieter</forename><surname>Abbeel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Thrun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wolfram</forename><surname>Burgard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dieter</forename><surname>Fox</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+			<publisher>Probabilistic Robotics. The MIT Press</publisher>
+			<pubPlace>Cambridge, MA</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Continual learning with hypernetworks</title>
+		<author>
+			<persName><forename type="first">Oswald</forename><surname>Johannes Von</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Henning</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><forename type="middle">F</forename><surname>Grewe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">João</forename><surname>Sacramento</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Greg</forename><surname>Wayne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chia-Chun</forename><surname>Hung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Amos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mehdi</forename><surname>Mirza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arun</forename><surname>Ahuja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Agnieszka</forename><surname>Grabska-Barwinska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jack</forename><surname>Rae</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Mirowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><forename type="middle">Z</forename><surname>Leibo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Santoro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mevlana</forename><surname>Gemici</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Malcolm</forename><surname>Reynolds</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Harley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Josh</forename><surname>Abramson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shakir</forename><surname>Mohamed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danilo</forename><surname>Rezende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Saxton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Cain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chloe</forename><surname>Hillier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Davod</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koray</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matt</forename><surname>Botvinick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Demis</forename><surname>Hassabis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timothy</forename><surname>Lillicrap</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.10760</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Deep imitation learning for bimanual robotic manipulation</title>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Chowdhury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Clara</forename><surname>De Paolis Kaluza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawson</forename><surname>Wong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rose</forename><surname>Yu</surname></persName>
+		</author>
+		<ptr target="https://proceedings.neurips.cc/paper_files/paper/2020/file/18" />
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<editor>
+			<persName><forename type="first">H</forename><surname>Larochelle</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">M</forename><surname>Ranzato</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">R</forename><surname>Hadsell</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">M</forename><forename type="middle">F</forename><surname>Balcan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">H</forename><surname>Lin</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="2327" to="2337" />
+		</imprint>
+	</monogr>
+	<note>a010d2a9813e91907ce88cd9143fdf-Paper.pdf</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Toward compositional generalization in object-oriented world modeling</title>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lingzhi</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Walters</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawson Ls</forename><surname>Wong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<title level="m" type="main">Can euclidean symmetry be leveraged in reinforcement learning and planning</title>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Owen</forename><surname>Howell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jung</forename><forename type="middle">Yeon</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xupeng</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Walters</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawson</forename><forename type="middle">L S</forename><surname>Wong</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2307.08226</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Scaling up and stabilizing differentiable planning with implicit differentiation</title>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huazhe</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawson</forename><forename type="middle">L S</forename><surname>Wong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Integrating symmetry into differentiable planning with steerable convolutions</title>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xupeng</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lingzhi</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Walters</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawson</forename><forename type="middle">L S</forename><surname>Wong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">Equivariant action sampling for reinforcement learning and planning</title>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Owen</forename><forename type="middle">Lewis</forename><surname>Howell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xupeng</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jung</forename><forename type="middle">Yeon</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhewen</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Walters</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawson</forename><forename type="middle">L S</forename><surname>Wong</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=oYD6E6pDWS" />
+	</analytic>
+	<monogr>
+		<title level="m">The 16th International Workshop on the Algorithmic Foundations of Robotics</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">E(2)-equivariant graph planning for navigation</title>
+		<author>
+			<persName><forename type="first">Linfeng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongyu</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taşkın</forename><surname>Padır</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huaizu</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawson</forename><forename type="middle">L S</forename><surname>Wong</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/LRA.2024.3360011</idno>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Robotics and Automation Letters</title>
+		<imprint>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="3371" to="3378" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">RTFM: Generalising to new environment dynamics via reading</title>
+		<author>
+			<persName><forename type="first">Victor</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Rocktäschel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><surname>Grefenstette</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

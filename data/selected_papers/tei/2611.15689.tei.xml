@@ -1,0 +1,1257 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">What World Model Does Active Object Search Need? A Study under Imperfect Detection</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Kyeongryeol</forename><surname>Go</surname></persName>
+							<email>krgo@superb-ai.com</email>
+						</author>
+						<title level="a" type="main">What World Model Does Active Object Search Need? A Study under Imperfect Detection</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">251DE381B182D025FACB6F00E5265062</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:49+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Active object search</term>
+					<term>Bayesian belief</term>
+					<term>World models</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>In active object search, a robot must decide where to look and when to stop. Imperfect detection complicates both decisions: a non-detection may indicate occlusion, an out-of-view target, or a false negative, while a detection may be a false positive. This raises the question of which representations a world model needs to support reliable search under imperfect detection. We introduce Bayesian Active Miss-aware Object Search (BAMOS) to investigate how target belief, occupancy belief, and detector errors affect search decisions. Through comprehensive ablations in Isaac Sim and HSSD houses, we examine the roles of these representations and their update mechanisms across different detector configurations. Notably, target belief and its update mechanisms are critical to search performance, with their contribution generally increasing as detection errors become more prevalent. These findings highlight the importance of maintaining and updating target beliefs to support reliable active search under uncertain detector observations, providing insights into the design of world models for embodied agents. Code is available in our <ref type="url" target="https://github.com/gokyeongryeol/BAMOS">GitHub repository</ref>.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>In active object search, a robot chooses where to point its camera until it can state where a target object is <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b1">2]</ref>. Consider a mobile manipulator instructed to "bring me the mug" while the mug is behind a box on a shelf. Before grasping, it must decide where to look next and when it has gathered enough evidence. When a view yields no detection, the target may be occluded, outside the frame, or visible but missed by the detector (a false negative). Open-vocabulary detectors miss targets often enough that a non-detection alone cannot distinguish these cases. They also report objects that are absent (false positives), so a single detection does not settle the target's location either.</p><p>Interpreting such observations calls for a world model. Most robot world models reconstruct the scene or predict future observations <ref type="bibr" target="#b2">[3,</ref><ref type="bibr" target="#b3">4,</ref><ref type="bibr" target="#b4">5]</ref>. Active object search, however, depends on a narrower quantity: the probability that a view detects the target, given the detector's error rates. Previous methods already maintain beliefs over the target and model visibility <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b5">6]</ref>, but few predict detection from probabilistic occlusion and fitted detector error rates together <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b7">8,</ref><ref type="bibr" target="#b8">9]</ref>. To our knowledge, no controlled study has isolated which of these components the decisions use <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b10">11,</ref><ref type="bibr" target="#b11">12]</ref>. We therefore ask which world-model representations active object search requires when the detector is imperfect.</p><p>We make two contributions. First, we present Bayesian Active Miss-aware Object Search (BAMOS), a belief-based world model that predicts detection rather than the scene (Section 2). It maintains a target belief over the target's location and size and an occupancy belief used only to predict visibility, and it trains no network. Second, the separable components enable a controlled study with an oracle and two open-vocabulary detectors in Isaac Sim <ref type="bibr" target="#b12">[13]</ref> and in Habitat Synthetic Scenes Dataset (HSSD) houses <ref type="bibr" target="#b13">[14]</ref> in Habitat-Sim <ref type="bibr" target="#b14">[15]</ref>. The study replaces the occupancy belief with the true geometry, ablates each component, crosses view and stop rules, and injects detector errors. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Related work.</head><p>Probabilistic object search updates a belief after non-detections, with a hand-set detection probability and binary occlusion <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b6">7]</ref>, or with a point target <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b7">8]</ref>. BAMOS instead fits the detector's error rates and treats the target's size as uncertain. Open-vocabulary object navigation uses real detectors <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b15">16]</ref> and lowers map values where nothing was detected, with heuristic weights <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b10">11]</ref>. BAMOS replaces these weights with a likelihood. World models reconstruct the scene <ref type="bibr" target="#b16">[17,</ref><ref type="bibr" target="#b17">18,</ref><ref type="bibr" target="#b18">19,</ref><ref type="bibr" target="#b19">20]</ref> or predict observations <ref type="bibr" target="#b20">[21,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b22">23]</ref>, although a model need only be accurate in the quantities a decision depends on <ref type="bibr" target="#b23">[24,</ref><ref type="bibr" target="#b24">25]</ref>. BAMOS is a case study of this principle (Appendix E).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">BAMOS</head><p>Task. A single target object lies in an indoor scene. The robot knows its category but not its location or size. The target's hidden state is X = (L, S): the cell L that holds its centre and its size scale S, with values v and s. At each step the robot teleports its RGB-D camera to a reachable pose q, takes a frame, and the detector returns a mask (DET) or nothing (NO_DET). D t denotes all observations up to step t. The episode ends at a declaration or after B views. We assume a static scene, a known empty layout with unknown furniture, and exact depth and poses (Appendix C).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Overview.</head><p>For each hypothesis of the target's location and size, BAMOS predicts the probability that a view detects the target (Figure <ref type="figure" target="#fig_0">1</ref>). A target belief gives the probability that the target is at a location. An occupancy belief over voxels determines how likely a view is to see that location. An observation model combines this visibility with the projected area, the image border and the detector's error rates. Information gain selects views, and a confirming view precedes each declaration. Three occupancy and six detector constants are fitted on calibration frames (Appendix B).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Occupancy belief.</head><p>The occupancy belief b t (g) = P (voxel g occupied | D t ) starts at a prior p 0 and is used only to predict visibility. A depth ray that enters a voxel ends there with probability q occ if the voxel is occupied and q free if it is free. If voxel g has been hit n hit t (g) times and passed n pass t (g) times, Bayes' rule in odds form gives</p><formula xml:id="formula_0">logit b t (g) = logit p 0 + n hit t (g) log q occ q free + n pass t (g) log 1 -q occ 1 -q free .<label>(1)</label></formula><p>Hits raise these odds and passes lower them. Unobserved voxels stay at p 0 and are partially opaque.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Observation model.</head><p>The probability that a view from q detects a target at</p><formula xml:id="formula_1">(v, s) is r t,q (v, s) = η f + (1 -η f ) η t T t,q (v, s) h ( ϕ q (v, s) a q (v, s) ) . (<label>2</label></formula><formula xml:id="formula_2">)</formula><p>A detection is either a false positive, at rate η f , or a true one. A true detection requires the detector to fire (η t in plain view), an unoccluded target (T ), and enough image area (h). T is the probability, under the occupancy belief, that a ray reaches the hypothesis. h is a soft threshold on the visible area, the expected area a q times the share ϕ q inside the frame. It rises from 0 to 1 around a fitted area a 0 , so a small or distant target is rarely detected. The target belief therefore includes size.</p><p>Target belief. The target belief π t (v, s) = P (L = v, S = s | D t ) covers cells on a lattice and a few size scales, with a uniform prior. A frame from pose q with outcome o updates it by Bayes' rule with likelihood f . Here c is the centroid of a DET's back-projected mask:</p><formula xml:id="formula_3">π t+1 (v, s) ∝ π t (v, s) f (o | v, s), f (o | v, s) = { r t,q (v, s) κ(c | v, s), o = (DET, c), 1 -r t,q (v, s), o = NO_DET.<label>(3)</label></formula><p>The mask position term κ mixes a uniform density for false positives with a Gaussian near the cell centre for true detections (Appendix A). In the non-detection update, hypotheses the view should have revealed lose most of their probability, while hidden or out-of-frame ones, with r t,q (v, s) near η f , keep most of it. A non-detection thus shifts belief to unobserved regions.</p><p>View selection and stopping. The next view is the unvisited pose q whose detection event Z q is most informative about X, given the observations so far:</p><formula xml:id="formula_4">U t (q) = I(Z q ; X | D t ) = H b ( ∑ v,s π t (v, s) r t,q (v, s) ) - ∑ v,s π t (v, s) H b ( r t,q (v, s) ) , (<label>4</label></formula><formula xml:id="formula_5">)</formula><p>with H b the binary entropy. When a DET raises a cell v to probability 0.5, the robot takes a confirming view, which best observes v. It declares v if this view detects the target again and the target lies within τ of v with probability at least 0.5 (the belief stop); otherwise the search continues.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Experiments</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Setup</head><p>Environments. In Isaac Sim, 345 test episodes each place a 0.1-0.3 m cube or sphere behind an occluder, in four room types. A declaration succeeds within τ = 0.2 m of the target, and the budget is B = 60 views. In HSSD houses, 1,248 ObjectNav validation episodes in 42 houses each ask for any instance of a category, with τ = 0.5 m and B = 200 views (Appendix F).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Detectors.</head><p>The oracle reports the target's mask whenever a few pixels are visible. SAM 3 <ref type="bibr" target="#b25">[26]</ref> and Falcon-Perception <ref type="bibr" target="#b26">[27]</ref> take a text query, and both miss visible targets. SAM 3 returns confidence scores, whose threshold can be raised to trade more false negatives for fewer false positives. Falcon-Perception, by contrast, returns no scores to filter its masks, so it reports more false positives.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Comparisons.</head><p>We compare BAMOS with four groups of variants by success@B, the fraction of episodes declared correctly within B views. Three groups vary the world model, and one varies the detector. First, BAMOS with true geometry replaces the occupancy belief with a perfect scene reconstruction. Second, ablations remove the target belief, the occupancy belief, the non-detection update or the mask position (κ ≡ 1). Third, we cross view rules with stop rules. Fourth, we inject false negatives or false positives into the oracle at per-frame rates of 0.1-0.3 and refit the constants.</p><p>Note that without a target belief, information gain and the belief stop do not apply. The robot then picks the pose newly viewing the most T -weighted cells (visibility-weighted coverage) and stops at the first detection (first-mask stop). The crossed comparison adds unweighted field-of-view coverage.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Results</head><p>Can the occupancy belief substitute for the true geometry? In Isaac Sim, BAMOS matches or slightly exceeds its true-geometry variant with every detector (Table <ref type="table" target="#tab_0">1</ref>). In HSSD houses it trails by 0.001, 0.044 and 0.072 with the oracle, SAM 3 and Falcon-Perception. This gap likely reflects occupancy errors, more common in cluttered multi-room HSSD houses with a shorter depth range.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Which components does the search rely on?</head><p>Removing a component that the decisions use should lower success (Table <ref type="table" target="#tab_0">1</ref>, Figure <ref type="figure" target="#fig_1">2</ref>). The loss from removing the target belief grows with detector error, from the oracle through SAM 3 to Falcon-Perception. Removing the non-detection update or the Table 3: Effect of injected detector errors. Success@B with errors injected into the oracle.</p><p>mask position lowers success in all six settings. Without the mask position, a detection raises every cell in view, so a wrong cell is more often declared. Removing the occupancy belief costs less than removing either update in every setting. With Falcon-Perception in HSSD houses, it raises success, suggesting that the occupancy errors noted earlier can outweigh its benefit.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>How do view selection and stopping interact?</head><p>Removing the target belief changes both decisions, so Table <ref type="table" target="#tab_1">2</ref> separates them in Isaac Sim (Appendix D). With the belief stop, information gain matches or exceeds both coverage rules, and weighting cells by T raises coverage success by 0.142-0.356. The view rule matters most with SAM 3, which needs a target to appear large (highest fitted a 0 ) and so benefits most from well-chosen views. The stop rule matters most with Falcon-Perception, where a first-mask stop declares its frequent false positives, halving success under information gain.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>How do false negatives and false positives affect the search?</head><p>Injected into the oracle (Table <ref type="table">3</ref>), false negatives at rates up to 0.3 reduce success by at most 0.018. False positives reduce it by up to 0.154 in Isaac Sim and 0.402 in HSSD houses. This is likely because an injected false positive usually marks a real object, which the confirming view can mark again, satisfying the belief stop.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Conclusion</head><p>We asked what world model active object search needs under imperfect detection. BAMOS's success came mainly from how the target belief interprets detections and non-detections, a contribution that grew as the detector became less reliable. Scene geometry entered only through visibility, and an occupancy belief came close to the true geometry in success. Within the evaluated scope, a world model can thus centre on decision-relevant observations, judged by its effect on the decision.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Model details</head><p>This section gives the implementation of Section 2, in the same order.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.1 Occupancy belief</head><p>The hit and pass counts of Equation ( <ref type="formula" target="#formula_0">1</ref>) include every voxel that a depth frame observes. Three design choices define what "observes" means.</p><p>Rays. We cast a ray from every second pixel (every fourth in HSSD houses). A ray ends at its measured depth, which is a hit in the voxel there, and passes every voxel before it. A ray without a valid depth passes all voxels up to z max , 15 m in Isaac Sim and 5 m in HSSD houses. The HSSD sensor clips depths nearer than 0.5 m. Such a ray counts as a hit at 0.5 m and passes nothing. Each voxel counts at most once per frame, and a hit takes precedence over a pass. Frames are therefore independent given the voxel's state.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Mask pixels.</head><p>Inside a reported mask, ray ends are not counted as hits. Otherwise, the target's own surface would be mistaken for an occluder in front of it. A false positive's mask may cover a real object, whose surface is then not counted either.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Order.</head><p>A frame first updates the target belief with Equation (3) and only then the occupancy belief. The detection probability r thus always uses the occupancy belief from before the frame.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2 Observation model</head><p>The detection probability of Equation ( <ref type="formula" target="#formula_1">2</ref>) has three geometric factors: the visibility T , the expected image area a and the in-image share ϕ. The soft threshold h turns their product into a detection rate.</p><p>Visibility. A ray that enters voxel g passes through it without terminating with probability</p><formula xml:id="formula_6">p pass t (g) = 1 -b t (g) q occ - ( 1 -b t (g) ) q free .<label>(5)</label></formula><p>Since voxels are independent, a ray from the camera position p q reaches a point y unoccluded with a probability equal to the product of these probabilities along the ray. The visibility of a hypothesis averages this product over nine points y 1 , . . . , y 9 of its front face (Equation ( <ref type="formula" target="#formula_7">6</ref>)). The front face is a square of side s through x v + s 2 n q , facing the camera, and the points form a 3 × 3 grid on it:</p><formula xml:id="formula_7">T t,q (v, s) = 1 9 9 ∑ k=1 ∏ g∈ray(pq,y k ) p pass t (g).<label>(6)</label></formula><p>Two segments of each ray are excluded: its last δ = 0.1 m and the camera's own voxel. The margin prevents the supporting surface, and the target's own surface when the cell centre is offset from the target's centre, from counting as occlusion. As a consequence, an occluder within δ of the target is ignored. T depends only on the camera position, so all orientations at a position share it.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Expected image area.</head><p>A body of size scale s whose centre lies at depth z along the optical axis covers, on average, the image fraction</p><formula xml:id="formula_8">a q (v, s) = f x f y s 2 N x N y max{z, z min } 2 , (<label>7</label></formula><formula xml:id="formula_9">)</formula><p>with focal lengths f x , f y in pixels, an image of N x × N y pixels and z min the camera's near limit (0.1 m; HSSD 0.5 m). It decreases with the square of the distance and increases with the square of the size.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>In-image share.</head><p>A target truncated by the image border is only partially visible. We model its silhouette as a square of the same area, of side w = √ f x f y s/z pixels, centred on the projection (x, ȳ) of x v . The share of this square inside the image is</p><formula xml:id="formula_10">ϕ q (v, s) = 1{z min ≤ z ≤ z max } ρ(x; N x ) ρ(ȳ; N y ),<label>(8)</label></formula><formula xml:id="formula_11">ρ(x; n) = [ min{x + w/2, n -1 2 } -max{x -w/2, -1 2 } w ] 1 0 , (<label>9</label></formula><formula xml:id="formula_12">)</formula><p>where [•] 1 0 clips to [0, 1]. A test on the centre alone would set r = η f for a hypothesis whose centre is just outside the image although part of its body appears in the image. ϕ retains the visible fraction instead.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Soft threshold.</head><p>The detector fires on the visible area ϕ q a q with relative rate h(ϕ q a q ), where</p><formula xml:id="formula_13">h(x) = x γ x γ + a γ 0 . (<label>10</label></formula><formula xml:id="formula_14">)</formula><p>It is 0 for a vanishing area, 1  2 at the midpoint a 0 , and 1 for a large area. The slope γ sets how sharply it rises.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.3 Target belief</head><p>Size scale. Hypotheses are convex bodies without orientation. Averaged over all directions, a convex body's projected area is a quarter of its surface area A (Cauchy's formula). We therefore set</p><formula xml:id="formula_15">s = √ A/4, (<label>11</label></formula><formula xml:id="formula_16">)</formula><p>so that s 2 is the mean silhouette area. For a sphere of radius R, s = √ πR. For a cube of side l, s = √ 3/2 l.</p><p>Cell average. L = v means that the target's centre lies anywhere in cell v, not exactly at its centre. We therefore average r and rκ over the cell's eight octant centres x v + {±∆/4} 3 , with ∆ the cell size (0.2 m in Isaac Sim and 0.25 m in HSSD houses). Without this, a target truncated by the image border could be detected while its cell centre predicts r = η f . Fitting uses the same average.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>One non-detection.</head><p>Consider five equally likely cells: three in plain view with r = 0.9, one hidden behind an occluder with r = 0.05, and one outside the frame with r = 0.006. After one NO_DET, Equation (3) multiplies each cell by 1 -r. The three cells in plain view keep a tenth of their mass each. The hidden cell (r = 0.05) and the cell outside the frame (r = 0.006) keep almost all of theirs, so after normalisation they hold 0.42 and 0.44 of the belief.</p><p>From a mask to a centroid. We keep one mask: for SAM 3 the highest-scoring mask above the score threshold, for Falcon-Perception, which provides no scores, the largest. Each mask pixel (x, y) with a valid depth 0 &lt; d ≤ z max gives the camera-frame point</p><formula xml:id="formula_17">p = d [ x -c x f x , y -c y f y , 1 ] ⊤ ,<label>(12)</label></formula><p>with d the depth along the optical axis and (c x , c y ) the principal point. The known pose maps p to the world, and the centroid c is the mean of these world points. With fewer than three valid pixels, κ ≡ 1. Because c is the centre of the visible surface, not of the body, it lies towards the camera. The offset βs in Equation ( <ref type="formula" target="#formula_19">13</ref>) below captures this, and λs the remaining spread.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Mask position.</head><p>The mask position term κ of Equation ( <ref type="formula" target="#formula_3">3</ref>), a density over the centroid, mixes the two kinds of detection:</p><formula xml:id="formula_18">r t,q (v, s) κ(c | v, s) = η f u + ( r t,q (v, s) -η f ) N ( c; x v + βs n q , (<label>λs</label></formula><formula xml:id="formula_19">) 2 I ) , (<label>13</label></formula><p>) with n q the unit vector from the cell centre towards the camera. A detection is a false positive with probability η f /r, since false positives make up η f of the detection probability r. A false positive's mask lies anywhere, so its centroid is uniform with density u = 1/|W| over the search space, of volume |W|. Otherwise the detection is true, and its centroid is Gaussian around m = x v + βs n q . Weighting the two densities by these probabilities and multiplying by r gives Equation <ref type="bibr" target="#b12">(13)</ref>. κ integrates to 1, so the likelihood f of Equation (3) integrates to r + (1 -r) = 1 over all outcomes. The term η f u acts as a floor: one centroid far from a hypothesis, such as a false positive's, cannot eliminate that hypothesis.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Several masks (used in HSSD houses).</head><p>If the detector returns M masks above the threshold, with centroids c 1 , . . . , c M , we assume that at most one is the target, each with probability 1/M . The others are false positives with uniform centroids. Up to the factor u M -1 , which every hypothesis shares and the normalisation of π cancels,</p><formula xml:id="formula_20">r t,q (v, s) κ(c 1 , . . . , c M | v, s) ∝ η f u + ( r t,q (v, s) -η f ) 1 M M ∑ i=1 N ( c i ; m, (λs) 2 I ) . (<label>14</label></formula><formula xml:id="formula_21">)</formula><p>In Isaac Sim, this did not change success with SAM 3 (several masks in 4 of 1073 detecting views). With Falcon-Perception, success was 0.872 (-0.012 [-0.029, +0.006] relative to one mask), so the Isaac Sim runs keep one mask. HSSD houses use all masks, since a house contains several objects of a category.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.4 View selection and stopping</head><p>Information gain. A DET also carries its centroid, so its full information is</p><formula xml:id="formula_22">I(Z q , C q ; X | D t ) = I(Z q ; X | D t ) + rt (q) I(C q ; X | DET, D t ),<label>(15)</label></formula><p>with C q the centroid at view q as a random variable and rt (q) = ∑ v,s π t (v, s) r t,q (v, s) the predicted detection probability. The second term requires the entropy of a mixture of Gaussians and a uniform, which has no closed form. It would have to be estimated for every candidate pose at every step. With rare false positives, it is close to a monotone function of rt (q), and I(Z q ; X | D t ) already ranks views the same way when rt (q) ≪ 1  2 . We therefore use U t (q) = I(Z q ; X | D t ) alone (Equation ( <ref type="formula" target="#formula_4">4</ref>)). With frequent false positives (Falcon-Perception), dropping the second term may undervalue close views. Ties between utilities within 10 -12 are broken by the shorter path, then by the lower pose index. In Isaac Sim, choosing a view took a median of 1.0 s (95th percentile 6.3 s) on an A100 GPU shared with the renderer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Confirming view.</head><p>When a DET makes the most probable cell v reach π t (v) ≥ 0.5, with π t (v) = ∑ s π t (v, s), the robot moves to the pose that maximises the expected visible area of v's body,</p><formula xml:id="formula_23">V t (q) = ∑ s π t (s | v) ϕ q (v, s) a q (v, s) T t,q (v, s),<label>(16)</label></formula><p>among the poses that keep the body inside the image at all eight octant points for every size with π t (s | v) ≥ 0.05.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Probability of success.</head><p>The declaration succeeds if the target lies within τ of v's centre. Its probability under the target belief is</p><formula xml:id="formula_24">P succ = ∑ v ′ ω(v ′ -v) π t (v ′ ),<label>(17)</label></formula><p>where ω(v ′ -v) is the share of cell v ′ within τ of v's centre. In Isaac Sim, it is 1 for v itself, 0.41 for a face neighbour and 0.06 for an edge neighbour.</p><p>Declaration. After the confirming view, the robot declares v if three conditions hold. The confirming view detects the target again, the most probable cell remains within τ of v, and P succ ≥ 0.5. Otherwise, it withdraws the candidate and continues the search. The confirming view counts towards B like any other view.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.5 One step</head><p>Each step first lists the reachable, unvisited poses. For every pose and hypothesis, the robot computes a, ϕ and T at the eight octant points, and from them r. It selects the pose with the highest U , or with the highest V if a confirming view is pending, and stores that pose's r. After taking the frame, it updates π with Equation (3), then b with Equation (1), and checks the stop rule. A frame in which the detector fails to run leaves π unchanged, but its depth still updates b.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Fitting the constants</head><p>Occupancy constants. p 0 , q occ and q free describe the scene and the depth sensor, so all detectors share them. Over all calibration depth frames, a voxel observed n times collects n hit hits. If the voxel is occupied with prior probability p 0 , its hit count follows the two-component mixture</p><formula xml:id="formula_25">n hit ∼ p 0 Bin(n, q occ ) + (1 -p 0 ) Bin(n, q free ),<label>(18)</label></formula><p>and the three constants are fitted by maximum likelihood.</p><p>Detector constants. η f , η t , γ, a 0 , β and λ are fitted jointly by maximising the likelihood f of Equation (3) over the calibration frames. For each frame we evaluate f at the lattice hypothesis nearest the true target, with the model's own area and with T from the episode's earlier frames. The occupancy constants thus enter through Equation <ref type="bibr" target="#b0">(1)</ref>. The oracle's a 0 is fixed at its detection threshold. SAM 3's score threshold was chosen from {0.5, 0.6, . . . , 0.9} to maximise calibration success.  The value at k = B is the success@B of Table <ref type="table" target="#tab_0">1</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Fitted values.</head><p>The oracle without a target belief. With the oracle, removing the target belief changes success by at most 0.032. In Isaac Sim, its wrong first-mask declarations fall just outside the 0.2 m success radius. In HSSD houses, where the radius is 0.5 m, none occur.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>The budget.</head><p>Because BAMOS takes a confirming view before each declaration, it requires more views than a first-mask stop. With the oracle and SAM 3, the variant without a target belief therefore succeeds more often at small budgets in both environments. In Isaac Sim, BAMOS exceeds it within about 20 views. In HSSD houses, the variant stays ahead for longer, and BAMOS matches it with the oracle and exceeds it with SAM 3 at larger budgets. With Falcon-Perception, the variant declares early on false positives in both environments.</p><p>The mask position. Without the mask position, no episode succeeds within fewer than 10 views in either environment. A detection then raises every cell in view, so the belief concentrates on a single cell only after further views, with or without detections, have narrowed down the candidate cells.</p><p>False positives. The observation model treats false positives as independent across frames, with uniform centroids. A false positive that recurs at the same location in the confirming view violates this assumption and satisfies the belief stop. The sensitivity to false positives thus reflects the current stop rule and false-positive model rather than the use of a belief. Whether a stricter confirmation or a model of recurring false positives would reduce it remains an open question.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E Extended related work</head><p>Probabilistic object search. Search theory treats an unsuccessful look as evidence <ref type="bibr" target="#b27">[28]</ref>. 3D-MOS and GenMOS keep a belief over an octree of voxels and treat the object as one voxel <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b6">7]</ref>. A visible target voxel yields its label with a hand-set probability, and a hidden one yields no information. Occlusion comes from ray tracing a deterministic octree. 3D-MOS also varies the sensor noise, a controlled detector study outside object navigation. BPOD, ASPIRe and ReSPIRe multiply the probability of being in the field of view by the probability of an unblocked line of sight to a point target <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b7">8,</ref><ref type="bibr" target="#b8">9</ref>]. BAMOS's a, ϕ and T extend this to a finite body whose size is itself uncertain. A recent partially observable Markov decision process (POMDP) maintains a belief over which observed object is the target <ref type="bibr" target="#b28">[29]</ref>. None of the methods above fits its observation constants from data or models where a false detection's mask falls. BAMOS fits both error types per detector: η t and a 0 for false negatives, and η f with the mask position term κ for false positives.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Open-vocabulary object navigation.</head><p>VLFM builds a value map from a vision-language model and navigates with a learned point-goal policy <ref type="bibr" target="#b9">[10]</ref>. One Map maintains a single feature map and plans with A* <ref type="bibr" target="#b15">[16]</ref>. Uncertainty-aware search lowers map values according to prompt uncertainty <ref type="bibr" target="#b29">[30]</ref>. WMNav lets a vision-language model imagine and choose the next move <ref type="bibr" target="#b4">[5]</ref>. BeliefMap-Nav and AECNav lower a voxel or cluster score after an observation without a detection, weighted by distance, image position or the share in the field of view <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b10">11]</ref>. BeliefMapNav's weights are products or minima, not normalised likelihoods, and AECNav maintains log-odds per cluster with a fixed empirical false-negative rate. Neither models occlusion, size or false positives. Detector confidence alone does not separate occlusion from absence <ref type="bibr" target="#b30">[31]</ref>, which motivates BAMOS to predict detection from geometry rather than from scores. BeliefMapNav's semantic prior could replace BAMOS's uniform prior.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>World models.</head><p>Occupancy grids keep a per-voxel occupancy probability <ref type="bibr" target="#b31">[32,</ref><ref type="bibr" target="#b16">17]</ref>, as BAMOS's occupancy belief does. Its ray-based visibility follows active reconstruction <ref type="bibr" target="#b32">[33]</ref>. Learned world models predict latent states or observations <ref type="bibr" target="#b20">[21,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b22">23,</ref><ref type="bibr" target="#b2">3]</ref>, although a model need only be accurate in the quantities the decision depends on <ref type="bibr" target="#b23">[24,</ref><ref type="bibr" target="#b33">34]</ref>. GenEx imagines observations to update a belief for exploration <ref type="bibr" target="#b3">[4]</ref>. To predict whether a view would detect a target not yet seen, a learned world model must still hypothesise where it is, which is what the target belief represents. A POMDP belief over the full hidden state is a sufficient statistic <ref type="bibr" target="#b34">[35]</ref>. In our experiments, a simpler, belief-based model that predicts detection supported the search. Its target belief compensated for many of the detector errors, and an occupancy belief used only for visibility matched the true geometry in Isaac Sim. Table 6: The two environments. Scenes and targets. In Isaac Sim, targets are placed on or inside furniture, with their centres 0.1 m off the candidate lattice. No robot pose lies within 1.2 m of the target. Episodes are kept only if</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F Environments and implementation</head><p>some pose shows at least half of the target to the oracle. Of the 345 test episodes, 100 are in the large warehouse. In HSSD houses, each episode accepts any instance of its category, and the size hypotheses are percentiles of that category's goal sizes in the training houses. Nine episodes in two houses start on a roof slab, a defect in the benchmark. We retain them.</p><p>Poses. In Isaac Sim, reachability comes from a 0.1 m floor map of the true obstacle footprints, inflated by the robot's clearance. Every pose connected to the start is a candidate from the first step. The search model never reads this map, but the candidate set reveals where the floor is free, so every compared method receives the same scene information. In HSSD houses, the camera follows the benchmark, and candidate poses are restricted to floor seen so far. In both environments, path length only breaks ties.</p><p>Detectors and runs. SAM 3 and Falcon-Perception are queried with a fixed phrase per target category. Each variant runs every episode once, with planner and sensor seed 0, and variants are paired by episode. Code will be released. NO_DET (a) view 0 NO_DET (b) view 7 DET (c) view 8 NO_DET (d) view 12 DET, declared (e) view 15 10 5 10 3 10 1 belief per cell 0 2 4 6 8 10 12 14 view 0 5 10 15 entropy (bits) (a) (b) (c) (d) (e) NO_DET DET Figure 3: One search with SAM 3 in Isaac Sim. Top: the frame at five views (green border: DET; cyan: the reported mask). Middle: the target belief from above, summed over heights and sizes, on one log scale for all views. Grey outlines: furniture. White ring: the target. Orange wedge: the camera's field of view. White line: the path.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>G Qualitative example: narrowing the target belief with SAM 3</head><p>Once the belief has concentrated, the inset enlarges a 1.6 m window around the target, and its ring is the 0.2 m success radius. Bottom: the entropy of the belief over cells after each view, with the five views ringed.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: One step of BAMOS. The observation model links both beliefs to the view-selection and stopping decisions.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Success within k views. Top: Isaac Sim (B = 60). Bottom: HSSD houses (B = 200).The value at k = B is the success@B of Table1.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 Figure 3 :</head><label>33</label><figDesc>Figure 3 follows one Isaac Sim test episode with SAM 3, in which the target is a cube of size 0.3 m on a shelf of the large warehouse. Before the first detection, each non-detection lowers the belief in the cells the camera has seen (b). Because the room is large, the entropy falls only slowly, from 14.2 to 13.8 bits over seven views. The first detection (c) concentrates the belief around the mask's centroid, and the entropy drops to 3.2 bits. Later views narrow it further. At view 12 (d), the target is cut off at the image border and SAM 3 misses it, but the belief stays near the target. At view 14, a detection raises the most probable cell above 0.5. The confirming view (e) detects the target again, and the search declares a cell 0.19 m from the target's centre.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Contribution of each component. Success@B. Best in bold, second underlined.</figDesc><table><row><cell></cell><cell cols="2">Isaac Sim</cell><cell></cell><cell cols="2">HSSD houses</cell></row><row><cell></cell><cell></cell><cell>Falcon-</cell><cell></cell><cell></cell><cell>Falcon-</cell></row><row><cell></cell><cell>Oracle SAM 3</cell><cell cols="3">Perception Oracle SAM 3</cell><cell>Perception</cell></row><row><cell>BAMOS</cell><cell>0.977 0.913</cell><cell>0.884</cell><cell cols="2">0.994 0.825</cell><cell>0.426</cell></row><row><cell cols="2">BAMOS with true geometry 0.971 0.893</cell><cell>0.872</cell><cell cols="2">0.995 0.869</cell><cell>0.498</cell></row><row><cell>No target belief</cell><cell>0.945 0.846</cell><cell>0.383</cell><cell cols="2">0.994 0.788</cell><cell>0.269</cell></row><row><cell>No occupancy belief</cell><cell>0.968 0.884</cell><cell>0.843</cell><cell cols="2">0.925 0.776</cell><cell>0.478</cell></row><row><cell>No non-detection update</cell><cell>0.916 0.664</cell><cell>0.690</cell><cell cols="2">0.639 0.503</cell><cell>0.303</cell></row><row><cell>No mask position</cell><cell>0.606 0.597</cell><cell>0.557</cell><cell cols="2">0.887 0.589</cell><cell>0.311</cell></row><row><cell>Views</cell><cell>Stop</cell><cell cols="4">Oracle SAM 3 Falcon-Perception</cell></row><row><cell cols="2">Information gain (BAMOS) belief</cell><cell cols="2">0.977 0.913</cell><cell>0.884</cell></row><row><cell cols="2">Visibility-weighted coverage belief</cell><cell cols="2">0.974 0.846</cell><cell>0.788</cell></row><row><cell>Field-of-view coverage</cell><cell>belief</cell><cell cols="2">0.832 0.490</cell><cell>0.574</cell></row><row><cell>Information gain</cell><cell cols="3">first mask 0.936 0.881</cell><cell>0.438</cell></row><row><cell cols="4">Visibility-weighted coverage first mask 0.945 0.846</cell><cell>0.383</cell></row><row><cell>Field-of-view coverage</cell><cell cols="3">first mask 0.878 0.612</cell><cell>0.423</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>View and stop rules. Success@B in Isaac Sim. Best in bold, second underlined.</figDesc><table><row><cell></cell><cell></cell><cell cols="2">Isaac Sim</cell><cell></cell><cell></cell><cell cols="2">HSSD houses</cell><cell></cell></row><row><cell>Per-frame rate</cell><cell>0.0</cell><cell>0.1</cell><cell>0.2</cell><cell>0.3</cell><cell>0.0</cell><cell>0.1</cell><cell>0.2</cell><cell>0.3</cell></row><row><cell cols="2">False negatives 0.977 False positives</cell><cell cols="4">0.974 0.974 0.959 0.994 0.962 0.910 0.823</cell><cell cols="3">0.993 0.994 0.990 0.932 0.769 0.592</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>Table4lists them. With false positives injected into the oracle at rates 0.1, 0.2 and 0.3, η f is 0.052, 0.108 and 0.158 in Isaac Sim, and 0.070, 0.130 and 0.182 in HSSD houses.Fitted constants.The occupancy constants are shared by all detectors in an environment.</figDesc><table><row><cell></cell><cell></cell><cell>Isaac Sim</cell><cell></cell><cell></cell><cell>HSSD houses</cell><cell></cell></row><row><cell></cell><cell></cell><cell></cell><cell>Falcon-</cell><cell></cell><cell></cell><cell>Falcon-</cell></row><row><cell></cell><cell>Oracle</cell><cell>SAM 3</cell><cell>Perception</cell><cell>Oracle</cell><cell>SAM 3</cell><cell>Perception</cell></row><row><cell>p0, qocc, qfree</cell><cell></cell><cell cols="2">0.042, 0.744, 0.00035</cell><cell></cell><cell cols="2">0.061, 0.805, 0.00076</cell></row><row><cell>η f</cell><cell>0.0060</cell><cell>0.0076</cell><cell>0.087</cell><cell>0.018</cell><cell>0.023</cell><cell>0.264</cell></row><row><cell>ηt</cell><cell>0.999</cell><cell>0.999</cell><cell>0.999</cell><cell>0.999</cell><cell>0.895</cell><cell>0.999</cell></row><row><cell>γ</cell><cell>3.60</cell><cell>2.91</cell><cell>3.19</cell><cell>100</cell><cell>8.21</cell><cell>87.3</cell></row><row><cell>a0</cell><cell cols="6">10 -4  † 7.3 × 10 -4 1.9 × 10 -4 4.9 × 10 -4  † 2.3 × 10 -3 5.3 × 10 -5</cell></row><row><cell>β</cell><cell>0.33</cell><cell>0.16</cell><cell>-0.03</cell><cell>0.19</cell><cell>0.15</cell><cell>0.16</cell></row><row><cell>λ</cell><cell>0.36</cell><cell>0.36</cell><cell>0.57</cell><cell>0.16</cell><cell>0.16</cell><cell>0.18</cell></row><row><cell>Score threshold</cell><cell>-</cell><cell>0.5</cell><cell>-</cell><cell>-</cell><cell>0.9</cell><cell>-</cell></row></table><note><p>† : fixed at the oracle's detection threshold.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 6</head><label>6</label><figDesc>compares the two environments. The model and its update, view and stop rules are the same in both.</figDesc><table><row><cell></cell><cell>Isaac Sim</cell><cell>HSSD houses</cell></row><row><cell>Episodes</cell><cell>345 test, four room types</cell><cell>1,248 validation, 42 houses, six categories</cell></row><row><cell>Target</cell><cell>one cube or sphere</cell><cell>a median of three instances of a category</cell></row><row><cell>Target cells, success</cell><cell>0.2 m; within 0.2 m</cell><cell>0.25 m; within 0.5 m of a goal box</cell></row><row><cell>Sizes</cell><cell>0.1, 0.2, 0.3 m</cell><cell>10th, 50th, 90th percentile in training houses</cell></row><row><cell>Occupancy voxels</cell><cell>0.05 m</cell><cell>0.1 m</cell></row><row><cell>Camera</cell><cell>320 × 240, 70 • , 1.5 m high</cell><cell>640 × 480, 79 • , 0.88 m high</cell></row><row><cell>Depth range</cell><cell>0.1-15 m</cell><cell>0.5-5 m</cell></row><row><cell>Poses (0.5 m grid)</cell><cell>8 yaws, 2 pitches</cell><cell>12 yaws, 2 pitches</cell></row><row><cell>Next pose</cell><cell>reachable, unvisited</cell><cell>unvisited, within 4 m, on seen floor</cell></row><row><cell>Known geometry</cell><cell>room bounds</cell><cell>walls, floors, stairs, doors, windows, railings</cell></row><row><cell cols="2">Masks (open-vocabulary) one</cell><cell>every mask above the threshold</cell></row><row><cell>SAM 3 score threshold</cell><cell>0.5</cell><cell>0.9 (chosen on training houses)</cell></row><row><cell>Oracle</cell><cell cols="2">1% of the target and ∼8 pixels 150 pixels with valid depth</cell></row><row><cell>Budget</cell><cell>B = 60</cell><cell>B = 200</cell></row><row><cell>Constants fitted on</cell><cell>calibration episodes</cell><cell>214 episodes in training houses</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>10th Conference on Robot Learning (CoRL 2026). Workshop: Do Robots Need World Models?</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Experimental design</head><p>This section expands the setup of Section 3.1.</p><p>Assumptions. We make five assumptions. (A1) The scene is static. (A2) The robot knows the empty layout, its walls and floors, but not the objects in it, such as furniture, or the target. (A3) The robot teleports between reachable poses, and cost is counted in the number of views. A navigation oracle gives the reachable poses (Appendix F). (A4) Only the frame at each chosen pose is used, not frames taken while moving. (A5) Depth and camera poses are exact within the sensor's range. A3 and A4 remove path following and the frames taken on the way. Every compared method thus receives the same observations and differs only in what it believes and where it looks. Floor plans (A2) are often available for warehouses, offices and homes. The target belief has a uniform prior and assumes a single target, although HSSD episodes accept any of several instances. We compare variants only within each environment, since the two differ in scenes, targets, success radius and budget (Table <ref type="table">6</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Controlled comparisons.</head><p>Table <ref type="table">5</ref> lists what we vary. Removing the target belief changes two aspects at once: how views are chosen and how the robot stops. We therefore also cross three view rules with two stop rules (Table <ref type="table">2</ref>).</p><p>Factor Levels Detector oracle; SAM 3; Falcon-Perception Scene information occupancy belief; true geometry (perfect reconstruction) Representation full; no occupancy belief; no target belief Mechanism no non-detection update; no mask position (κ ≡ 1) View rule (Isaac Sim) information gain; visibility-weighted coverage; field-of-view coverage × stop rule belief (confirm, then Psucc); first mask Injected errors (oracle) false negatives, false positives at 0.1, 0.2, 0.3 Fixed motion (teleport, same candidate poses); uniform prior; budget (B = 60; HSSD: 200); test episodes (HSSD: validation)</p><p>Table 5: Varied and fixed factors. Variants are paired by episode. HSSD houses run all factors except the crossed view and stop rules. Metrics. We report success@B, the fraction of episodes with a correct declaration within B views. Each variant runs every episode once with seed 0. Constants are fitted on separate calibration episodes. The design, including B = 60, was developed on separate development splits.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Additional results</head><p>This section expands the results of Section 3.2. Figure <ref type="figure">2</ref> gives the success within k views.</p><p>True geometry. The true geometry uses the occupancy grid (0.05 m in Isaac Sim, 0.1 m in HSSD houses). Every voxel that holds part of an object other than a target is opaque, with a pass probability of 10 -6 . Depth frames do not change it. T is computed as for the occupancy belief (Appendix A). The constants are not refitted: they were fitted with the occupancy belief's visibility.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Crossed view and stop rules.</head><p>The crossed comparison in Isaac Sim separates the two uses of the belief (Table <ref type="table">2</ref>). The two open-vocabulary detectors differ. With SAM 3, whose fitted area threshold a 0 is the highest, the view rule has the largest effect. With Falcon-Perception, whose η f is the highest, the stop rule has the largest effect (Section 3.2). With the oracle, both effects are small, except that field-of-view coverage reduces success by up to 0.145.</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Active visual object search in unknown environments using uncertain semantics</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Aydemir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Pronobis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Göbelbecker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Jensfelt</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TRO.2013.2256686</idno>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Robotics</title>
+		<imprint>
+			<biblScope unit="volume">29</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="986" to="1002" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Multi-resolution POMDP planning for multiobject search in 3D</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Sung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Konidaris</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Tellex</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)</title>
+		<imprint>
+			<biblScope unit="page">2021</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Navigation world models</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Tran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Darrell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lecun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">GenEx: Generating an explorable world</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Shu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yuille</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Khashabi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">WMNav: Integrating vision-language models into world models for object goal navigation</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Nie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Duan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)</title>
+		<imprint>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Probabilistic visibility-aware trajectory planning for target tracking in cluttered environments</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">American Control Conference (ACC)</title>
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">A system for generalized 3D multi-object search</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Paul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Tellex</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Conference on Robotics and Automation (ICRA)</title>
+		<imprint>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">ASPIRe: An informative trajectory planner with mutual information approximation for target search and tracking</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Conference on Robotics and Automation (ICRA)</title>
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">ReSPIRe: Informative and reusable belief tree search for robot probabilistic search and tracking in unknown environments</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Systems, Man, and Cybernetics: Systems</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note>Accepted</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">VLFM: Vision-language frontier maps for zero-shot semantic navigation</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Yokoyama</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Batra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Bucher</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICRA57147.2024.10610712</idno>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Conference on Robotics and Automation (ICRA)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="42" to="48" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">AECNav: Active evidence consolidation for efficient zero-shot open-vocabulary object navigation</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Gong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2608.10817</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">BeliefMapNav: 3D voxel-based belief map for zero-shot object navigation</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Nvidia</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Isaac</forename><surname>Sim</surname></persName>
+		</author>
+		<ptr target="https://developer.nvidia.com/isaac/sim" />
+		<imprint>
+			<date type="published" when="2026-10">2026. October 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Habitat synthetic scenes dataset (HSSD-200): An analysis of 3D scene scale and realism tradeoffs for ObjectGoal navigation</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Khanna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Haresh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Shacklett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Batra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Clegg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Undersander</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">X</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Savva</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Habitat: A platform for embodied AI research</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Savva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kadian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Maksymets</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Wijmans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Jain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Straub</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Koltun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Malik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Parikh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Batra</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE/CVF International Conference on Computer Vision (ICCV)</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">One map to find them all: Real-time open-vocabulary mapping for zero-shot multi-object navigation</title>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">L</forename><surname>Busch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Homberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ortega-Peimbert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Andersson</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICRA55743.2025.11128393</idno>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Conference on Robotics and Automation (ICRA)</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="14835" to="14842" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">OctoMap: An efficient probabilistic 3D mapping framework based on octrees</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hornung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">M</forename><surname>Wurm</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bennewitz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Stachniss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Burgard</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/s10514-012-9321-0</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Autonomous Robots</title>
+		<imprint>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="189" to="206" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">KinectFusion: Real-time dense surface mapping and tracking</title>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">A</forename><surname>Newcombe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Izadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Hilliges</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Molyneaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">J</forename><surname>Davison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Kohli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shotton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Hodges</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Fitzgibbon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Symposium on Mixed and Augmented Reality (ISMAR)</title>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">NeRF: Representing scenes as neural radiance fields for view synthesis</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mildenhall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">P</forename><surname>Srinivasan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Tancik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">T</forename><surname>Barron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ramamoorthi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision (ECCV)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">3D Gaussian splatting for real-time radiance field rendering</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Kerbl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Kopanas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Leimkühler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Drettakis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Graphics</title>
+		<imprint>
+			<biblScope unit="volume">42</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">D</forename><surname>Ha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schmidhuber</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.10122</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">World models. arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Mastering diverse control tasks through world models</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hafner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Pasukonis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Lillicrap</surname></persName>
+		</author>
+		<idno type="DOI">10.1038/s41586-025-08744-2</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Nature</title>
+		<imprint>
+			<biblScope unit="volume">640</biblScope>
+			<biblScope unit="issue">8059</biblScope>
+			<biblScope unit="page" from="647" to="653" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">V-JEPA 2: Self-supervised video models enable understanding, prediction and planning</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Assran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bardes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Garrido</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Howes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Komeili</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Muckley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rizvi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Sinha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Zholus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Arnaud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gejji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Martin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">R</forename><surname>Hogan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Dugas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Bojanowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Khalidov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Labatut</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Massa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Szafraniec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Krishnakumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chandar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Meier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lecun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Rabbat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Ballas</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2506.09985</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">The value equivalence principle for model-based reinforcement learning</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Grimm</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Barreto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">How should world models be evaluated for embodied decision-making? a decision-making-centric position</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lin</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.15032</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">SAM 3: Segment anything with concepts</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Carion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Gustafson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y.-T</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Debnath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Suris Coll-Vinent</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ryali</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">V</forename><surname>Alwala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Khedr</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kalla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Marks</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Greer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rädle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Afouras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Mavroudi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T.-H</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Momeni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hazra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Vaze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Porcher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kamath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">K</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Ravi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Saenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Feichtenhofer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="138846" to="138923" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bevli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chaybouti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Dahou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Hacid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">D</forename><surname>Huynh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">H</forename><surname>Le Khac</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Narayan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">R</forename><surname>Para</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Singh</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2603.27365</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Falcon Perception. arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Analysis of search decision making using probabilistic search strategies</title>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">H</forename><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">W</forename><surname>Burdick</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TRO.2011.2170333</idno>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Robotics</title>
+		<imprint>
+			<biblScope unit="volume">28</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="132" to="144" />
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">POMDP-based object search with growing state space and hybrid action domain</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Kurniawati</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2604.14965</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Uncertainty-informed active perception for open vocabulary object goal navigation</title>
+		<author>
+			<persName><forename type="first">U</forename><surname>Bajpai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rückin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Stachniss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Popović</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Mobile Robots (ECMR)</title>
+		<imprint>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<title level="m" type="main">Detector confidence signals presence rather than occlusion in cluttered manipulation</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>He</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2607.13361</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Using occupancy grids for mobile robot perception and navigation</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Elfes</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/2.30720</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Computer</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page" from="46" to="57" />
+			<date type="published" when="1989">1989</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">An information gain formulation for active volumetric 3D reconstruction</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Isler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Sabzevari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Delmerico</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Scaramuzza</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICRA.2016.7487527</idno>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Conference on Robotics and Automation (ICRA)</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="3477" to="3484" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Proper value equivalence</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Grimm</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Barreto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Farquhar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Singh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="page">2021</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Planning and acting in partially observable stochastic domains</title>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">P</forename><surname>Kaelbling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">L</forename><surname>Littman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">R</forename><surname>Cassandra</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/S0004-3702(98)00023-X</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Artificial Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">101</biblScope>
+			<biblScope unit="issue">1-2</biblScope>
+			<biblScope unit="page">23</biblScope>
+			<date type="published" when="1998">1998</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

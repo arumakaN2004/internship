@@ -1,0 +1,891 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">GRASP: Graph-Retrieval Automated Scoring Pipeline for Label-Free Multi-Topic Essay Grading</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-09-03">3 Sep 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Aafreen</forename><surname>Husain</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Melbourne Institute of Technology</orgName>
+								<address>
+									<country key="AU">Australia</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Samar</forename><surname>Shailendra</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Melbourne Institute of Technology</orgName>
+								<address>
+									<country key="AU">Australia</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Saad</forename><forename type="middle">Sajid</forename><surname>Hashmi</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Melbourne Institute of Technology</orgName>
+								<address>
+									<country key="AU">Australia</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">GRASP: Graph-Retrieval Automated Scoring Pipeline for Label-Free Multi-Topic Essay Grading</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-09-03">3 Sep 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">FACD9DC32A0F06FD9572CA7A09784F87</idno>
+					<idno type="arXiv">arXiv:2609.03857v1[cs.IR]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:50+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Automated essay scoring</term>
+					<term>Graph-augmented retrieval generation</term>
+					<term>Multi-topic grading</term>
+					<term>SBERT</term>
+					<term>Hungarian algorithm</term>
+					<term>Few-shot learning</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Automated short-answer grading research has historically focused on exams consisting solely of questions pertaining to a single topic. Automatic grading of exams containing questions about more than one topic remains less explored. In this work, a Graph-Retrieval Automated Scoring Pipeline (GRASP) is introduced for grading label-free multitopic science exams. Label-free exams are short-answer exams in which a student's responses to several distinct topics are merged into a single paragraph, with no markup labels or segmentation indicating which span answers which question. Reference answers for each question are encoded into a FAISS vector index via Sentence-BERT, and a semantic similarity graph is constructed over this set of reference answers. At grading time, sentence count heuristics, with a large language model used to resolve ambiguous cases, are first applied to predict how many distinct topics were answered in the student essay. This process is performed without training data or domain-specific example essays. Candidate reference nodes, each storing one (question, reference answer, concatenation of both) from the reference index, are then retrieved through cosine similarity based Retrieval-Augmented Generation (RAG) and Graph Retrieval-Augmented Generation (GRAG). GRAG operates by taking the top cosine matches as seed nodes and then performing a graph traversal over strong edges to find additional reference nodes that may have been missed by RAG. The Hungarian algorithm is then used to optimally assign one reference node per question segment such that no reference is duplicated. Each segment is then graded against its assigned reference independently using GPT-4.1-mini. This experiment is performed to show the effect of retrieval quality on grading accuracy and the benefit of graph-augmented retrieval versus strict cosine similarity methods at various levels of essay complexity.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Consider an automated examination system that generates science exams. Each question it can ask comes from a list of reference nodes it stores. Each node has an exam question as well as the answer to that question. Questions will range from Physics to Chemistry to Biology to Earth Science. To assess students' understanding at the sub-topic level, the system builds a larger question of related n sub-topics randomly selected from its database. For example, it might pull three questions about mineral hardness and then paraphrase them into one exam question. The student is given this question and must answer the n topics in one running paragraph. There are no numbered parts, no section headings, and no markers that can be used to tell where the response to one topic ends and another begins.</p><p>This task is challenging because the n topics were all sampled from the same section of the database and are thus grounded in the same scientific concept. Their reference answers share wording and logic, and the embeddings of the gold reference nodes lie close together in vector space. An untrained retrieval model, when queried for n matching references, may return n copies of the same reference rather than n distinct ones. Retrieval thus faces a three-fold test:</p><p>(i) There is never explicit mention of how many topics n there are. This must be parsed from the student's submission and exam question. (ii) Answers can contain multiple sentences, yet there are no annotations connecting a sentence to the topic it addresses. The system must determine which sentence answers which topic based solely on semantics. (iii) Sentences must be matched to the appropriate reference node from the pool of reference nodes with no annotated guidance.</p><p>Existing automated essay scoring (AES) systems <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b29">30]</ref> assume one topic per response and score against a single known reference. They cannot segment student's answer to n topics asked in the question. RAG-based grading systems <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b20">21]</ref> retrieve evidence before scoring but pull from a flat index with no awareness of how references relate to each other. This causes retrieval accuracy to collapse when there are multiple related nodes which must all be found simultaneously.</p><p>This paper introduces the GRASP pipeline. This pipeline addresses these limitations. First, GRASP pipeline detects how many topics question and student answer contains. It splits the answer and the question into topic-focused segments so that each part can be graded against the reference it actually addresses. Secondly, it organises reference nodes into a graph that captures how they relate to one another. This allows related references to be retrieved together rather than from a flat, unaware index. Finally, it assigns each segment to its most appropriate reference node through an optimal global matching step. This ensures that distinct but semantically similar references are kept apart rather than collapsed into near-duplicates. Our main contribution is this end-to-end problem formulation for label-free multi-topic grading, together with the evaluation methodology that separates retrieval quality from grading quality. The graph expansion mechanism itself adapts existing GraphRAG-style retrieval <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b13">14]</ref> to this new setting rather than introducing a new retrieval algorithm.</p><p>The remainder of this paper is structured as follows. Section 2 reviews related work. Section 3 formally defines the multi-topic grading problem. Section 4 describes the GRASP pipeline. Section 5 presents results and analysis. Section 6 concludes with directions for future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Literature Survey</head><p>Research on automated short-answer and essay grading spans five interconnected thematic areas. This survey covers foundational and recent work across AES models, semantic similarity, RAG-based systems, graph-enhanced retrieval, and LLM-based feedback generation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Automated Essay Scoring (AES) Models</head><p>Transfer learning using pre-trained transformer models has dominated AES research over the past decade for holistic scoring and multi-dimensional scoring tasks. Xue et al. <ref type="bibr" target="#b29">[30]</ref> introduce hierarchical BERT-based transfer learning approach for multidimensional essay scoring which attained improvements of 4.5% Quadratic Weighted Kappa (QWK) on ASAP dataset and 8.1% on CELA dataset by segmenting essays into hierarchical representations and attending over segments using attention pooling. Amin et al. <ref type="bibr" target="#b0">[1]</ref> show few-shot transformer based AES can attain QWK=0.97 and QWK=0.94 for holistic scoring and content scoring respectively on ASAP with little supervision, but the model was not interpretable and raised concerns regarding scoring bias. Wang et al. <ref type="bibr" target="#b27">[28]</ref> introduce multi-scale BERT which jointly learns document-level, token-level, and segment-level representations via joint training to improve holistic scoring accuracy on ASAP. Sun and Wang <ref type="bibr" target="#b25">[26]</ref> use regression heads trained on top of fine-tuned BERT models for scoring across multiple traits (e.g., content, organisation, style) and show competitive results across different scoring dimensions. Do et al. <ref type="bibr" target="#b4">[5]</ref> introduce ArTS, an AES method that frames multi-trait AES as an autoregressive sequence generation problem via T5. By generating scores one trait at a time, they achieve state-of-the-art results on multiple benchmarks. Cummins et al. <ref type="bibr" target="#b2">[3]</ref> introduce constrained multi-task learning to AES, jointly optimising for several scoring objectives under constraint and showing improved generalisation to unseen prompts. Rodriguez et al. <ref type="bibr" target="#b23">[24]</ref> explore the utility of pre-trained language models for AES and conclude that contextual embeddings significantly outperform feature engineered baselines, Elmassry et al. <ref type="bibr" target="#b9">[10]</ref> provide a systematic review finding this trend to hold true across publications from 2019 to 2023.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Semantic Similarity Approaches</head><p>Semantic similarity is the representational paradigm employed by most stateof-the-art short-answer grading systems. Reimers and Gurevych <ref type="bibr" target="#b22">[23]</ref> created Sentence-BERT (SBERT), a framework which fine-tunes BERT via a siamese network architecture to obtain dense fixed-length sentence embeddings that allow for fast cosine similarity searches. The embedding model used for indexing and retrieval in this work is SBERT. Patil and Agrawal <ref type="bibr" target="#b19">[20]</ref> used siamese Bi-LSTM networks with attention mechanisms applied to short-answer grading. Their work shows that siamese semantic similarity scoring can correctly pair reference answers with student submissions when applied to narrowly defined domains. Gao et al. <ref type="bibr" target="#b11">[12]</ref> introduce SimCSE, a simple contrastive learning framework for sentence embeddings that trains representation models with both supervised and unsupervised contrastive learning objectives. Khattab and Zaharia <ref type="bibr" target="#b16">[17]</ref> introduce ColBERT, an efficient passage retrieval framework built upon contextualized late interaction that allows dense retrieval to scale to large corpora. A disadvantage of calculating sentence similarity via a scalar function such as SBERT is that we are given no causal inference to understand how two passages may be related, graph-augmented approaches seek to solve this shortcoming. Li et al. <ref type="bibr" target="#b18">[19]</ref> propose a hybrid neural architecture for AES which extracts linguistic, semantic, and structural attributes of an essay document which are fused over a BERT encoder. Conversely, Janda et al. <ref type="bibr" target="#b15">[16]</ref> showed syntactic, semantic, and sentiment features contributed jointly to overall automated essay score. Vaswani et al. <ref type="bibr" target="#b26">[27]</ref> introduced the self-attention mechanism.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">RAG-Based Grading Systems</head><p>Retrieval-augmented generation provides an elegant solution to grounding LLM outputs to factual evidence. Qiu et al. <ref type="bibr" target="#b20">[21]</ref> introduce SteLLA, a structured grading framework that leverages RAG with LLMs to accomplish referencegrounded short-answer grading. SteLLA transforms reference grading criteria into question-answer pairs and grounds LLM scoring in retrieved evidence, reaching Cohen's κ = 0.672 on undergrad biology exams. Arslan et al. <ref type="bibr" target="#b1">[2]</ref> review RAG systems utilizing LLMs and empirically show that predicting with relevant evidence passages retrieved beforehand drastically improves factual grounding and decreases hallucination in generated feedback. However, flat retrieval, the method implemented by base RAG models, introduces noisy duplicate passages, lacks the ability to model relationships between reference passages, and doesn't scale to the multi-reference problem of retrieving all n nodes. Dai and Le <ref type="bibr" target="#b3">[4]</ref> and Radford et al. <ref type="bibr" target="#b21">[22]</ref> laid the pre-training groundwork that retrieval-augmented systems utilize for language model knowledge.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Graph-Enhanced Retrieval (GRAG)</head><p>Graph-augmented retrieval directly addresses the limitations of flat RAG by organising retrieved knowledge into structured entity-relation graphs. Edge et al. <ref type="bibr" target="#b8">[9]</ref> proposed GraphRAG, which constructs entity-relation graphs from retrieved text to enable multi-hop reasoning over both local subgraphs and global community summaries. This approach is particularly effective for queries requiring synthesis across multiple related documents, such as identifying all reference nodes relevant to a multi-topic essay. Hu et al. <ref type="bibr" target="#b13">[14]</ref> introduced GRAG: Graph Retrieval-Augmented Generation, which organises retrieved evidence into entityrelation structures to enable structured multi-hop reasoning and reduce retrieval noise from irrelevant passages. Both methods are directly instantiated in the GRASP pipeline: reference nodes are connected by cosine similarity edges, and GRAG retrieval expands from FAISS <ref type="bibr" target="#b6">[7]</ref> seed results along strong edges (≥ 0.70 weight) to recover reference nodes that are semantically adjacent but not the top-scoring singleton retrievals.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.5">LLM-Based Feedback Generation</head><p>Recent research has investigated applications of LLMs towards generating instructionally valuable feedback along with scores. To better adapt LLMs to automatic scoring tasks, Latif and Zhai <ref type="bibr" target="#b17">[18]</ref> fine-tuned ChatGPT with referencealigned annotations and showed that LLMs could be steered towards conforming to marking schemes through instruction tuning. Stahl et al. <ref type="bibr" target="#b24">[25]</ref> examined chainof-thought prompting and trait-aware prompting techniques for the joint task of scoring and feedback generation, showing that chained prompts significantly improve trait-level scoring coherence. Hussein et al. <ref type="bibr" target="#b14">[15]</ref> introduced a trait-based deep learning AES system that generates adaptive feedback conditioned on individual student performance profiles to vary the specificity of feedback. Hou et al. <ref type="bibr" target="#b12">[13]</ref> showed that supplementing LLM prompts with engineered linguistic features narrows performance gaps between small-and large-scale models, indicating that feature-aware prompting may serve as a more economical alternative to fine-tuning. Xiao et al. <ref type="bibr" target="#b28">[29]</ref> designed a human-AI collaborative scoring framework for essays informed by a dual-process theory, which modularizes rapid holistic scoring from deliberate reference-grounded review. In a cross-disciplinary survey of auto-grading methods with LLMs, Eneye et al. <ref type="bibr" target="#b10">[11]</ref> found fairness, interpretability, and domain adaptation to remain open issues, which aligns with our design of GRASP to be training-data free.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Problem Definition</head><p>Considering the automated examination system which was introduced in Section 1, the grading problem is described as following constituent tasks:</p><p>A multi-topic essay is a continuous student text E which is written in response to a question which can include n related topics, where n ∈ {1, 2, 3, 4}. The text contains no structural markers such as "Part 1:", numbered sections, or line breaks between answers. The answers appear in an arbitrary order that may not correspond to the order of topics on the exam question. Critically, for n ≥ 2 the topics addressed in any single essay are not chosen at random from the full reference pool. They are required to form a connected subgraph in the reference node similarity graph (see Section 4). This means that their reference answers are semantically related with pairwise cosine similarity ≥ 0.42. This constraint reflects realistic exam design. Topics in the same question tend to share a domain or theme. This makes the retrieval problem significantly harder, because the correct reference nodes for a given essay are closer together in embedding space than arbitrary pairs. A reference node is a triple R i = (q i , a i , t i ), where q i is the original exam question, a i is the reference correct answer, and t i = q i ⊕ a i is the concatenation of both. The full reference index contains |R| = 79 nodes drawn from the Sci-EntsBank dataset, one node per unique (question, reference answer) pair. This includes multiple science topics including physics, chemistry, biology, and earth science.</p><p>The topic detection task requires the system to predict n from the student essay E together with the paraphrased exam question, with no access to Part N: labels or any other structural information. The system must infer n from linguistic content alone.</p><p>The segmentation task requires partitioning E into n non-overlapping, contiguous segments {s 1 , . . . , s n } such that each segment s i contains the student's complete answer to exactly one topic in the question. Segments must cover the full text with no gaps.</p><p>The retrieval task operates on a paraphrased version of the exam question as a query and retrieves candidate reference nodes from index I, where I is built using SBERT <ref type="bibr" target="#b22">[23]</ref> embeddings of reference answers only. This is a crossmodal retrieval design: the query is a paraphrased exam question while the index contains reference answers. Both retrieval configurations return the same number of candidates k = n + 2, so that any difference in downstream grading is attributable to retrieval quality rather than to differing candidate-set sizes. Retrieval must identify all n correct reference nodes within these k candidates.</p><p>The assignment task maps the n paraphrased question segments to the retrieved candidate reference nodes through a one-to-one matching, so that each segment is paired with a distinct reference node and no candidate is reused. This is solved with the Hungarian algorithm. Full details are given in Section 4.</p><p>The grading task assigns a score g i ∈ {1, 2} to each (student answer segment, reference node) pair, where score 2 denotes a correct answer and score 1 denotes a partially correct or incomplete answer. The final essay score is:</p><formula xml:id="formula_0">G(E) = n i=1 g i , G(E) ∈ [n, 2n]<label>(1)</label></formula><p>To isolate retrieval quality from grading quality, we additionally define a TRUE Oracle upper bound that bypasses detection, segmentation, and retrieval entirely: it grades the n gold reference answers directly against their gold reference nodes, achieving full retrieval (N-Hit = 1) by construction. The Oracle measures the ceiling imposed by the LLM grader alone, against which RAG and GRAG are compared.</p><p>Looking at the examination system: for the student who has written three sentences about mineral hardness, the system must identify n = 3, split the three sentences into three segments, retrieve k = n + 2 = 5 candidate reference nodes, match each of the three segments to a distinct reference node, and award a score of 1 or 2 per segment. The final score ranges from 3 to 6. The challenge is that all three correct reference nodes were drawn from the same topical cluster in the database , they relate to scratch testing and hardness , so graph-augmented retrieval is necessary to reliably recover all three simultaneously.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Methodology</head><p>GRASP grades a label-free multi-topic essay in two phases, as shown in Fig. <ref type="figure" target="#fig_0">1</ref>. Phase A covers the offline steps that are run once to build the dataset, the FAISS index, and the similarity graph. Phase B covers the per-essay steps run at grading time: detection, segmentation, retrieval, assignment, and grading. Splitting the work this way lets the expensive corpus setup be built once and reused, so each essay only triggers the lighter per-essay steps.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Phase A -built once (offline)</head><note type="other">Load</note><p>SciEntsBank keep rows which has correct + partial answers Build 79 reference nodes one per unique exam question reference node = question q + reference answer a + t (q+a) Build FAISS index + similarity graph SBERT encodes reference answers (384-d) edges where cosine ≥ 0.42 Paraphrase question + synthetic essays essays and paraphrased question created from connected reference nodes Phase B -per essay Step 1 -Hybrid topic detection sentence counts agree → return n • else LLM decides Step 2 -Segment essay into n parts split on sentences • LLM only if count ≠ n Step 3a -RAG retrieval query: paraphrased question retrieves: (reference_id, faiss_score), k = n+2 cosine similarity only Step 3b -GRAG retrieval query: paraphrased question seeds + strong edge ≥ 0.70 neighbours, k = n+2 same budget as RAG Step 4 -Hungarian assignment match each segment to one distinct reference node Step 5 -Grade each part (GPT-4.1-mini) score 1 (partial) or 2 (correct) • essay score = sum same grader used for Oracle, RAG, GRAG TRUE Oracle (upper bound) gold reference nodes + gold segmented student answer taken directly no detection, no segmentation, no retrieval N-Hit = 1 by construction Evaluate N-Hit • QWK • (11 reps, 95% CI) essay, paraphrased question, reference nodes, FAISS, graph </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Phase A: Offline steps for building the dataset</head><p>This phase generates the static resources against which each essay will be scored. It runs once, separately from any student submission, and outputs the reference nodes, FAISS index, and similarity graph that will be used in Phase B. Dataset. We use the SciEntsBank dataset<ref type="foot" target="#foot_0">foot_0</ref> from HuggingFace <ref type="bibr" target="#b7">[8]</ref>. Labels other than correct (scored 2) and partially_correct_incomplete (scored 1) are discarded. Rows for which the diagram filter detected a visual stimulus are filtered out. Rows are dropped where the text component is empty.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Build reference nodes.</head><p>Reference nodes R i = (q i , a i , t i ) are built, one node per remaining unique (question, reference answer) pair in dataset. Nodes store Q, A and concatenated QA pairs t i .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Build FAISS index.</head><p>Every reference answer a i is encoded with SBERT (default all-MiniLM-L6-v2). Answer embeddings are stored in a FAISS innerproduct index. Note: index only stores reference answer-form text. Query inputs are always exam questions. Retrieval must bridge the question-answer semantic gap using frozen SBERT embeddings alone. The essay-construction heuristic compounds the difficulty: by construction, all n reference nodes connected in G for a given essay (every essay is guaranteed to have one) have reference answers which are semantically similar. Their embeddings will tend to cluster together in space. This makes it more difficult for naive flat top-k retrieval to recover all n without graph expansion.</p><p>Build node similarity graph G = (V, E). Nodes V are simply the set of 79 reference nodes constructed previously. Add an edge (R i , R j ) ∈ E weighted w ij iff cos(e ai , e aj ) ≥ 0.42. Edges with weight w ij ≥ 0.70 are deemed strong and are used later during graph expansion.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Build paraphrase cache.</head><p>Each reference question q i is paraphrased once using GPT-4.1-mini, output is stored in cache keyed on reference node, reusing for every essay. This amounts to one LLM call per unique reference node.</p><p>Construct similarity-constrained topic groups. Before constructing essays, groups of n reference nodes are preselected from G. These groups exhibit strong semantic similarity between every reference node, the topics within each essay should relate to each other, as would be in a real realistic exam domain where the questions on the same test paper are generally drawn from the same domain or theme. For n = 1 essays, each node in its own is a single-topic group. For groups of size n ≥ 2, nodes must be strongly connected in G , formally speaking, each group forms a clique. Cliques are chosen as follows. For n = 2, every edge (R i , R j ) with weight ≥ 0.42 is valid so long as questions are distinct. For n ≥ 3, recursively enumerate all cliques of size ≥ n in G, then take the size-n subsets. Each group is labelled by its minimum edge weight w min . Groups with high w min , that correspond to sets of topics that are more semantically coherent are preferred.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Synthetic essay assembly.</head><p>For each n ∈ {1, 2, 3, 4} 160 label-free synthetic essays are generated. Essays are assembled as follows. Let H be the set of reference nodes forming an n-topic group. Sample student answers ∀R i ∈ H from pool of available sentences for R i , then they are concatenated in node order. This results in student essay E with no structural tags, separators, or line breaks. Parallel paraphrased question essay is constructed from per-topic paraphrase question from cache. Numeric gold score for essay is computed as sum of gold scores of source n answers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Phase B: Per-Essay Processing Steps</head><p>This phase runs once per student essay. Using the resources built in Phase A, it applies five steps in sequence: topic detection, segmentation, retrieval, assignment, and grading.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Hybrid topic detection.</head><p>Let s 1 and s 2 respectively denote the sentence count of E and of its paraphrased question. If s 1 = s 2 , the agreed value is returned immediately as n without calling the LLM. Otherwise, the LLM is called once at temperature 0, with both texts provided as context along with the sentence counts as explicit hints. Prompt is carefully designed to be robust to common failure mode of over-detection, where student writes elaborates the same topic for several consecutive sentences. The hybrid approach skips the LLM call entirely for the majority of essays, where the student sentence count and question sentence count already agree, incurring only a single call on the remaining essays where they disagree.</p><p>Sentence-first segmentation heuristic. E is segmented by attempting to split on sentence boundaries first. LLM is called if the resulting segment count ̸ = detected n. Answer segments and, in parallel, question segments obtained. by splitting the per-topic paraphrases and E.</p><p>Equal-k retrieval. Both retrieval methods are configured to have budget k = n detected + 2 computed from detected value of n. Extra two candidates gives room for retrieval candidates to "move around" during assignment step. Holding budget equal between RAG and GRAG configurations isolates any grading differences and bias.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Retrieval by RAG.</head><p>Paraphrased question essay is encoded with SBERT into fixed-dimensional query vector. Top k = n + 2 reference nodes are obtained cosine distance from FAISS index.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Retrieval by GRAG.</head><p>Let seed set S contain the top 3 reference nodes returned by FAISS under exact same settings as RAG. Candidate pool is selected by performing graph expansion out of seeds, following outgoing strong edges (w ≥ 0.70, one hop) from each seed node to retrieve candidate pool. Each candidate R j is scored with combined score of score(R j ) = α • cos(e Q , e aj ) + β • max s∈S w sj where α = 0.80 and β = 0.20, where second term corresponds to max over seeds s of strong edge weight between R j and s. As opposed to RAG above, candidates are retrieved using GRAG.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Assignment step.</head><p>With candidate pool of reference input,each paraphrased question segment is embedded independently with SBERT and a cost matrix is constructed. Hungarian algorithm is used to map each paraphrased question segment to a reference node. Both RAG and GRAG assignments use this procedure.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>TRUE Oracle choice.</head><p>Each essay is also graded via a TRUE Oracle path that grades the gold reference nodes and answer segments directly, bypassing detection, segmentation, retrieval, and assignment. This gives N-Hit = 1 by construction and serves as the upper bound against which RAG and GRAG are compared.</p><p>LLM grading with score variance. Each answer segment, reference node pair from assignment procedure is passed to GPT-4.1-mini. Model independently grades segment as 2 (correct) or 1 (partially correct), totaling afterwards for essay score. Grading procedure is repeated 11 times over at temperature 0.7 for Oracle, RAG, and GRAG, while holding the deterministic retrieval and assignment stages constant. Repeating the stochastic grading enables empirical computation of score variance and 95% confidence intervals for each essay, in addition to the point estimate of mean score.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Results</head><p>Oracle, RAG, and GRAG are evaluated on essays with topic counts n ∈ {1, 2, 3, 4} from SciEntsBank. For each essay, the paragraph question is used as the query to retrieve candidate reference nodes from the reference-answer index. The retrieved candidates are then assigned to the paraphrased question segments via the Hungarian algorithm, and each (student-answer segment, assigned reference, question) triple is graded by the LLM as 2 (correct) or 1 (partially correct). Each essay is graded 11 times at temperature 0.7. The summed essay score ranges from n to 2n, so the full grading scale spans 1 to 8. We report two metrics: N-Hit (fraction of essays for which retrieval recovered all gold reference nodes) and Quadratic Weighted Kappa (QWK). The Oracle is given the gold reference nodes directly (N-Hit = 1 by construction), which isolates grader ability from retrieval. Hybrid topic detection recovered the correct n for 90.8% of essays.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Evaluation Metrics</head><p>We assess the pipeline using two metrics, defined below: the N-Hit rate for retrieval quality and Quadratic Weighted Kappa for grading agreement.</p><p>N-Hit rate. For each essay with n topics, the system assigns one reference node per topic segment. N-Hit is 1 if all n gold reference nodes are retrieved in the assigned set and 0 otherwise. The N-Hit rate is the mean over all essays.</p><p>Quadratic Weighted Kappa (QWK). QWK is a statistical measure of the level of agreement between two raters who assign items to an ordinal scale <ref type="bibr" target="#b5">[6]</ref>. It is well suited to ordinal classification problems, such as integer student scores, and penalises larger disagreements more heavily than smaller ones. The coefficient ranges from -1 to 1, where 1 indicates perfect agreement, with 0 indicating no agreement better than a random process.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Retrieval.</head><p>GRAG retrieves significantly more gold reference nodes than flat RAG (Fig. <ref type="figure">2</ref>). At n = 1, 88.8% vs 80.0%, at n = 2, 71.2% vs 55.0%, at n = 4, 59.4% vs 38.1%. The biggest difference is at n = 3, where GRAG attains 62.5% while RAG drops to 25.6%. GRAG recovers the complete gold set over twice as frequently. Since an essay's topics arise from a connected subgraph of the topic graph, gold reference nodes are tightly clustered in embedding space. Flat top-k retrieval returns near-duplicates of the seed node, GRAG traces strong graph edges out</p><p>This is a pre-print version of the paper accepted in ICONIP 2026. n=1 n=2 n=3 n=4 n (number of topics per essay) 0% 20% 40% 60% 80% 100% N-Hit rate 100.0% 100.0% 100.0% 100.0% 80.0% 55.0% 25.6% 38.1% 88.8% 71.2% 62.5% 59.4% N-Hit (all gold reference nodes recovered) (α=0.80, β=0.20, T=0.7, reps=11) Oracle RAG GRAG Fig. 2. N-Hit by topic count n: fraction of essays for which retrieval recovered all gold reference nodes. Oracle is perfect by construction.</p><p>to the cluster's neighbours. These results imply graph structure benefits the harder examples more.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Grading and false positives.</head><p>A false positive (FP) is a retrieved reference node that is not in the gold set: the grader is shown the wrong reference and asked to mark the student's answer segment against it. The damage is proportional to the semantic closeness of the wrong reference to the correct one. The cleanest case arises from the pitch cluster. The gold reference node asks what happens to pitch when the string is pulled tighter, RAG retrieves the reference node about a shorter string instead. Both reference answers state only the effect, "the pitch will be higher", because the cause (tightness vs shortness) is encoded in the question stem, not in the reference answer. Most students copy only the effect, e.g. "the pitch would get higher", so the grader, comparing the student's effect-claim against the reference's effectclaim, awards full credit 2 even on the wrong reference. The ambiguity is built into the dataset: four pitch reference nodes share a common effect and vary only on cause. The FP rate quantifies this exposure (Fig. <ref type="figure" target="#fig_1">3</ref>): RAG runs 17.7-30.1% across n = 1-4, GRAG 10.5-15.8%. QWK reflects where the wrong references actually hurt: GRAG beats RAG at n = 1 (0.52 vs 0.46), n = 2 (0.29 vs 0.26), and n = 3 (0.23 vs 0.15). At n = 4 both RAG and GRAG collapse (Oracle 0.50, GRAG 0.02, RAG 0.05). The grader's own ceiling falls here. Oracle drops from 0.64 at n = 3 to 0.50, but the large gap between Oracle and GRAG shows that retrieval and assignment errors pull performance well below even that lowered ceiling. We view n = 4 grading as an open problem rather than a solved case: with only four topics compounding retrieval, assignment, and grading error at once, this setting is the clearest evidence that GRASP, and graph-augmented retrieval more broadly, has not yet closed the gap to reliable grading at the high-</p><p>n=1 n=2 n=3 n=4 n (number of topics per essay) 0.0 0.2 0.4 0.6 0.8 Quadratic Weighted Kappa QWK and retrieval false-positive rate (α=0.80, β=0.20) Oracle (QWK) RAG (QWK) GRAG (QWK) RAG (FP rate) GRAG (FP rate) 0.0% 5.0% 10.0% 15.0% 20.0% 25.0% 30.0% Retrieval false-positive rate (assigned reference ∉ gold set) 20.0% 11.2% 28.5% 15.4% 30.1% 15.8% 17.7% 10.5% 0.56 0.50 0.64 0.50 0.46 0.26 0.15 0.05 0.52 0.29 0.23 0.02 est topic counts we tested. All QWK values are reported as the mean over 11 grading repetitions, with 95% confidence intervals shown as error bars in Fig. <ref type="figure" target="#fig_1">3</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4">Why we report per-n.</head><p>Pooled across all n, QWK is essentially flat (Oracle 0.978, RAG 0.892, GRAG 0.901 at α = 0.8, β = 0.2). This is an instance of Simpson's paradox: n is correlated with both predictor and outcome, since higher-n essays carry higher gold totals, and any grader that approximately tracks n inherits that correlation, inflating pooled agreement on the 1-8 scale. We report both pooled and per-n results because each answers a different question, and both are valid. At test time the system is not told n, it must detect it from the essay and question alone (recovered correctly for 90.8% of essays). The pooled figure therefore reflects genuine end-to-end performance, where correctly inferring how many parts an essay has is itself part of the task and legitimately contributes to agreement. The per-n figures hold n fixed and so isolate the retrieval contribution, exposing the differences between methods that the pooled number masks. Neither is an artifact to be discarded: the pooled result measures the full deployed pipeline, while the per-n result attributes credit to retrieval, and these are reported together throughout. These results imply that GRAG's higher per-n QWK reflects a genuine retrieval improvement rather than an effect of the wider score range, since holding n fixed removes the score-range advantage the pooled figure carries.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.5">Limitations</head><p>Our evaluation essays are synthetic: they are assembled by concatenating sentences from separately authored, single-topic SciEntsBank reference answers, in the fixed order of their source reference nodes, and the paraphrased exam questions are generated from the same underlying reference questions. This construction guarantees clean ground truth for topic count, segmentation boundaries, and gold reference nodes, which real multi-topic student essays do not provide, but it does not capture ways genuine students blend topics within a single sentence, use cross-referential language between topics, or answer topics out of the order in which they were asked. As a result, the detection, segmentation, and retrieval figures reported here should be read as an upper bound relative to real deployment, and validating the pipeline on genuine multi-topic student responses, including answers presented out of order, is an important direction for future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion and Future Work</head><p>We presented GRASP, a label-free pipeline for grading synthetically constructed multi-topic science essays designed to approximate realistic multi-topic exam settings. In it, a graph-augmented retrieval module called GRAG recovers reference nodes left behind by flat similarity retrieval. Between one and four topics per essay, GRAG retrieved the entire gold set of references significantly more frequently than flat RAG at every n, and by wider margins as the gold set became more tightly clustered. The effect was starkest at n = 3, where GRAG retrieved the full gold set more than twice as often as its RAG baseline. This translated to higher grading agreement at low and moderate topic counts. By supplementing our experiments with a TRUE Oracle that retrieved all references perfectly, we isolated grading errors at higher topic counts from retrieval errors: even under perfect retrieval, QWK falls to 0.50 at n = 4, indicating that grading quality and retrieval quality are at least partially separable. This pattern is consistent with a ceiling imposed by the LLM grader itself, though we tested only GPT-4.1mini as the grader and cannot rule out that a stronger or differently-prompted model would narrow this gap; we leave a multi-grader comparison to future work. Taken together, our experiments point to a narrow but reliable conclusion: given a set of gold references clustered together semantically, access to graph structure recovers them more reliably than does embedding similarity. GRAG's largest gains came where flat embedding retrieval failed most noticeably. When the relevant reference nodes sat close together in embedding space and gold-set similarity scores alone were insufficient to pick out the correct references from their near-duplicates. This suggests a larger application for our method. While we used document similarity to build a graph connecting reference nodes, that graph was only one way of connecting those nodes, and our retrieval mechanism can operate over any connections an examiner chooses to draw. The best connections aren't necessarily those implied by SBERT similarity scores. Consider a co-occurrence graph that connects reference nodes that appear together on real exams/course curriculum rather than ones that simply have similar reference answers. Exploring such alternative graph constructions is a promising direction for future work.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Fig. 1 .</head><label>1</label><figDesc>Fig. 1. GRASP Pipeline</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Fig. 3 .</head><label>3</label><figDesc>Fig.3. Left axis: QWK by topic count n for Oracle, RAG, and GRAG. Right axis: retrieval false-positive rate (assigned reference / ∈ gold set) for RAG and GRAG.</figDesc></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>https://huggingface.co/datasets/nkazi/SciEntsBank</p></note>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Enhancing Essay Scoring: An Analytical and Holistic Approach With Few-Shot Transformer-Based Models</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Amin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><forename type="middle">U R</forename><surname>Tanoli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Aadil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">M</forename><surname>Awan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Lim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Access</title>
+		<imprint>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="page" from="12483" to="12501" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">A Survey on RAG with LLMs</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Arslan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Ghanem</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Munawar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Cruz</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Procedia Computer Science</title>
+		<imprint>
+			<biblScope unit="volume">246</biblScope>
+			<biblScope unit="page" from="3781" to="3790" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Constrained Multi-Task Learning for Automated Essay Scoring</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Cummins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Briscoe</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics</title>
+		<editor>
+			<persName><forename type="first">K</forename><surname>Erk</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">N</forename><forename type="middle">A</forename><surname>Smith</surname></persName>
+		</editor>
+		<meeting>the 54th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Berlin, Germany</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="789" to="799" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">M</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<title level="m">Semi-supervised Sequence Learning</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Do</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">G</forename><surname>Lee</surname></persName>
+		</author>
+		<title level="m">Autoregressive Score Generation for Multi-trait Essay Scoring</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Evaluating quadratic weighted kappa as the standard performance metric for automated essay scoring</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Doewes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">A</forename><surname>Kurdhi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Saxena</surname></persName>
+		</author>
+		<idno type="DOI">10.5281/zenodo.8115784</idno>
+		<ptr target="https://doi.org/10.5281/zenodo.8115784" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 16th International Conference on Educational Data Mining (EDM)</title>
+		<meeting>the 16th International Conference on Educational Data Mining (EDM)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="103" to="113" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<author>
+			<persName><forename type="first">M</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Guzhva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Szilvasy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">E</forename><surname>Mazaré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lomeli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hosseini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jégou</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TBDATA.2025.3618474</idno>
+		<ptr target="https://doi.org/10.1109/TBDATA.2025.3618474" />
+		<title level="m">The Faiss library. IEEE Transactions on Big Data</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">SemEval-2013 Task 7: The Joint Student Response Analysis and 8th Recognizing Textual Entailment Challenge</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Dzikovska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Nielsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Brew</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Leacock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Giampiccolo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Bentivogli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Dagan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">T</forename><surname>Dang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Seventh International Workshop on Semantic Evaluation</title>
+		<meeting>the Seventh International Workshop on Semantic Evaluation</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2013">2013. 2013</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="263" to="274" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">From Local to Global: A Graph RAG Approach to Query-Focused Summarization</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Edge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Trinh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Bradley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mody</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Truitt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Metropolitansky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">O</forename><surname>Ness</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Larson</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">A Systematic Review of Pretrained Models in Automated Essay Scoring</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">M</forename><surname>Elmassry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Zaki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Alsheikh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Mediani</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Access</title>
+		<imprint>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="page" from="121902" to="121917" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Advances in Auto-Grading with Large Language Models: A Cross-Disciplinary Survey</title>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">A N</forename><surname>Frederick Eneye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">F</forename><surname>Ijezue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Imam Amjad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Amjad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Butt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Castañeda-Garza</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 20th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2025)</title>
+		<meeting>the 20th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2025)<address><addrLine>Vienna, Austria</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="477" to="498" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<author>
+			<persName><forename type="first">T</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Chen</surname></persName>
+		</author>
+		<title level="m">SimCSE: Simple Contrastive Learning of Sentence Embeddings</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<author>
+			<persName><forename type="first">Z</forename><forename type="middle">J</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ciuba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><forename type="middle">L</forename><surname>Li</surname></persName>
+		</author>
+		<title level="m">Improve LLM-based Automatic Essay Scoring with Linguistic Features</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">GRAG: Graph Retrieval-Augmented Generation</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Lei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhao</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">A Trait-based Deep Learning Automated Essay Scoring System with Adaptive Feedback</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">A</forename><surname>Hussein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">A</forename><surname>Hassan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Nassef</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Advanced Computer Science and Applications</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Syntactic, Semantic and Sentiment Analysis: The Joint Effect on Automated Essay Evaluation</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">K</forename><surname>Janda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Pawar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mago</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Access</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page" from="108486" to="108503" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Khattab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zaharia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">BERT</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<author>
+			<persName><forename type="first">E</forename><surname>Latif</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhai</surname></persName>
+		</author>
+		<title level="m">Fine-tuning ChatGPT for Automatic Scoring</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Enhanced hybrid neural network for automated essay scoring</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Geng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Expert Systems</title>
+		<imprint>
+			<biblScope unit="volume">39</biblScope>
+			<biblScope unit="issue">10</biblScope>
+			<biblScope unit="page" from="1" to="22" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Auto Grader for Short Answer Questions</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Patil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Agrawal</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Stanford CS224N course project report</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Qiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>White</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Costa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hachem</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Chen</surname></persName>
+		</author>
+		<title level="m">SteLLA: A Structured Grading System Using LLMs with RAG</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">Language Models are Unsupervised Multitask Learners</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Child</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Luan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Amodei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Tech. rep</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<author>
+			<persName><forename type="first">N</forename><surname>Reimers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Gurevych</surname></persName>
+		</author>
+		<title level="m">Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">U</forename><surname>Rodriguez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jafari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">M</forename><surname>Ormerod</surname></persName>
+		</author>
+		<title level="m">Language models and Automated Essay Scoring</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<author>
+			<persName><forename type="first">M</forename><surname>Stahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Biermann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nehring</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wachsmuth</surname></persName>
+		</author>
+		<title level="m">Exploring LLM Prompting Strategies for Joint Essay Scoring and Feedback Generation</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Automatic Essay Multi-dimensional Scoring with Finetuning and Multiple Regression</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wang</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Attention is All you Need</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ł</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Polosukhin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">30</biblScope>
+			<biblScope unit="page" from="5998" to="6008" />
+			<date type="published" when="2017">2017. 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lin</surname></persName>
+		</author>
+		<title level="m">On the Use of BERT for Automated Essay Scoring: Joint Learning of Multi-Scale Essay Representation</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Human-AI Collaborative Essay Scoring: A Dual-Process Framework with LLMs</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">X</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Fu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">15th International Learning Analytics and Knowledge Conference</title>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="293" to="305" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">A Hierarchical BERT-Based Transfer Learning Approach for Multi-Dimensional Essay Scoring</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zheng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Access</title>
+		<imprint>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="page" from="125403" to="125415" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

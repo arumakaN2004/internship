@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">A Graph-Based Control Interface for Traffic Signals on Heterogeneous Road Networks</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-07-23">23 Jul 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Bertil</forename><surname>Braun</surname></persName>
+						</author>
+						<title level="a" type="main">A Graph-Based Control Interface for Traffic Signals on Heterogeneous Road Networks</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-07-23">23 Jul 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">225134B4FA9CCA0523F3FC311813ACA2</idno>
+					<idno type="arXiv">arXiv:2607.21831v1[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T08:53+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>We present a traffic-signal control interface in which a shared graph neural network assigns scores to individual traffic movements. Each junction converts these scores into its own variable-sized set of legal signal phases using a deterministic incidence matrix. Directed corridor nodes provide traffic context, while movement nodes represent controlled input-to-output paths through junctions. Typed mean aggregation produces one scalar per movement; phase definitions and signal timing remain outside the learned network. This makes graph size and junction-specific action count independent of the learned parameter shapes. PPO experiments evaluate the interface on unseen synthetic grid geometries, altered signal coverage, and five heterogeneous city graphs. The policies retained performance across unseen geometries within the synthetic grid family, while changes in signal coverage exposed sensitivity to a signal-coverage distribution shift. A single trained city-policy instance executed across all five city graphs, with heterogeneous outcomes. These results provide feasibility evidence rather than a general estimate of transfer to arbitrary road networks.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Traffic-signal action spaces are local. A three-arm junction, a regular four-arm junction, and a junction with protected turns need not have the same number or meaning of phases. Consequently, a fixed output called "phase 2" does not have reusable semantics across road networks. Padding such a head changes its tensor shape but does not give the padded phase indices shared meaning across junctions. We present a traffic-signal control interface in which a shared graph neural network assigns scores to individual traffic movements. Each junction converts these scores into its own variable-sized set of legal signal phases using a deterministic incidence matrix. The central design choice is therefore a narrow boundary: learning prioritizes comparable movement objects, while deterministic code constructs and operates each junction's valid local choices. The resulting system combines a reusable movement-level graph representation, deterministic construction of junction-specific action spaces, and a feasibility evaluation across synthetic and city simulations. Its variable graph and action dimensions are a structural property of the design. We distinguish a structural property established by construction, implementation validation over heterogeneous graphs, and bounded empirical evidence about learned performance. Accordingly, variable graph and action dimensions are the primary result, trainability and cross-scenario execution are secondary validation, and learned-baseline outcomes are exploratory comparisons under unmatched controller timings. The empirical evaluation is organized around three research questions:</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>RQ1 -Transfer within the synthetic generator family.</head><p>How does the trained policy behave on unseen grid sizes and aspect ratios produced by the same generator? RQ2 -Distribution shift.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>What happens when signal coverage changes? RQ3 -City feasibility.</head><p>Can the same trained policy execute on several heterogeneous city simulations, and how variable are the observed outcomes? Movement pressure and movement-structured control have substantial prior lineage. Max-pressure methods score compatible stages from constituent flows <ref type="bibr" target="#b0">[1]</ref>, while PressLight connects pressure to learned control <ref type="bibr" target="#b1">[2]</ref>. FRAP learns phase demand and pairwise phase competition from movement features, explicitly structuring the learned phase values around conflict and symmetry <ref type="bibr" target="#b2">[3]</ref>. TransferLight is the closest architectural comparison: its learned directed hierarchy aggregates lane segments into movement representations, movements into phase representations, and interactions among phases before producing phase energies <ref type="bibr" target="#b3">[4]</ref>. It also uses weight-tied decentralized agents, domain-randomized training networks, and learned movement-to-phase semantics. In contrast, our learned actor operates on a city-level LaneGroup/Movement context graph and stops at one scalar per movement; phase membership, phase enumeration, incidence summation, and timing remain deterministic. The narrower contribution is this transparent boundary between shared movement scoring and automatically constructed local action spaces, rather than movement-based control itself or a broader transfer claim.</p><p>Scope. This report evaluates an implementation and architectural interface rather than proposing a new reinforcementlearning algorithm. The experiments evaluate transfer within the specified simulation families and execution across heterogeneous action spaces. They do not establish general transfer across arbitrary road networks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Movement-level control interface</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Intuition and control objects</head><p>A movement is one legal controlled path from an incoming road corridor to an outgoing corridor; straight travel is a movement as well as a turn. A phase is a compatible set of movements that may receive green together. The controller chooses one phase per junction, rather than setting individual lamps independently. The implementation groups consecutive directed road segments into a LaneGroup when an unsignalized continuation is unambiguous. Opposite directions remain separate because their queues, speeds, and destinations differ. At a controlled junction, a legal input-to-output connection becomes a movement node. The junction owns its movements and phases but is not itself a GNN node. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Typed graph and message-passing architecture</head><p>Each movement m has one input LaneGroup i(m) and one output LaneGroup o(m), giving four directed information relations: Lin → M, Lout → M, M → Lin, M → Lout.</p><p>The output-to-movement relation returns downstream storage context to a movement that would feed that corridor. Unsignalized pass-through connections are weighted L → L edges with w ql = exp(-t ff /30 s). Let ρ denote ReLU, ∥ concatenation, and x l , xm the LaneGroup and movement feature vectors. The implementation first creates</p><formula xml:id="formula_0">h (0) l = ρ(ELx l ),<label>(1)</label></formula><formula xml:id="formula_1">h (0) m = ρ EM [xm∥h (<label>0</label></formula><formula xml:id="formula_2">) i(m) ∥h (0) o(m) ] .<label>(2)</label></formula><p>For relation r, target v, and source embeddings zq, define the transformed mean</p><formula xml:id="formula_3">A (k) r (v; z) = 1 max(1, |Nr(v)|) q∈Nr (v) wqvW (k) r zq,</formula><p>where wqv = 1 except on unsignalized connector edges. The incoming and outgoing messages to movement m are</p><formula xml:id="formula_4">a (k) in,m = A (k) L in →M (m; h (k) L ), a (k) out,m = A (k) L out →M (m; h (k) L ).<label>(3)</label></formula><p>One block first updates the movement embedding:</p><formula xml:id="formula_5">h (k+1) m = ρ U (k) M [h (k) m ∥a (k) in,m ∥a (k) out,m ] . (<label>4</label></formula><formula xml:id="formula_6">)</formula><p>It then forms the return messages</p><formula xml:id="formula_7">b (k) in,l = A (k) M →L in (l; h (k+1) M ), b (k) out,l = A (k) M →L out (l; h (k+1) M ), (<label>5</label></formula><formula xml:id="formula_8">) c (k) l = A (k) L→L (l; h (k) L ),<label>(6)</label></formula><p>and updates the LaneGroup embedding:</p><formula xml:id="formula_9">h (k+1) l = ρ U (k) L [h (k) l ∥(b (k) in,l + c (k) l )∥b (k) out,l ] .<label>(7)</label></formula><p>Every relation has its own linear map, aggregation is a mean rather than attention, and return messages use the just-updated embeddings from ( <ref type="formula" target="#formula_5">4</ref>). An empty neighbourhood produces the zero vector. After two blocks, an MLP maps every h</p><p>(2) m to one scalar sm. Each junction is treated as a parameter-sharing local agent: the critic mean-pools that junction's movement embeddings, returns one value, and its local reward and value sequence produce a separate temporal GAE stream. For PPO updates, variable-size state graphs are concatenated as disconnected packed graphs; junctions with matching local movement and phase dimensions are grouped for batched value and incidence operations, and minibatches are budgeted by junction/action samples rather than padded to a universal graph or action size.</p><formula xml:id="formula_10">L 0 M 0 L 1 M 1 L 2 neighbour context reaches M 1 in block 2 Block 1 LaneGroups → Movements → LaneGroups</formula><p>Block 2 repeat using updated context The parameter matrices above are shared over all nodes and edges of a type. Their shapes depend only on feature and hidden dimensions. The parameter shapes are therefore independent of graph and action-space size.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Deterministic local action spaces</head><p>The build pipeline obtains controlled links and request-conflict data from SUMO netconvert <ref type="bibr" target="#b4">[5]</ref>. Links constrained to activate together form atomic groups; groups with internal SUMO conflicts are rejected. Two groups are incompatible when SUMO reports a conflict in either direction or different incoming approaches merge into the same outgoing edge. Bron-Kerbosch enumeration <ref type="bibr" target="#b5">[6]</ref> produces all maximal compatible group sets, each of which becomes a selectable phase. Here, maximal means that no additional compatible group can be added, not that the phase has maximum size. For junction j, Aj ∈ {0, 1} |P j |×|M j | records whether phase p enables movement m. The local logits are ℓj = Ajsj, ℓj,p = m∈M j Aj,p,msm.</p><p>For example,</p><formula xml:id="formula_11">Aj = 1 1 0 0 0 0 1 1 , sj =</formula><p>1.2 0.7 0.6 -0.4 T , Ajsj = 1.9 0.2 T . The resulting logits favor the first phase; masking and categorical sampling follow before the runtime applies any signal transition. A different junction may provide a 6 × 11 matrix without changing the scorer. SUMO controlled links and conflicts atomic activation groups maximal compatible sets local incidence matrix Aj offline, deterministic construction GNN Movement scores sj × Aj = phase logits ℓj = Ajsj availability mask sample one available phase online, once per five-second decision Sum aggregation intentionally restricts the policy class: a phase logit is the additive utility of its enabled movements, so the actor cannot directly represent arbitrary within-phase interactions. Phases sharing movements also have correlated logits, and when scores are positive a larger phase can receive a higher logit simply because it has more terms. The restriction keeps the learned/local interface transparent, but neither its phase-size effect nor alternatives such as normalized or learned phase aggregation were evaluated separately.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Experimental design and reproducibility</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Training protocol and local reward</head><p>PPO <ref type="bibr" target="#b6">[7]</ref> optimizes the complete policy. All reported studies use two message-passing blocks, 5 s decisions, immediate 3 s yellow on a change, one decision of minimum green, four PPO epochs, 200 decisions per rollout, and entropy coefficient 0.001. Rollout counts are allocated to approximately balance junction/action samples across differently sized training graphs. The code assigns one reward to each junction j per decision interval ∆ = 5 s. Qualitatively, the local reward encourages vehicles to move through and leave the incoming approaches while penalizing deceleration and queues. Let Ij be its unique incoming lanes, Dj = l∈I j D l their total length, n l the vehicle count, vl mean speed, v max l speed limit, and Vj(t) the set of vehicle IDs on those lanes. With f l (t) = clip(v l (t)/v max l , 0, 1), the implemented terms are:</p><p>Table 2: Exact local reward terms for the reported runs. Values are sampled at decision boundaries.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Term Definition and interpretation Unit</head><p>Progress</p><formula xml:id="formula_12">p j D -1 j l∈I j n l (t)f l (t): speed-normalized moving-vehicle density veh/m Discharge d j |V j (t -∆) \ V j (t)|/(∆D j ): IDs leaving the incoming-lane set veh/(m s) Braking b j (∆D j ) -1 l∈I j n l (t)[v l (t -∆) -vl (t)] + /v max l veh/(m s) Gridlock q j D -1 j l∈I j n l (t)(1 -f l (t)): speed-deficit density veh/m</formula><p>The first braking sample is zero because no preceding snapshot exists. The per-junction reward is rj = clip [-1,1] (pj + 10dj -10bj -0.02qj) .</p><p>Global delay, completed-network flow, direct throughput, phase switching, and teleport terms have zero weight in these runs. Because the terms have different units and are manually weighted, the final reward is a dimensionless optimization objective. It is a local surrogate, not a guarantee of improvement in network-level throughput, completion, or wait density: for example, discharge from one junction can move vehicles into a congested downstream region.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Evaluation metrics</head><p>Every episode records per-seed metrics before arithmetic means are formed. For an episode of T simulated seconds, let C be trips with a SUMO tripinfo arrival after warm-up and D the initial post-warm-up population plus subsequent departures. Wait density uses all non-internal network lanes at every simulated second and exposes queues left at the horizon. Grid results separate three policy-training seeds from six held-out traffic seeds.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Baseline protocol and study matrix</head><p>All policies receive the same saved SUMO network, routes, initial-occupancy range, warm-up, episode seed, conflict-derived phase set, minimum-green rule, and yellow transition. The learned and uniform-random policies choose every 5 s; fixed time cycles through phase order every 10 s; max pressure and queue recompute a target every 10 s. This mismatch is a timing confound: the comparisons evaluate the recorded controller implementations and do not isolate learning or policy architecture from control frequency. Max pressure observes the instantaneous halting counts in the downstream detector regions of the movement's input and output LaneGroups and scores n halt in -n halt out ; queue observes the input detector count only. Both sum movement scores through the same Aj and retain the current phase on a tie. Fixed time and uniform random use no traffic observation. The 10 s durations and all other baseline parameters were fixed in the experiment configurations; the records contain no baseline-tuning study. Max pressure is the reference for RQ1 and RQ2. For RQ3, city-specific comparisons also report the highest-throughput non-learned baseline: max pressure in Karlsruhe, queue in Mannheim, and fixed time in Stuttgart, Heidelberg, and Freiburg.</p><p>• RQ1: three mixed-grid training seeds, trained on five square or rectangular geometries whose longest axis is five; final evaluation on ten geometries at demands 0.6, 0.7, 0.8, including 6 × 6, with six held-out traffic seeds.</p><p>• RQ2: a full-coverage-trained 6 × 6 policy evaluated after removing signals, plus one separate training seed exposed to five 50%-coverage 4 × 4 layouts and evaluated on held-out 25%-100% layouts.</p><p>• RQ3: one city policy-training seed with rollouts from Karlsruhe, Mannheim, Heidelberg, and Freiburg. Stuttgart contributed no training rollouts. Although periodic Stuttgart evaluations were available, the reported iteration-60 checkpoint was the fixed terminal checkpoint rather than one selected using Stuttgart performance. It was evaluated for 1200 s at demand scale 1.0 on three traffic seeds in all five cities. All reported comparisons use libsumo/sumolib 1.27.1 as resolved by uv.lock. Sampled execution is primary because it corresponds to the stochastic policy optimized during PPO training. Greedy execution performed worse in the city evaluation. The sampled results therefore do not imply equivalent performance under deterministic argmax execution. Deployment under deterministic action selection would require separate validation. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Structural property -variable graph and action dimensions.</head><p>Equations ( <ref type="formula" target="#formula_5">4</ref>)-( <ref type="formula" target="#formula_9">7</ref>) use shared parameter shapes and return one scalar for every movement presented to them. Every junction may independently provide Aj with its own numbers of rows and columns; phase construction is outside the GNN. This establishes variable graph and action dimensions by construction. Execution on graphs ranging from 41 to 84 controlled junctions and phase-count ranges of 2-12 validates that the implementation supports the stated structural range. All learned-baseline comparisons below inherit the decision-interval confound described in Section 3: they compare the recorded implementations, not learning at a matched control frequency.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>RQ1 -transfer within the synthetic generator family.</head><p>On the unseen-size 6 × 6 condition, sampled control had higher throughput and completion than max pressure at all three demands; completion differences were 3.5, 6.6, 10.6 percentage points. Full means and separate trained-policy and traffic-seed dispersion summaries are reported in Appendix B. Orientation-swapped rectangular grids produced closely matched throughput and completion. These findings are consistent with size and aspect-ratio reuse within the matched generator.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>RQ2 -distribution shift.</head><p>The full-coverage-trained policy's throughput and completion deteriorated relative to max pressure at 50% and 25% signal coverage, despite the graph remaining structurally executable. In the separate 4 × 4 study, sampled throughput differences from max pressure ranged from +5.7 to -108.0 vehicles/hour across coverage conditions, with uncertainty especially wide at 100%; Appendix B gives the paired intervals. The result distinguishes architectural compatibility from robustness and is consistent with sensitivity to the controller-distribution shift.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>RQ3 -city feasibility.</head><p>The city evaluation reports one policy-training run rather than an estimate across independent training runs. The policy executed on Karlsruhe, Mannheim, Heidelberg, and Freiburg, all represented in rollout training, and on rollout-held-out Stuttgart. Stuttgart therefore provides the only city-level test of generalization to a network absent from rollout training in this experiment; the other four results primarily demonstrate shared-parameter execution across heterogeneous training domains. Outcomes varied: sampled control had higher throughput and completion than every baseline in Karlsruhe and Stuttgart, trailed queue in Mannheim, was close to fixed time in Heidelberg, and traded higher throughput and completion for higher wait density relative to fixed time in Freiburg. Figure <ref type="figure" target="#fig_3">4b</ref> uses the strongest non-learned throughput baseline separately for each city.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Limitations and conclusion</head><p>Limitations. The experiments evaluate the complete implementation and do not isolate individual architectural choices. They therefore do not determine the separate contributions of typed relations, two message-passing blocks, or sum-based movement-to-phase aggregation; the latter also introduces an unevaluated phase-size bias. Because only maximal compatible movement sets are enumerated, a compatible strict subset is unavailable whenever another compatible atomic group can be added. This is a deliberate restriction of the selectable policy space and may prevent a controller from withholding green from an otherwise compatible movement. Phase enumeration was inexpensive for the evaluated junctions, which produced at most 12 phases, but maximal-compatible-set enumeration can scale poorly for substantially more complex conflict graphs. The evaluated networks belong to bounded synthetic and city simulation families rather than arbitrary topology. The coverage study shows sensitivity to the controller distribution, and the city study's one policy-training seed and three traffic seeds per city do not estimate variation across independent training runs. The generated phase sets inherit the assumptions and fidelity of the SUMO network and implemented conflict rules; they are action sets accepted by the implemented construction, not formally verified real-world signal plans. Sampled execution outperformed greedy execution in the city study, so the stochastic results do not establish an equally effective deterministic controller.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Conclusion.</head><p>The implemented interface separates reusable learned scoring from local signal structure: a shared typed GNN emits one scalar per movement, while deterministic incidence matrices translate those scores into heterogeneous phase spaces. The experiments add bounded feasibility evidence within synthetic and city simulation families, while the coverage and greedy-execution results show that executable structure alone does not ensure empirical robustness. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Sampled versus greedy.</head><p>For the unweighted mean across cities, greedy execution achieved 3182.6 vehicles/hour, 61.89% completion, and 0.980 s/m wait density, compared with 3345.6, 64.93%, and 0.613 s/m for sampled execution.</p><p>Coverage study. The 50%-coverage training study used five training layouts and three held-out traffic seeds on each of five evaluation layouts at 25%, 50%, and 75% coverage; the 100% condition used one layout and the same three seeds. Each paired observational unit is one evaluation layout-traffic-seed combination: n = 15 at each partial-coverage condition and n = 3 at 100% coverage. For sampled execution, PPOmax-pressure throughput differences at 25%, 50%, 75%, and 100% coverage were +5.7, -28.9, -104.3, and -108.0 vehicles/hour; completion differences were +0.24, -0.66, -2.99, and -3.14 percentage points. Paired 95% Student-t interval half-widths for throughput were 52.5, 54.1, 41.3, 345.2 vehicles/hour, respectively; the 100% condition consequently has a very wide interval.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Concrete graph example</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>LaneGroup node Movement node LaneGroup Movement</head><p>Movement LaneGroup Unsignalized LaneGroup LaneGroup SUMO junction (context) Signalized junction anchor </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: The control vocabulary. The shared model scores movements individually; each junction supplies its own compatible phase sets. The phase shown is illustrative, not a universal template.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure2: The typed representation and update order. With this order, two blocks allow information from one movement to reach another through a shared LaneGroup.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Offline phase construction and online action selection. The fixed incidence matrix changes with each junction; the learned scorer does not.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 :</head><label>4</label><figDesc>Figure4: Observed feasibility results. Left: sampled 6 × 6 performance by demand. Right: iteration-60 city outcomes; each city is normalized by its own highest-throughput non-learned baseline, so baseline identities differ across cities.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Complete 3 × 3 synthetic road layout represented as the controller graph. LaneGroup nodes follow directed corridors; Movement nodes encode legal input-to-output paths at signalized junctions. Cyan and amber edges are the typed LaneGroup-to-Movement and Movement-to-LaneGroup relations, while green edges propagate LaneGroup context through unsignalized junctions. Junction markers provide spatial context only and are not GNN nodes. Positions are generated from the same embedded graph data used by the interactive HTML visualization.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Roles in the representation and action interface.</figDesc><table><row><cell>Object</cell><cell>Represents</cell><cell>Used for</cell></row><row><cell cols="2">lane group One direction of a road corridor</cell><cell>Queue, speed, occupancy, capacity, ar-</cell></row><row><cell></cell><cell></cell><cell>rivals, departures, and downstream space</cell></row><row><cell>movement</cell><cell>One controlled input-to-output path</cell><cell>Turn-local demand, controlled-link count,</cell></row><row><cell></cell><cell></cell><cell>and recent green state</cell></row><row><cell>phase</cell><cell>One compatible local movement set</cell><cell>A junction-specific selectable action</cell></row><row><cell cols="3">At each decision, features are refreshed from SUMO, the shared GNN emits one score per movement, and a junction-local</cell></row><row><cell cols="3">incidence matrix converts those scores to phase logits. An availability mask enforces minimum green; the runtime inserts</cell></row><row><cell cols="3">yellow when an accepted target changes. Only movement scoring is learned.</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 3 :</head><label>3</label><figDesc>Primary evaluation metrics and aggregation.</figDesc><table><row><cell>Metric</cell><cell>Implemented definition</cell></row></table><note><p>l W l (t)/ l D l , where W l is SUMO's total waiting time of vehicles currently on lane l s/m</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 7 :</head><label>7</label><figDesc>Iteration-60 city means ± traffic-seed SD over three seeds. The baseline has the highest mean throughput among non-learned policies in that city. Wait density is in seconds per metre; these SDs do not include trained-policy variability.</figDesc><table><row><cell>City</cell><cell>Policy</cell><cell>Throughput/h</cell><cell>Completion</cell><cell>Wait density</cell></row><row><cell>Karlsruhe</cell><cell>learned sampled</cell><cell>3452 ± 314</cell><cell cols="2">93.86 ± 0.34% 0.075 ± 0.034</cell></row><row><cell></cell><cell>max pressure</cell><cell>3105 ± 241</cell><cell cols="2">84.77 ± 8.12% 0.243 ± 0.226</cell></row><row><cell>Mannheim</cell><cell>learned sampled</cell><cell cols="3">3200 ± 563 53.78 ± 13.46% 0.796 ± 0.418</cell></row><row><cell></cell><cell>queue</cell><cell cols="3">3394 ± 562 56.78 ± 11.96% 1.019 ± 0.563</cell></row><row><cell>Stuttgart</cell><cell>learned sampled</cell><cell>4216 ± 528</cell><cell cols="2">50.93 ± 9.13% 0.907 ± 0.597</cell></row><row><cell></cell><cell>fixed time</cell><cell>3661 ± 154</cell><cell cols="2">43.97 ± 1.18% 0.741 ± 0.227</cell></row><row><cell cols="2">Heidelberg learned sampled</cell><cell>3190 ± 127</cell><cell cols="2">77.69 ± 1.53% 0.181 ± 0.055</cell></row><row><cell></cell><cell>fixed time</cell><cell>3250 ± 134</cell><cell cols="2">79.16 ± 2.19% 0.127 ± 0.044</cell></row><row><cell>Freiburg</cell><cell>learned sampled</cell><cell>2670 ± 225</cell><cell cols="2">48.39 ± 6.77% 1.108 ± 0.449</cell></row><row><cell></cell><cell>fixed time</cell><cell>2547 ± 35</cell><cell cols="2">45.92 ± 2.67% 0.934 ± 0.242</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Implementation and scenario details</head><p>Artifact statement. Code, committed scenarios, and instructions are available at <ref type="url" target="https://github.com/BertilBraun/GNN-Traffic-Signal-Control/tree/ea47985">repository snapshot ea47985;</ref> uv.lock resolves libsumo and sumolib 1.27.1. The reported protocols use configs/training/grid_shape_generalization_mixed_ 2hop_gate_30.yaml, plus the following files under configs/training/: • grid_signal_coverage_6x6_evaluation.yaml; • grid_coverage_generalization_4x4_train50_2hop_30.yaml and grid_coverage_generalization_4x4_evaluation.</p><p>yaml; • city_stuttgart_visible_validation_local_reward_2hop_60.yaml. Evaluation seeds are recorded in those configurations and the linked result documentation. scripts/analyze_grid_ generalization_results.py regenerates grid summaries, and scripts/plot_technical_report_results.py regenerates Figure <ref type="figure">4</ref> from saved CSVs. The reported trained checkpoints and raw evaluation summaries are preserved in a separate experiment archive, are not part of the Git repository, and are available from the author.  Within each trained policy, traffic-seed SDs ranged from 121 to 168 vehicles/hour for throughput, 0.4 to 2.0 percentage points for completion, and 0.007 to 0.024 s/m for wait density across the three demands. Thus the small between-policy SDs in Table <ref type="table" target="#tab_5">6</ref> should not be read as episode-level variability.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Detailed evaluation</head></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 :</head><label>4</label><figDesc>Anchored training and control settings.</figDesc><table><row><cell>Setting</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 5 :</head><label>5</label><figDesc>Structural diversity of the city scenarios. Phase range is the minimum-maximum number of selectable phases per policy-controlled junction.</figDesc><table><row><cell>City</cell><cell cols="4">Controllers LaneGroups Movements Phase Range</cell></row><row><cell>Karlsruhe</cell><cell>41</cell><cell>286</cell><cell>271</cell><cell>2-10</cell></row><row><cell>Mannheim</cell><cell>84</cell><cell>708</cell><cell>467</cell><cell>2-7</cell></row><row><cell>Stuttgart</cell><cell>69</cell><cell>519</cell><cell>508</cell><cell>2-12</cell></row><row><cell>Heidelberg</cell><cell>56</cell><cell>408</cell><cell>365</cell><cell>2-10</cell></row><row><cell>Freiburg</cell><cell>58</cell><cell>425</cell><cell>416</cell><cell>2-11</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 6 :</head><label>6</label><figDesc>Full-coverage 6 × 6 means and distinct SD sources. Learned means average three trained-policy means, each formed over six traffic seeds; their SD is between trained policies. Max-pressure mean and SD are across six traffic seeds. The SD columns are not directly comparable stability estimates.</figDesc><table><row><cell cols="2">Demand Metric</cell><cell cols="4">Learned mean Training-seed SD MP mean Traffic-seed SD</cell></row><row><cell>0.6</cell><cell>Throughput/h</cell><cell>4344</cell><cell>13</cell><cell>4168</cell><cell>126</cell></row><row><cell></cell><cell>Completion</cell><cell>87.2%</cell><cell>0.3 pp</cell><cell>83.6%</cell><cell>1.3 pp</cell></row><row><cell></cell><cell>Wait density</cell><cell>0.077</cell><cell>0.008</cell><cell>0.082</cell><cell>0.062</cell></row><row><cell>0.7</cell><cell>Throughput/h</cell><cell>4795</cell><cell>9</cell><cell>4429</cell><cell>157</cell></row><row><cell></cell><cell>Completion</cell><cell>84.8%</cell><cell>0.1 pp</cell><cell>78.2%</cell><cell>1.8 pp</cell></row><row><cell></cell><cell>Wait density</cell><cell>0.114</cell><cell>0.009</cell><cell>0.119</cell><cell>0.120</cell></row><row><cell>0.8</cell><cell>Throughput/h</cell><cell>5174</cell><cell>23</cell><cell>4521</cell><cell>164</cell></row><row><cell></cell><cell>Completion</cell><cell>82.2%</cell><cell>0.5 pp</cell><cell>71.5%</cell><cell>2.5 pp</cell></row><row><cell></cell><cell>Wait density</cell><cell>0.175</cell><cell>0.018</cell><cell>0.131</cell><cell>0.022</cell></row></table></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Max pressure control of a network of signalized intersections</title>
+		<author>
+			<persName><forename type="first">Pravin</forename><surname>Varaiya</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Transportation Research Part C: Emerging Technologies</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="177" to="195" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Learning max pressure control to coordinate traffic signals in arterial network</title>
+		<author>
+			<persName><forename type="first">Hua</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chacha</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guanjie</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kan</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vikash</forename><surname>Gayah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenhui</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Presslight</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</title>
+		<meeting>the 25th ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1290" to="1298" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Learning phase competition for traffic signal control</title>
+		<author>
+			<persName><forename type="first">Guanjie</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanhao</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinshi</forename><surname>Zang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hua</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huichu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yong</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenhui</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 28th ACM International Conference on Information and Knowledge Management</title>
+		<meeting>the 28th ACM International Conference on Information and Knowledge Management</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1963" to="1972" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">TransferLight: Zero-shot traffic signal control on any road-network</title>
+		<author>
+			<persName><forename type="first">Johann</forename><surname>Schmidt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Dreyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abid</forename><surname>Sayed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Hashimi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Stober</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2412.09719</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Microscopic traffic simulation using SUMO</title>
+		<author>
+			<persName><forename type="first">Pablo</forename><forename type="middle">Alvarez</forename><surname>Lopez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Behrisch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laura</forename><surname>Bieker-Walz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Erdmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yun-Pang</forename><surname>Flötteröd</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Hilbrich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leonhard</forename><surname>Lücken</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Johannes</forename><surname>Rummel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Wagner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Evamarie</forename><surname>Wießner</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2018 21st International Conference on Intelligent Transportation Systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="2575" to="2582" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Algorithm 457: Finding all cliques of an undirected graph</title>
+		<author>
+			<persName><forename type="first">Coen</forename><surname>Bron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joep</forename><surname>Kerbosch</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Communications of the ACM</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">9</biblScope>
+			<biblScope unit="page" from="575" to="577" />
+			<date type="published" when="1973">1973</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<author>
+			<persName><forename type="first">John</forename><surname>Schulman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Filip</forename><surname>Wolski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prafulla</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alec</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oleg</forename><surname>Klimov</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1707.06347</idno>
+		<title level="m">Proximal policy optimization algorithms</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

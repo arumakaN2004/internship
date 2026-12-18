@@ -1,0 +1,1883 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">SQuID: A Benchmark for Quantitative Spatial Reasoning on Satellite Imagery</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Peter</forename><forename type="middle">A</forename><surname>Massih</surname></persName>
+							<email>pmassih@nec-labs.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">NEC Laboratories America</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Eric</forename><surname>Cosatto</surname></persName>
+							<email>cosatto@nec-labs.com</email>
+							<affiliation key="aff1">
+								<orgName type="institution">NEC Laboratories America</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Martin</forename><surname>Renqiang</surname></persName>
+							<email>renqiang@nec-labs.com</email>
+							<affiliation key="aff2">
+								<orgName type="institution">NEC Laboratories America</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">SQuID: A Benchmark for Quantitative Spatial Reasoning on Satellite Imagery</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">B1EDEFD72EC7EAB8B5E2F55059D09062</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:46+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Vision-Language Models (VLMs) describe satellite images fluently but struggle with the quantitative spatial reasoning that remote sensing (RS) analysts perform routinely, such as counting buildings, measuring forest area in hectares and computing distances in meters. We introduce SQuID (Satellite Quantitative Intelligence Dataset), a benchmark of 2,000 questions over 587 images from four sources at 0.3 to 1.0 m ground sampling distance, covering 24 question types in three difficulty tiers. Answers are computed from curated segmentation masks or, for 50 questions, from human consensus, and numeric answers are scored against tolerance ranges informed by human annotations. SQuID also releases the reference masks behind its answers, so that modular systems can be evaluated using reference rather than predicted masks, and 75,687 training question-answer pairs on disjoint images (SQuID-Train). Among 15 evaluated systems, the best zero-shot end-to-end VLM reaches 28.1%, and RS-specialized VLMs score lower. As a baseline, we propose QASR (Quantitative Agentic Spatial Reasoning), in which an LLM writes a program that segments the image and measures the masks with geometric operators. QASR reaches 42.0%. On the 1,950 mask-derived questions, running its programs on the reference masks instead of predicted masks raises accuracy from 42.2% to 82.6%, so segmentation is its main source of error. Fine-tuning Qwen2.5-VL-7B on SQuID-Train raises its accuracy from 16.1% to 40.7%, close to QASR. Multicondition questions (Tier 3) remain the hardest in every setting, at 62.0% for QASR with reference masks and 13.2% after fine-tuning. These results leave clear room for end-to-end models that learn metric spatial reasoning, and SQuID provides the data to train and evaluate them.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>A remote sensing (RS) analyst who counts buildings or measures deforested area works directly on the image, tracing boundaries and measuring distances at a known ground sampling distance (GSD). Vision-Language Models (VLMs) instead pass the image through an encoder <ref type="bibr" target="#b33">[34,</ref><ref type="bibr" target="#b24">25]</ref> that reduces it to a coarse grid of tokens. They can describe a forest well, yet they often cannot say how many hectares it covers. These measurements are central to RS work, such as forest area for deforestation monitoring, solar farm capacity for energy planning and building counts for urban planning. Recent benchmarks show that VLMs fall short on them. On the Quantity category of RSVLM-QA the best evaluated model reaches only 37.8% <ref type="bibr" target="#b51">[52]</ref>, and GPT-4V reaches only R 2 = 0.25 on tree counting <ref type="bibr" target="#b48">[49]</ref>.</p><p>One plausible cause is how images are encoded. A vision encoder with 16×16 patches turns a 1024×1024 image into a 64×64 grid of tokens, and many VLMs merge tokens further, so metric quantities must be recovered from token features rather than measured on pixels. The connectors that project visual features into the language model can also change similarity relationships between image embeddings, with reported changes to 40 to 60% of an image's nearest neighbors <ref type="bibr" target="#b22">[23]</ref>. These are neighbors in embedding space, not locations within an image. Whether the needed information is lost in encoding or models have not learned to use it is still open. Studying this requires metric reference answers, a way to evaluate programs with reference masks, and training data to test what models can learn. SQuID provides all three, and we make the following contributions.</p><p>SQuID. A benchmark of 2,000 questions over 587 images from four sources at 0.3 to 1.0 m GSD, with 24 question types grouped into basic quantification (Tier 1), spatial relationships (Tier 2) and complex multi-condition queries (Tier 3). Most answers are computed from curated segmentation masks, and numeric answers are scored against tolerance ranges informed by responses from 10 human annotators. Questions go beyond counting to areas, distances and percentages, for example "What is the total area in hectares of urban land within 200 m of forest?" To our knowledge, no existing RS benchmark scores metric answers against tolerance ranges informed by human annotations.</p><p>Reference masks and training data. We release the reference masks used to compute the 1,950 mask-derived answers, so that modular systems can be evaluated using reference rather than predicted masks. SQuID-Train adds 75,687 question-answer pairs generated by the same pipeline on 1,443 images that do not overlap with the benchmark.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>QASR.</head><p>A modular baseline in which an LLM writes a Python program that calls segmentation models and geometric operators, so that areas, distances and counts are computed on pixel-aligned masks at the stated GSD. For "How many buildings are within 200 m of water?", the program segments buildings and water, computes their distances and counts the buildings within 200 m. QASR depends on segmentation quality. We assess this dependence by running the same programs on reference masks.</p><p>Findings. (i) The best evaluated zero-shot end-to-end VLM reaches 28.1% overall and 10.8% on Tier 3, and RS-specialized VLMs, including EarthDial <ref type="bibr" target="#b39">[40]</ref>, score lower overall. (ii) QASR reaches 42.0%. Running its programs on the reference masks raises accuracy from 42.2% to 82.6% on the mask-derived questions, so segmentation is its main source of error. (iii) Program quality still matters. With reference masks, Tier 3 reaches only 62.0%, and Llama-3.1-8B as program generator reaches 67.1% on the same mask-derived questions. (iv) Fine-tuning Qwen2.5-VL-7B on SQuID-Train raises its accuracy from 16.1% to 40.7%, close to QASR, but only to 13.2% on Tier 3. (v) On the 50 human-annotated questions, individual annotator responses score 62.6% against the annotators' own consensus, while the 13 systems scored with the same rule reach 12 to 46%.</p><p>Data and Code Availability. SQuID, including its reference masks and training split (SQuID-Train), is available at <ref type="url" target="https://huggingface.co/datasets/PeterAM4/SQuID">https://huggingface.co/datasets/PeterAM4/SQuID</ref>. The generation, calibration, scoring and QASR code is available at <ref type="url" target="https://github.com/PeterAMassih/SQuID">https://github.com/PeterAMassih/SQuID</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Related Work</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Quantitative Limitations of VLMs</head><p>Recent benchmarks show that VLMs struggle with quantitative spatial queries. GEOBench-VLM <ref type="bibr" target="#b7">[8]</ref> evaluates 31 fine-grained geospatial tasks, and the best model in its reported evaluation, LLaVA-OneVision, reaches only 41.7% accuracy on its multiple-choice questions. RSVLM-QA <ref type="bibr" target="#b51">[52]</ref> (162,373 question-answer pairs) finds its Quantity category the hardest, with the best evaluated model (Ovis2) at 37.8%. A failure analysis <ref type="bibr" target="#b48">[49]</ref> reports that GPT-4V reaches only about 8% localization accuracy at an IoU threshold of 0.5 on DIOR-RSVG, and that its counts reach R 2 values of 0.68 for buildings, 0.61 for vehicles, 0.25 for trees and 0.08 for animals.</p><p>Specialized RS models show similar limits. VHM <ref type="bibr" target="#b31">[32]</ref> reports a mean absolute error of 6.75 for counting despite 95% accuracy on image modality recognition. RemoteCLIP <ref type="bibr" target="#b23">[24]</ref> is evaluated on scene classification, retrieval and object counting rather than on areas and distances in physical units. We evaluate three RS-specialized VLMs in Section 5, GeoChat <ref type="bibr" target="#b17">[18]</ref>, Geo-R1 <ref type="bibr" target="#b50">[51]</ref> and EarthDial <ref type="bibr" target="#b39">[40]</ref>, the latter trained on 11.11M RS instruction pairs. A study of contrastively trained VLMs also reports "bag-of-words" behavior, with some evaluated models performing at or below chance on relation and word-order tests <ref type="bibr" target="#b47">[48]</ref>. In one example, BLIP prefers "the grass is eating the horse" to "the horse is eating the grass". The authors link this behavior to the contrastive objective and retrieval data, which give models little incentive to encode word order, and show that composition-aware hard negatives improve compositional understanding without changing the architecture.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Code Generation for Visual Reasoning</head><p>Code generation offers an alternative in which measurements are computed explicitly instead of being estimated inside a model. ViperGPT <ref type="bibr" target="#b41">[42]</ref> generates Python programs that call vision APIs and reported state-of-the-art zero-shot results on compositional reasoning. CodeVQA <ref type="bibr" target="#b40">[41]</ref> improves overall few-shot VQA accuracy by up to 5 percentage points over its baseline, with a gain of about 30 percentage points on GQA questions about the relative positions of objects. VisProg <ref type="bibr" target="#b11">[12]</ref> composes 20 modules through generated programs without task-specific training. These results support using explicit programs for spatial computations. None of these three systems targets RS imagery, where the GSD varies across sensors, land-cover classes are domain-specific and measurements must be expressed in physical units.</p><p>In RS, ThinkGeo <ref type="bibr" target="#b36">[37]</ref> evaluates tool selection, multi-step execution and final answers. Earth-Agent <ref type="bibr" target="#b9">[10]</ref> combines expert tools for RGB and spectral analysis. QASR focuses on geometric measurements computed from segmentation masks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Segmentation-grounded Vision-Language Models</head><p>Another line of work grounds language in image regions through segmentation and bounding boxes. LISA <ref type="bibr" target="#b18">[19]</ref> decodes masks from the embedding of a dedicated segmentation token, which enables reasoning segmentation. GeoChat <ref type="bibr" target="#b17">[18]</ref> adds task tokens for grounding and referring and outputs rotated bounding boxes with its text. Text2Seg <ref type="bibr" target="#b49">[50]</ref> combines Grounding DINO, SAM and CLIP for text-guided segmentation without domain-specific training, and SegEarth-OV <ref type="bibr" target="#b20">[21]</ref> upsamples encoder features to improve spatial detail.</p><p>More recent models bring pixel-level cues into end-to-end architectures. GeoPixel <ref type="bibr" target="#b37">[38]</ref> generates masks interleaved with its answers, and CoVT <ref type="bibr" target="#b32">[33]</ref> reasons over continuous visual tokens distilled from segmentation, depth, edge and self-supervised feature experts. These models use dense visual cues, but do not explicitly compute distances, buffered intersections or area-constrained counts through geometric operators. QASR instead computes these quantities on pixel-aligned masks. SQuID can evaluate both approaches, since it only scores the final answer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Positioning SQuID</head><p>Existing benchmarks test different aspects of quantitative spatial reasoning. RSVQA <ref type="bibr" target="#b26">[27]</ref> includes count and area questions, but its high-resolution dataset uses five area bins, with 60.9% of area answers in the 0 m 2 bin. EarthVQA <ref type="bibr" target="#b43">[44]</ref> (208K question-answer pairs) focuses on relational VQA, HRVQA <ref type="bibr" target="#b21">[22]</ref> (1.07M pairs) covers ten question types including number and area, and GEOBench-VLM covers a broad range of RS tasks. SpatialVLM <ref type="bibr" target="#b3">[4]</ref> trains models for spatial reasoning on natural rather than aerial images. EarthSpatialBench <ref type="bibr" target="#b45">[46]</ref> evaluates distances, directions, topological relations and buffer-based queries, reporting mean absolute error and root mean squared error for numeric answers. We distinguish two regimes.</p><p>Object counting asks "how many buildings, aircraft or vehicles?" and focuses on identifying and enumerating instances without additional metric constraints. GEOBench-VLM tests this regime across several object categories.</p><p>Quantitative metric spatial reasoning asks "what is the area of agricultural land within 50 m of water?" or "for water bodies larger than 5 ha, how much of their area lies within 200 m of agricultural land?" A program can answer these questions by segmenting land-cover classes, computing distance transforms, applying area and proximity filters and aggregating metric quantities. SQuID targets mainly the second regime, scoring numeric answers against tolerance ranges informed by human annotations and releasing reference masks so that the same programs can be evaluated with predicted or reference masks. 3 The SQuID Dataset SQuID (Satellite Quantitative Intelligence Dataset) is an evaluation benchmark of 2,000 questions over 587 images from four sources at three GSDs (0.3, 0.5 and 1.0 m). It targets counting, measuring and computing spatial relations in metric units. Of its answers, 1,577 are numeric and 423 are categorical (325 binary and 98 fragmentation questions). We keep the test set compact so that it stays fast to run, and release a much larger training split generated by the same pipeline (Section 3.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Dataset Construction</head><p>We generate questions from three RS datasets with segmentation masks, DeepGlobe <ref type="bibr" target="#b8">[9]</ref>, Earth-VQA <ref type="bibr" target="#b43">[44]</ref> and a photovoltaic dataset <ref type="bibr" target="#b14">[15]</ref>, and add 50 human-annotated questions on NAIP imagery <ref type="bibr" target="#b42">[43]</ref> (Table <ref type="table" target="#tab_0">1</ref>). EarthVQA publishes masks for its training and validation splits, and its benchmark images come from the validation split. DeepGlobe publishes masks only for its 803 training images, and the photovoltaic dataset has no official split, so for these two sources the benchmark images come from the labeled pool. No benchmark image appears in SQuID-Train.</p><p>The generation pipeline (1) extracts connected components from the masks with OpenCV contour detection, (2) computes geometric properties in metric units from the GSD, (3) performs spatial operations such as distance transforms, buffering and intersection, and (4) generates questions whose answers are computed from the mask geometry. A quota-based sampler controls the distribution across question categories, tiers and sources.</p><p>To calibrate tolerance ranges and obtain a human reference, 10 annotators answered the 50 NAIP questions, which cover 14 images at 1.0 m GSD. They used a grid-based interface built on Turkle <ref type="bibr" target="#b13">[14]</ref> to mark regions, give counts or select categorical answers (interface in the supplementary material). The annotators were researchers trained on the interface, not a separate cohort of RS experts. Over the 47 numeric questions, Krippendorff's α is 0.79 <ref type="bibr" target="#b16">[17]</ref>. The right panel of Figure <ref type="figure">3</ref> shows reliability by question type, with count questions highest (α = 0.959) and proximity questions lowest (α = 0.424).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Evaluation Modes and Training Data</head><p>SQuID scores only the final answer, so any system can be evaluated. We define three evaluation modes (Figure <ref type="figure">1</ref>). In the end-to-end mode, a system answers from the image, the question and the GSD. In the predicted-mask mode, a modular system runs its program on the masks of its own segmentation model. In the reference-mask mode, the same logged program is run again on the reference masks of the 1,950 mask-derived questions, with no new LLM call. Comparing the last two modes measures the effect of replacing the segmentation output while keeping the program fixed. We recommend that modular systems report both scores on the same questions.</p><p>Reference masks. For the 1,950 mask-derived questions, we release the masks from which each answer was computed. The 50 NAIP questions have human-consensus answers and no source masks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>SQuID-Train.</head><p>Running the same pipeline, templates and sampler on 1,443 images that do not overlap with the benchmark yields SQuID-Train, 75,687 question-answer pairs for training end-toend models and program generators. Model selection should use a held-out part of SQuID-Train, never the benchmark.</p><p>(a) End-to-end Tests perception and reasoning together. Image, question and GSD Vision-language model (encoder, connector, LLM) answer 28.1% best zero-shot 40.7% trained on SQuID-Train (b) Modular, predicted masks Tests segmentation and program together. Question and GSD LLM writes a program Image Segmentation model Program runs on the masks (area, distance, buffer, count) program masks answer 42.0% QASR (GPT-5 + ConvNeXt) (c) Modular, reference masks Tests the program on reference masks. Same program, logged in (b) (no new LLM call) Reference masks (replace predicted masks) Program runs on the masks (area, distance, buffer, count) program masks answer 82.6%, up from 42.2% on the same 1,950 questions Tier 3 62.0% What percentage of the image is covered by barren land? Answer 3.67%, range [1.93, 5.41] (a) How many agricultural land regions are there? When counting, ignore regions smaller than 0.125 hectares. Answer 3, range [2, 4] (b) Find water bodies larger than 1 hectare, then calculate how much of their area (in hectares) lies within 500 m of barren land. Answer 1.4 ha, range [1.37, 1.43] (c) Figure 2: Benchmark images with example questions, reference answers and tolerance ranges.</p><p>Release. We release the benchmark, reference masks, SQuID-Train, the 500 anonymized annotations and the generation, calibration and scoring code. Images and masks remain subject to their source terms (Table <ref type="table" target="#tab_0">1</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Question Types and Difficulty Tiers</head><p>SQuID groups its 24 question types into three tiers of 710, 616 and 674 questions (Figure <ref type="figure">3</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Tier 1: Basic Quantification.</head><p>Single-step quantities, such as coverage percentages, region counts, sizes, presence checks and coverage comparisons between two classes, with no multi-step spatial operation.</p><p>Tier 2: Spatial Relationships. Distances, proximity, connectivity, fragmentation and quantities derived from areas, such as solar capacity. Proximity questions involve explicit metric distances between land-cover classes.</p><p>Tier 3: Complex Multi-Condition. Questions that combine size thresholds with proximity constraints or area aggregation, such as total or average area.</p><p>Table <ref type="table">2</ref> shows representative questions with their tolerance ranges, and Figure <ref type="figure">2</ref> shows examples on benchmark images.</p><p>Table <ref type="table">2</ref>: Representative SQuID questions by tier. Tolerance ranges are informed by human annotations, and the supplementary material gives one question for each of the 24 types.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Question</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>GSD Answer Range</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Tier 1: Basic Quantification</head><p>What percentage of the image is covered by barren land? 0.3 m 33.1% <ref type="bibr">[31.4, 34.9</ref>] How many buildings are there? When counting, ignore buildings smaller than 0.01 hectares. 0.3 m 4 <ref type="bibr" target="#b2">[3,</ref><ref type="bibr" target="#b4">5]</ref> Is there more water than barren land in this image? 0.3 m yes exact Tier 2: Spatial Relationships What percentage of the urban area is within 500 m of vegetation? 0.5 m 34.35% [32.1, 36.6] How many buildings (larger than 0.01 hectares) are within 100 m of water (flood risk)? 0.3 m 14 <ref type="bibr" target="#b10">[11,</ref><ref type="bibr" target="#b16">17]</ref> Tier 3: Complex Multi-Condition Find barren land patches larger than 1 hectare, then calculate how much of their area (in hectares) lies within 200 m of forest. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Tolerance Ranges</head><p>SQuID scores numeric answers against tolerance ranges rather than point estimates, since annotators looking at the same image count slightly different numbers and trace slightly different boundaries. We measure this variability with the median absolute deviation (MAD) <ref type="bibr" target="#b19">[20]</ref> of the responses to each question,</p><formula xml:id="formula_0">MAD = median i (|X i -median(X)|) ,<label>(1)</label></formula><p>where X = {X 1 , . . . , X n } are the n annotator responses.</p><p>For the 26 percentage questions (260 annotations), the mean MAD is MAD = 1.735 percentage points, and a reference percentage P receives the range [P -MAD, P + MAD], restricted to [0, 100]. The 9 proximity-percentage questions (90 annotations) involve distance estimation and give a larger mean MAD of 2.250 percentage points, which we use for proximity percentages.</p><p>For count questions, we normalize MAD by the median count,</p><formula xml:id="formula_1">MAD c = median i (|X i -median(X)|) median(X) ,<label>(2)</label></formula><p>which requires a positive median. The 12 count questions (120 annotations) give MAD c = 0.19. A reference count C receives the range [max(0, ⌊C -δ⌋), ⌈C + δ⌉] with δ = max(1, 0.19 C), so small counts keep a tolerance of at least one and larger counts get wider ranges.</p><p>Answers in hectares or megawatts receive a relative tolerance of ±2.25%. This extends the numerical value of the proximity MAD as a heuristic, since annotators did not estimate these quantities directly.</p><p>Categorical answers require an exact match. The calibration uses 1.0 m NAIP imagery, and the resulting rules are applied to all sources (Section 6).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.5">Quality Assurance</head><p>We apply four rules. (1) Explicit area thresholds. Counting questions state a minimum area to reduce the effect of small segmentation artifacts. (2) Metric consistency. Each example includes the GSD, so that pixel measurements can be converted to meters and hectares. (3) Zero-valued answers. 102 questions have a zero answer, which tests whether models detect the absence of a feature. (4) Range validation. Reference answers and tolerance ranges must stay within physically plausible bounds.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">QASR (Quantitative Agentic Spatial Reasoning)</head><p>QASR is the modular baseline we evaluate with predicted and reference masks (Figure <ref type="figure">1b</ref>,<ref type="figure">c</ref>). An LLM reads the question and writes a Python program. The program calls a segmentation model to obtain masks for the requested classes, and geometric operations on these masks produce the answer.</p><p>The LLM never sees the image, and areas, distances and counts are computed explicitly at the stated GSD instead of being estimated by a language model.</p><p>QASR does not preserve image information end to end. Its segmentation encoders also downsample the image, and segmentation errors can affect the measurements. What changes is where measurement happens. The masks keep their spatial indexing during the downstream computation, and the gain comes from combining these pixel-aligned outputs with explicit geometric tools. Any code-capable LLM can serve as the generator and any model that outputs pixel-level masks can serve as the segmentation model, so both can be replaced independently.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Programs and Spatial Analysis API</head><p>The LLM receives the question, the API signatures and the list of available classes. The generated program runs in a sandbox with the image path and the GSD predefined (IMAGE_PATH, gsd) and uses an API with three functions. segment_image_from_path returns the masks of the requested classes as shapes with pixel and hectare areas, find_shapes_within_distance clips target shapes to their parts within a given distance of reference shapes, and calculate_shape_distances computes minimum distances between shapes. For "Find water bodies larger than 1 hectare, then calculate how much of their area (in hectares) lies within 200 m of agricultural land", a program is § ¤ result = segment_image_from_path(IMAGE_PATH, ["water", "agric"], gsd=gsd) water = [s for s in result["shapes"] if s["class_type"] == "water"] agric = [s for s in result["shapes"] if s["class_type"] == "agric"] large_water = [s for s in water if s["area_hectares"] &gt; 1.0] within = find_shapes_within_distance(large_water, agric, 200.0, gsd) answer = sum(s["area_hectares"] for s in within)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>¦ ¥</head><p>The supplementary material gives the full API, the developer prompt and further examples.</p><p>Role of the LLM. The segmentation model handles perception. The LLM maps the question to a program. It selects the classes and thresholds, chooses the geometric operations, orders them and writes the final aggregation. The API then performs the deterministic computation on the masks. GPT-5 is not required. It is the strongest generator we tested, and generator quality still matters when using reference masks (Section 5). Because SQuID questions come from templates, a hand-written question-to-program parser would also work for the current benchmark. We use an LLM to avoid writing such a parser.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Segmentation Models</head><p>ConvNeXt-UNet. We train separate ConvNeXt <ref type="bibr" target="#b25">[26]</ref> encoder and U-Net <ref type="bibr" target="#b34">[35]</ref> decoder models on several public RS segmentation datasets. Each model is trained at several resolutions, and inputs outside its GSD range are rescaled into it before inference. At inference, each pixel receives the class with the largest logit across models, with per-class weights for overlapping classes and a mode filter to reduce noise (Figure <ref type="figure" target="#fig_2">4</ref>). New classes can be added by adding models. Training data and per-model scores are in the supplementary material.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>DINOv3-Mask2Former.</head><p>To test a different backbone, we pair a frozen DINOv3 ViT-L/16 <ref type="bibr" target="#b38">[39]</ref> pretrained on SAT-493M satellite imagery with a Mask2Former decoder <ref type="bibr" target="#b6">[7]</ref>. An adapter following <ref type="bibr" target="#b5">[6]</ref> combines features from layers 4, 11, 17 and 23 into maps at strides 4, 8, 16 and 32 for a Mask2Former head with 100 queries and hidden dimension 256. Trained on EarthVQA, it reaches 57.6% validation mIoU across 8 classes, including background. Training details are in the supplementary material.</p><p>For both models, the EarthVQA checkpoint was selected on the EarthVQA validation split, which contains the EarthVQA benchmark images, so their EarthVQA results may be slightly optimistic.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Experimental Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Setup</head><p>Models. QASR runs with four segmentation models, ConvNeXt-UNet, DINOv3-Mask2Former, RemoteSAM <ref type="bibr" target="#b46">[47]</ref> and SAM-3 <ref type="bibr" target="#b2">[3]</ref>, and three program generators, GPT-5 <ref type="bibr" target="#b29">[30]</ref>, gpt-oss-120B <ref type="bibr" target="#b30">[31]</ref> and Llama-3.1-8B <ref type="bibr" target="#b27">[28]</ref>. The end-to-end VLMs are GPT-5, Qwen3-VL-30B-A3B-Thinking <ref type="bibr" target="#b0">[1]</ref>, Qwen3-VL-8B, Qwen2.5-VL-7B <ref type="bibr" target="#b1">[2]</ref>, CoVT <ref type="bibr" target="#b32">[33]</ref> and three RS-specialized VLMs, GeoChat <ref type="bibr" target="#b17">[18]</ref>, Geo-R1 <ref type="bibr" target="#b50">[51]</ref> and EarthDial-4B <ref type="bibr" target="#b39">[40]</ref>. We also fine-tune Qwen2.5-VL-7B-Instruct on SQuID-Train with LoRA <ref type="bibr" target="#b12">[13]</ref> (Section A.7).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Metrics.</head><p>A numeric answer is correct when it falls within its tolerance range, and a categorical answer when it matches the reference exactly. We report accuracy per tier and overall. Questions can share an image, so differences of one or two points should be read with care.</p><p>Protocol. Except for the fine-tuned model, question answering and program generation are evaluated zero-shot, with pass@1 and greedy decoding (temperature 0) where supported. GPT-5 uses minimal reasoning effort with no explicit output-token cap. In end-to-end mode, it receives high-detail images. gpt-oss-120B uses medium effort with a budget of 4,096 tokens. Qwen3-VL-30B-A3B-Thinking has a reasoning budget of 4,096 tokens, after which a closing thinking token is appended and 10 more tokens are allowed for the answer. The QASR developer prompt is in the supplementary material.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Main Results</head><p>Table <ref type="table" target="#tab_1">3</ref> reports all systems. QASR with GPT-5 and ConvNeXt reaches 42.0%, against 28.1% for GPT-5 used end to end, a gain of 13.9 percentage points. It improves every tier, by 14.2 points on Tier 1, 20.0 on Tier 2 and 8.0 on Tier 3. The largest gains are on question types that reduce to explicit geometry on masks, such as fragmentation (81.63% vs 26.53%), connectivity (74.04% vs 37.50%), proximity percentages (40.65% vs 19.51%) and counts (56.74% vs 36.52%).</p><p>Where the gain comes from. Open-vocabulary masks alone do not guarantee a gain. QASR with RemoteSAM (22.30%) or SAM-3 (23.45%) scores below GPT-5 used end to end (28.10%). The gain depends on the segmentation and program-generation configuration. It is a result for the complete system, not evidence of better reasoning inside the language model. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Training on SQuID-Train.</head><p>Fine-tuning Qwen2.5-VL-7B on SQuID-Train raises its accuracy from 16.1% to 40.7%, close to QASR overall and on Tiers 1 and 2 (53.5% and 56.0%), but only 13.2% on Tier 3. Training on question-answer pairs therefore helps end-to-end models substantially without solving multi-condition questions. SQuID-Train shares templates, sources and GSDs with the benchmark, so this result measures in-distribution learning, and part of the gain may come from answer priors of the templates (Section 6).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Human reference.</head><p>We score each of the 500 annotator responses on the 50 NAIP questions with the same rule as a model output (Section A.8). Of these, 313 are accepted, so individual annotators agree with the consensus on 62.6% of their responses, while the 13 systems scored on these questions reach 12 to 46%. The consensus defines the reference for these questions, so 62.6% measures agreement rather than an independent upper bound, and the annotators were trained researchers rather than RS experts.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Perception versus Program Errors</head><p>Only 2 of the 2,000 QASR programs (0.1%) fail with a syntax error, with no retries. To measure the effect of segmentation, we use the reference-mask mode (Section 3.2). For each of the 1,950 mask-derived questions, we rerun the original GPT-5 program with reference masks, without a new LLM call or changes to the API or scoring rule (Section A.6). Accuracy rises from 42.2% to 82.6%, with 93.2%, 93.7% and 62.0% on Tiers 1 to 3 (Table <ref type="table" target="#tab_1">3</ref>). Of the 1,127 questions answered incorrectly with predicted masks, 814 become correct and 313 stay incorrect, while 27 correct answers become incorrect (Table <ref type="table" target="#tab_2">4</ref>). Segmentation is therefore the main bottleneck in this configuration, although replacing masks does not improve every answer. With the same reference masks, Llama-3.1-8B programs reach 67.1% overall, 15.5 points below GPT-5, and 38.3% on Tier 3. The program generator therefore still matters when the masks are held fixed. Accuracy also tends to increase with per-image segmentation IoU (Figure <ref type="figure" target="#fig_3">5</ref>, left).  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4">Ablations Program generator.</head><p>With ConvNeXt masks, gpt-oss-120B reaches 32.1% and Llama-3.1-8B 29.0%, against 42.0% for GPT-5. With Llama-3.1-8B, QASR is close to GPT-5 used end to end (29.0% vs 28.1%).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Segmentation model.</head><p>With GPT-5 as program generator, replacing ConvNeXt by DINOv3 lowers accuracy from 42.0% to 36.9%, and RemoteSAM and SAM-3 reach 22.30% and 23.45%. These configurations differ in training data and class definitions as well as architecture. The source-specific ConvNeXt models are trained with the class definitions of the questions (81.2% and 80.0% F1 on EarthVQA and DeepGlobe, 97.0% F1 on solar panels and 98.4% Dice on AIRS roofs). DINOv3 keeps its SAT-493M backbone frozen and trains only an adapter and decoder on EarthVQA (57.6% mIoU). RemoteSAM is trained on RemoteSAM-270K, whose 297 categories follow a different taxonomy, and SAM-3 is used zero-shot, so their masks can look plausible and still disagree with the class boundaries of the source datasets. Cross-domain results on GEOBench-VLM are in the supplementary material (Section A.2).</p><p>Tolerance ranges. Widening numeric tolerance ranges by a factor of 2 raises QASR from 42.0% to 51.4% and GPT-5 from 28.1% to 33.9% (Figure <ref type="figure" target="#fig_3">5</ref>, right). The gap grows from 13.9 to 17.5 percentage points, and QASR remains ahead over the tested range.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Limitations</head><p>Coverage. SQuID is geographically concentrated in East, Southeast and South Asia and the United States, and models trained in one region often degrade in others <ref type="bibr" target="#b15">[16]</ref>. It uses a closed class vocabulary and covers GSDs from 0.3 to 1.0 m only, while what can be measured depends on resolution <ref type="bibr" target="#b44">[45]</ref>. We have not tested scale shifts outside this range, and QASR handles inputs outside the training range of its segmentation models by rescaling. SQuID only asks questions whose answers can be derived from masks, so elevation, temporal change and non-geometric instance attributes remain outside its scope.</p><p>Question form. Questions are template-generated. A parser implementing the answer-generation rules could solve these questions using the reference masks, so that mode is informative for generalpurpose program generators rather than template-specific systems. Templates can also make answer priors learnable <ref type="bibr" target="#b10">[11]</ref>, which may account for part of the gain from SQuID-Train. Some multicondition templates admit more than one reading, for example whether a region is clipped to the buffer before its area is summed, so part of the remaining Tier 3 error with reference masks may reflect ambiguity. Binary answers are not yet balanced within each question type, Tier 3 is dominated by one template family (490 of 674 questions), and several types contain fewer than 20 questions.</p><p>Reference answers and tolerances. Mask-derived answers inherit errors in the source masks, and label errors in test sets can change model rankings <ref type="bibr" target="#b28">[29]</ref>. Tolerance calibration uses 47 numeric questions on 1.0 m NAIP imagery, and its rules are applied to 0.3 and 0.5 m imagery and extended heuristically to hectare and megawatt answers. Proximity questions require more visual estimation and have lower agreement than count questions (α of 0.42 versus 0.96). Our annotators were trained researchers, not an independent RS-expert cohort, and expertise can affect land-cover identification <ref type="bibr" target="#b35">[36]</ref>.</p><p>QASR. QASR depends on segmentation quality and a fixed geometry API. In our evaluation, it performs best with in-domain closed-vocabulary segmentation models and is slower than an end-toend call (7.6 s vs 5.2 s per sample), with higher total token usage (1,650 vs 682 per sample).</p><p>Future work includes more regions and GSDs, more classes, paraphrased questions, better-balanced binary answers, a larger Tier 3 and a larger human-validation set with RS experts.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Conclusion</head><p>We presented SQuID, a benchmark of 2,000 questions over 587 satellite images for quantitative spatial reasoning, with tolerance ranges informed by human annotations, reference masks and a training split on disjoint images (SQuID-Train). The evaluated zero-shot end-to-end VLMs, including RS-specialized models, reach at most 28.1%. QASR, a modular baseline that measures on pixelaligned masks, reaches 42.0%, and running its programs on the reference masks raises accuracy from 42.2% to 82.6% on the 1,950 mask-derived questions, so segmentation is the main bottleneck in this configuration. Fine-tuning an end-to-end model on SQuID-Train reaches 40.7%. Multi-condition questions remain the hardest in every setting, at 62.0% for QASR with reference masks and 13.2% after fine-tuning. We hope SQuID will support end-to-end models that learn metric spatial reasoning, and that its evaluation modes will help assess the effects of segmentation and program generation.      ✓ Correct: Percentage (SQuID_1378) Question. What percentage of the image is covered by agricultural land? (GSD: 0.3m) Reference. 14.6%, range [12.86, 16.34] Program.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>§ ¤</head><p>result = segment_image_from_path(IMAGE_PATH, ["urban","forest","agric","grass", "barren","water","solar","roof"], gsd=gsd) shapes = result["shapes"] total_pixels = result["total_pixels"] topic_counts = {} for shape in shapes: t = shape["class_type"] topic_counts[t] = topic_counts.get(t, 0) + 1 print("Initial shape counts:", topic_counts) agric_pixels = sum(s["area_pixels"] for s in shapes if s["class_type"] == "agric") percentage = (agric_pixels / total_pixels) * 100 answer = percentage</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>¦ ¥</head><p>Output.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>§ ¤</head><p>Initial shape counts: {'urban': 28, 'forest': 34, 'agric': 7, 'grass': 34, 'barren': 13, 'water': 3, 'solar': 1, 'roof': 5} ¦ ¥ Prediction 13.66% → correct</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>× Incorrect: Count (SQuID_1374)</head><p>Question. How many separate urban area regions are there? When counting, ignore patches smaller than 0.1 hectares. (GSD: 0.5m) Reference. 5, range <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b5">6]</ref> Program.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>§ ¤</head><p>result = segment_image_from_path(IMAGE_PATH, ["urban","forest","agric","grass", "barren","water","solar","roof"], gsd=gsd) shapes = result["shapes"] for t in ["urban","forest","agric","grass", "barren","water","solar","roof"]: count = sum(1 for s in shapes if s["class_type"] == t) print(f"{t}: {count}") urban_large = [s for s in shapes if s["class_type"] == "urban" and s.get("area_hectares", 0) &gt;= 0.1] answer = len(urban_large)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>¦ ¥</head><p>Output.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>§ ¤</head><p>urban: 23, forest: 7, agric: 19, grass: 0 barren: 8, water: 5, solar: 1, roof: 9 ¦ ¥ Prediction 9 → incorrect Nine predicted urban regions pass the area threshold, compared with a reference count of 5.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Figure 10: gpt-oss-120B program examples.</head><p>Left, a percentage prediction within the tolerance range. Right, a count of 9, outside the reference range <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b5">6]</ref>.</p><formula xml:id="formula_2">✓</formula><p>Correct: Proximity (SQuID_0001) Question. What percentage of the urban area is within 500m of vegetation? (GSD: 0.5m) Reference. 34.35%, range [32.1, 36.6] Thinking trace, shortened. § ¤ &lt;think&gt; The question asks for percentage of urban area within 500m of vegetation. Image shows satellite view with GSD 0.5m. For 500m buffer: 1000 pixels. City with dense buildings and scattered green areas. Estimating: roughly 30-40%. Going with 35%. &lt;/think&gt; ¦ ¥ Answer. 35 Result 35% → correct × Incorrect: Area (SQuID_0000) Question. What is the total vegetation area (in hectares) within 200m of barren land? (GSD: 0.5m) Reference. 105.55 hectares, range [103.18, 107.92] Thinking trace, shortened. § ¤ &lt;think&gt; Vegetation area within 200m of barren land, GSD 0.5m. Need vegetation within 200m buffer. Without image processing capability, this seems impossible... Maybe answer is 20000? Going with 20000. &lt;/think&gt; ¦ ¥ Answer. 20000 Result 20000 hectares → incorrect The displayed trace gives an estimate without showing a buffer-area calculation.  Tier 1: Basic Quantification count 178 56.7 36.0 55.1 36.5 27.5 18.5 36.5 45.5 15.7 27.0 42.1 3.4 binary_comparison 172 78.5 76.7 79.7 57.6 46.5 61.6 67.4 78.5 75.0 100 52.9 57.0 size 166 33.7 23.5 33.7 <ref type="formula">24.1 4.2 19.9 16.3 12.7 3.0 4.8 10.8 11.4  percentage  157 36.9 33.1 26.1 31.2 2.5 5.1 26.8 11.5 7.0 2.5 6.4</ref>  <ref type="formula">3 23.4 28.1 26.4 24.9 24.2 20.4 16.1</ref></p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :Figure 2 :</head><label>12</label><figDesc>Figure 1: SQuID evaluation modes. (a) An end-to-end system maps the image, question and GSD to an answer. (b) A modular system runs a generated program on predicted masks. (c) The same program is run again on reference masks, with no new LLM call. On the 1,950 mask-derived questions, this corrects 814 of the 1,127 QASR errors. With the same reference masks, Llama-3.1-8B programs reach 67.1%, compared with 82.6% for GPT-5. Scores in (a) and (b) use all 2,000 questions, while (c) uses the 1,950 questions with reference masks.</figDesc><graphic coords="5,125.19,323.55,88.37,88.37" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>0.3 m 1 .Figure 3 :</head><label>13</label><figDesc>Figure 3: SQuID dataset composition. (A) Three difficulty tiers. (B) Four data sources at 0.3 to 1.0 m GSD. (C) Top 5 question types and the share of all other types. Right: inter-rater reliability on the 47 numeric questions, with 10 annotations per question. The three categorical questions are excluded from this table.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: ConvNeXt-UNet segmentation. Input image (left) and combined output (right), with forest in dark green, agriculture in yellow, grass in light green, barren land in orange, water in blue, solar panels in dark blue and buildings in magenta.</figDesc><graphic coords="8,109.97,0.00,194.04,172.77" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Left. Accuracy of QASR (GPT-5 + ConvNeXt) grouped by the per-image IoU between predicted and reference masks. QASR uses predicted masks in this analysis. Right. Accuracy advantage of QASR over GPT-5 used end to end, in percentage points, as numeric tolerance ranges are widened by factors from 1.0 to 2.0. The gap grows from 13.9 to 17.5 points.</figDesc><graphic coords="10,113.93,178.55,190.08,142.48" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Annotation interface built on Turkle [14]. (a) Annotators select the grid cells that cover a land-cover class to answer percentage questions, with a grid adjustable from 10×10 to 320×320 cells. (b) A distance ruler supports proximity questions. Ten annotators used this interface to produce 500 annotations for 50 questions over 14 NAIP images at 1.0 m GSD.</figDesc><graphic coords="19,108.00,234.39,174.24,197.81" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>EarthVQA ( 1 ,Figure 8 :</head><label>18</label><figDesc>Figure 8: Further QASR program examples for a percentage, a counting and a proximity question. Section 4 shows a multi-condition example and Figure 9 a full pipeline.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 11 :</head><label>11</label><figDesc>Figure 11: Qwen3-VL-30B-A3B-Thinking examples. Left, a proximity estimate within the tolerance range. Right, an incorrect area estimate. The displayed traces are shortened.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><figDesc>100 90.9 72.7 45.5 100 100 100 90.9 100 100 binary_presence 10 100 100 100 100 90.0 30.0 90.0 50.0 90.0 90.0 90.0 90.0 binary_multiple 10 90.0 100 90.0 100 100 80.0 80.0 60.0 100 40.0 90.0 70.0 total_area 6 0.0 0.0 0.0 0.0 0.0 0.0 16.7 0.0 0.0 0.0 0.0 0.0 Tier 2: Spatial Relationships proximity_percentage 123 40.6 37.4 40.6 34.1 15.4 35.8 19.5 26.0 24.4 13.0 13.0 10.6 binary_proximity 122 77.9 86.9 68.0 86.1 72.1 23.8 80.3 81.2 84.4 91.0 63.9 56.6 proximity_area 107 6.5 0.0 1.9 0.0 0.0 1.9 0.0 0.0 0.0 0.0 1.9 7 0.0 66.7 0.0 33.3 83.3 66.7 0.0 0.0 0.0 0.0 0.0 Total 2000 42.0 32.1 36.9 29.0 22.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>SQuID sources. Answers are computed from reference masks, except for NAIP, where they come from human consensus.</figDesc><table><row><cell>Source</cell><cell cols="5">GSD Classes Images Questions Answers Terms</cell></row><row><cell cols="2">DeepGlobe [9] 0.5 m</cell><cell>6</cell><cell>174</cell><cell>612</cell><cell>masks DeepGlobe terms</cell></row><row><cell cols="2">EarthVQA [44] 0.3 m</cell><cell>5</cell><cell>364</cell><cell>1,241</cell><cell>masks EarthVQA terms</cell></row><row><cell>Solar [15]</cell><cell>0.3 m</cell><cell>1</cell><cell>35</cell><cell>97</cell><cell>masks CC BY 4.0</cell></row><row><cell>NAIP [43]</cell><cell>1.0 m</cell><cell>7</cell><cell>14</cell><cell>50</cell><cell>human Public domain</cell></row><row><cell>Total</cell><cell></cell><cell></cell><cell>587</cell><cell>2,000</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 3 :</head><label>3</label><figDesc>Accuracy (%) on SQuID by tier. Among the rows evaluated on the full benchmark, the best result is in bold and the second best is underlined.</figDesc><table><row><cell></cell><cell>Method</cell><cell>Base LLM</cell><cell>Segmentation</cell><cell cols="3">↑ Accuracy (%)</cell><cell>↑ Overall (%)</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>Tier 1</cell><cell>Tier 2</cell><cell>Tier 3</cell><cell></cell></row><row><cell></cell><cell>QASR-A</cell><cell>GPT-5</cell><cell>ConvNeXt</cell><cell>53.52</cell><cell>54.06</cell><cell>18.84</cell><cell>42.00</cell></row><row><cell></cell><cell>QASR-B</cell><cell>gpt-oss-120B</cell><cell>ConvNeXt</cell><cell>44.79</cell><cell>45.94</cell><cell>6.08</cell><cell>32.10</cell></row><row><cell>Modular,</cell><cell>QASR-C</cell><cell>GPT-5</cell><cell>DINOv3</cell><cell>50.99</cell><cell>47.40</cell><cell>12.46</cell><cell>36.90</cell></row><row><cell>predicted masks</cell><cell>QASR-D</cell><cell>Llama-3.1-8B</cell><cell>ConvNeXt</cell><cell>39.86</cell><cell>41.88</cell><cell>5.79</cell><cell>29.00</cell></row><row><cell></cell><cell>QASR-E</cell><cell>GPT-5</cell><cell>RemoteSAM</cell><cell>23.52</cell><cell>38.64</cell><cell>6.08</cell><cell>22.30</cell></row><row><cell></cell><cell>QASR-F</cell><cell>GPT-5</cell><cell>SAM-3</cell><cell>27.61</cell><cell>31.98</cell><cell>11.28</cell><cell>23.45</cell></row><row><cell></cell><cell>GPT-5</cell><cell>GPT-5</cell><cell>-</cell><cell>39.30</cell><cell>34.09</cell><cell>10.83</cell><cell>28.10</cell></row><row><cell></cell><cell>Qwen2.5-VL</cell><cell>Qwen2.5-7B</cell><cell>-</cell><cell>22.82</cell><cell>25.65</cell><cell>0.30</cell><cell>16.10</cell></row><row><cell></cell><cell>Qwen3-VL</cell><cell>Qwen3-8B</cell><cell>-</cell><cell>28.59</cell><cell>36.85</cell><cell>10.09</cell><cell>24.90</cell></row><row><cell>End-to-end,</cell><cell>Qwen3-VL</cell><cell>Qwen3-30B-A3B</cell><cell>-</cell><cell>39.01</cell><cell>36.85</cell><cell>3.71</cell><cell>26.45</cell></row><row><cell>zero-shot</cell><cell>Geo-R1</cell><cell>Qwen2.5-3B</cell><cell>-</cell><cell>31.41</cell><cell>28.57</cell><cell>1.48</cell><cell>20.45</cell></row><row><cell></cell><cell>GeoChat</cell><cell>Vicuna-1.5-7B</cell><cell>-</cell><cell>35.92</cell><cell>37.01</cell><cell>0.30</cell><cell>24.25</cell></row><row><cell></cell><cell>EarthDial</cell><cell>Phi-3-mini (4B)</cell><cell>-</cell><cell>32.82</cell><cell>50.16</cell><cell>0.89</cell><cell>27.40</cell></row><row><cell></cell><cell>CoVT</cell><cell>Qwen2.5-7B</cell><cell>-</cell><cell>33.38</cell><cell>25.32</cell><cell>0.74</cell><cell>19.90</cell></row><row><cell>End-to-end, SQuID-Train</cell><cell>Qwen2.5-VL (LoRA)</cell><cell>Qwen2.5-7B</cell><cell>-</cell><cell>53.52</cell><cell>56.01</cell><cell>13.20</cell><cell>40.70</cell></row><row><cell>Modular,</cell><cell>QASR-A  †</cell><cell>GPT-5</cell><cell>Reference masks</cell><cell>93.2</cell><cell>93.7</cell><cell>62.0</cell><cell>82.6</cell></row><row><cell>reference masks  †</cell><cell>QASR-D  †</cell><cell>Llama-3.1-8B</cell><cell>Reference masks</cell><cell>83.3</cell><cell>81.3</cell><cell>38.3</cell><cell>67.1</cell></row><row><cell cols="4">Tier 1 is basic quantification, Tier 2 spatial relationships and Tier 3 complex multi-condition.</cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table><note><p>† Reference-mask mode on the 1,950 mask-derived questions, where the same programs score 42.2% (GPT-5) and 29.1% (Llama-3.1-8B) with predicted masks. These rows are not ranked.</p><p>Remote sensing VLMs. RS specialization does not close the gap. EarthDial-4B, trained on 11.11M RS instruction pairs, reaches 27.4% (32.8%, 50.2% and 0.9% on Tiers 1 to 3), close to GPT-5. It has the highest Tier 2 score among the evaluated zero-shot end-to-end VLMs, including 91.8% on fragmentation, yet GeoChat, Geo-R1 and EarthDial all stay below 2% on Tier 3.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>Outcome of each of the 1,950 mask-derived questions when the same QASR programs run on predicted and on reference masks.</figDesc><table><row><cell>Correct</cell><cell>Correct</cell><cell>796</cell><cell>533</cell></row><row><cell>Correct</cell><cell>Incorrect</cell><cell>27</cell><cell>34</cell></row><row><cell>Incorrect</cell><cell>Correct</cell><cell>814</cell><cell>776</cell></row><row><cell>Incorrect</cell><cell>Incorrect</cell><cell>313</cell><cell>607</cell></row></table><note><p>Predicted masks Reference masks GPT-5 Llama-3.1-8B</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 5 :</head><label>5</label><figDesc>ConvNeXt-UNet training configuration.The same architecture is used for all four datasets.</figDesc><table><row><cell>Parameter</cell><cell>Value</cell></row><row><cell>Encoder</cell><cell>ConvNeXt, pretrained on ImageNet</cell></row><row><cell>Decoder</cell><cell>U-Net</cell></row><row><cell>Parameters</cell><cell>About 180M per model</cell></row><row><cell>Loss</cell><cell>Cross-entropy</cell></row><row><cell>Optimizer</cell><cell>Adam</cell></row><row><cell>Learning rate</cell><cell>10 -4</cell></row><row><cell>Augmentation</cell><cell>Random affine patching and color augmentation</cell></row><row><cell></cell><cell>(RGB shifts, brightness, contrast, saturation, gamma)</cell></row><row><cell>Training data</cell><cell>EarthVQA, DeepGlobe, Solar, AIRS</cell></row><row><cell>Resolution</cell><cell>Trained at several GSDs per dataset</cell></row><row><cell cols="2">Instance segmentation Same architecture with a background class</cell></row><row><cell>Post-processing</cell><cell>Per-class weighting and mode box filtering</cell></row><row><cell>Validation performance</cell><cell></cell></row><row><cell>EarthVQA</cell><cell>81.2% F1 (6 classes, semantic)</cell></row><row><cell>DeepGlobe</cell><cell>80.0% F1 (6 classes, semantic)</cell></row><row><cell>Solar</cell><cell>97.0% F1 (1 class, semantic)</cell></row><row><cell>AIRS</cell><cell>98.4% Dice (1 class, instance)</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 6 :</head><label>6</label><figDesc>Topics available to QASR with the ConvNeXt models. When two models predict a class, the topic takes the maximum of their logits. The urban topic combines three source classes.</figDesc><table><row><cell>Topic</cell><cell>Type</cell><cell>Source classes</cell></row><row><cell>urban</cell><cell cols="2">semantic DeepGlobe urban, EarthVQA road, EarthVQA building</cell></row><row><cell>forest</cell><cell cols="2">semantic DeepGlobe forest, EarthVQA forest</cell></row><row><cell>agric</cell><cell cols="2">semantic DeepGlobe agriculture, EarthVQA agriculture</cell></row><row><cell>grass</cell><cell cols="2">semantic DeepGlobe rangeland</cell></row><row><cell cols="3">barren semantic DeepGlobe barren, EarthVQA barren</cell></row><row><cell>water</cell><cell cols="2">semantic DeepGlobe water, EarthVQA water</cell></row><row><cell>solar</cell><cell cols="2">semantic Solar panels</cell></row><row><cell>roof</cell><cell>instance</cell><cell>AIRS roofs</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 7 :</head><label>7</label><figDesc>DINOv3 + Mask2Former configuration and results on the EarthVQA validation split.</figDesc><table><row><cell></cell><cell>Training configuration</cell><cell cols="2">Results</cell></row><row><cell>Backbone</cell><cell>DINOv3 ViT-L/16, frozen</cell><cell>Best mIoU</cell><cell>57.58%</cell></row><row><cell>Pretraining</cell><cell>SAT-493M, about 300M parameters</cell><cell>Pixel accuracy</cell><cell>73.50%</cell></row><row><cell>Decoder</cell><cell>Adapter and Mask2Former</cell><cell>Best epoch</cell><cell>60 of 200</cell></row><row><cell></cell><cell>(56.6M parameters)</cell><cell cols="2">Training time 6.2 hours</cell></row><row><cell cols="2">Hidden dimension 256</cell><cell></cell><cell></cell></row><row><cell>Batch size</cell><cell>20 (10 per GPU)</cell><cell cols="2">IoU per class</cell></row><row><cell>Optimizer</cell><cell>AdamW, learning rate 10 -4</cell><cell>Water</cell><cell>73.43%</cell></row><row><cell>Loss</cell><cell>Class-weighted cross-entropy and Dice</cell><cell>Agriculture</cell><cell>66.43%</cell></row><row><cell>Precision</cell><cell>bfloat16</cell><cell>Road</cell><cell>63.72%</cell></row><row><cell>Normalization</cell><cell>SAT-493M statistics  †</cell><cell>Building</cell><cell>61.86%</cell></row><row><cell>GPUs</cell><cell>2 H100, data parallel</cell><cell>Playground</cell><cell>59.42%</cell></row><row><cell></cell><cell></cell><cell>Background</cell><cell>50.39%</cell></row><row><cell></cell><cell></cell><cell>Forest</cell><cell>46.40%</cell></row><row><cell></cell><cell></cell><cell>Barren</cell><cell>39.01%</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 8 :</head><label>8</label><figDesc>Cross-domain evaluation on GEOBench-VLM (Single split, 3,211 five-way multiplechoice questions). For QASR, the tasks other than counting use GPT-5 end to end.</figDesc><table><row><cell>Method</cell><cell cols="4">Segmentation Counting Other tasks Overall</cell></row><row><cell>GPT-5, end to end</cell><cell></cell><cell>29.6%</cell><cell>57.3%</cell><cell>48.2%</cell></row><row><cell cols="2">QASR with GPT-5 SAM-3</cell><cell>15.8%</cell><cell>57.3%</cell><cell>43.7%</cell></row><row><cell cols="2">QASR with GPT-5 RemoteSAM</cell><cell>15.6%</cell><cell>57.3%</cell><cell>43.6%</cell></row><row><cell cols="5">Counting task QASR with RemoteSAM GPT-5, end to end</cell></row><row><cell>Vehicles</cell><cell>50.7%</cell><cell></cell><cell>18.0%</cell></row><row><cell>Buildings</cell><cell>10.6%</cell><cell></cell><cell>33.5%</cell></row><row><cell>Aircraft</cell><cell>13.0%</cell><cell></cell><cell>43.0%</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 10 :</head><label>10</label><figDesc>Question examples from SQuID, one per type. The GSD is appended to each question in the dataset, and tolerance ranges follow Section 3.</figDesc><table><row><cell>Type</cell><cell>Question</cell><cell>GSD</cell><cell>Answer</cell><cell>Range</cell></row><row><cell cols="2">Tier 1: Basic Quantification (710 questions, 35.5%)</cell><cell></cell><cell></cell><cell></cell></row><row><cell>percentage</cell><cell>What percentage of the image is covered by barren land?</cell><cell>0.3 m</cell><cell>23.36%</cell><cell>[21.6, 25.1]</cell></row><row><cell>count</cell><cell>How many separate urban area regions are there? When counting,</cell><cell>0.5 m</cell><cell>4</cell><cell>[3, 5]</cell></row><row><cell></cell><cell>ignore patches smaller than 0.1 hectares.</cell><cell></cell><cell></cell><cell></cell></row><row><cell>size</cell><cell>What percentage of the image is covered by the largest vegetation</cell><cell>0.5 m</cell><cell>75.81%</cell><cell>[74.1, 77.6]</cell></row><row><cell></cell><cell>region, among regions larger than 0.125 hectares?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>total_area</cell><cell>What is the total area of solar panels in hectares, excluding</cell><cell>0.3 m</cell><cell>3.14 ha</cell><cell>[3.08, 3.2]</cell></row><row><cell></cell><cell>installations smaller than 0.01 hectares?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>binary_comparison</cell><cell>Is there more barren land than forest area in this image?</cell><cell>0.3 m</cell><cell>yes</cell><cell>exact</cell></row><row><cell>binary_threshold</cell><cell>Is there more than 1 hectare of solar panels in this image,</cell><cell>0.3 m</cell><cell>no</cell><cell>exact</cell></row><row><cell></cell><cell>excluding installations smaller than 0.01 hectares?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>binary_presence</cell><cell>Are there any solar panel installations larger than 0.01 hectares in</cell><cell>0.3 m</cell><cell>yes</cell><cell>exact</cell></row><row><cell></cell><cell>this image?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>binary_multiple</cell><cell>Are there several separate solar installations larger than 0.01</cell><cell>0.3 m</cell><cell>yes</cell><cell>exact</cell></row><row><cell></cell><cell>hectares in this image?</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">Tier 2: Spatial Relationships (616 questions, 30.8%)</cell><cell></cell><cell></cell><cell></cell></row><row><cell>proximity_percentage</cell><cell cols="2">What percentage of the urban area is within 500m of vegetation? 0.5 m</cell><cell>34.35%</cell><cell>[32.1, 36.6]</cell></row><row><cell>proximity_area</cell><cell>What is the total vegetation area (in hectares) within 200m of</cell><cell cols="3">0.5 m 105.55 ha [103.2, 107.9]</cell></row><row><cell></cell><cell>barren land?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>connectivity</cell><cell>How many separate agricultural land patches between 0.125 and</cell><cell>0.3 m</cell><cell>2</cell><cell>[1, 3]</cell></row><row><cell></cell><cell>10 hectares are there?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>fragmentation</cell><cell>Is the forest area connected or fragmented, where fragmented</cell><cell cols="3">0.3 m connected exact</cell></row><row><cell></cell><cell>means more than 5 patches larger than 0.125 hectares?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>binary_proximity</cell><cell>Is there any barren land within 100m of the urban area?</cell><cell>0.5 m</cell><cell>yes</cell><cell>exact</cell></row><row><cell>building_proximity</cell><cell>How many buildings (larger than 0.01 hectares) are within 500m</cell><cell>0.3 m</cell><cell>4</cell><cell>[3, 5]</cell></row><row><cell></cell><cell>of agricultural land?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>building_flood_risk</cell><cell>How many buildings (larger than 0.01 hectares) are within 100m</cell><cell>0.3 m</cell><cell>0</cell><cell>[0, 1]</cell></row><row><cell></cell><cell>of water (flood risk)?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>building_fire_risk</cell><cell>How many buildings (larger than 0.01 hectares) are within 50m of</cell><cell>0.3 m</cell><cell>3</cell><cell>[2, 4]</cell></row><row><cell></cell><cell>forest (fire risk)?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>power_calculation</cell><cell>What is the solar power potential of the panels in megawatts,</cell><cell cols="3">0.3 m 0.74 MW [0.72, 0.76]</cell></row><row><cell></cell><cell>assuming 200 W per square meter?</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">Tier 3: Complex Multi-Condition (674 questions, 33.7%)</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">complex_multi_condition Find barren land patches larger than 1 hectare, then calculate how</cell><cell>0.3 m</cell><cell>1.49 ha</cell><cell>[1.46, 1.52]</cell></row><row><cell></cell><cell>much of their area (in hectares) lies within 200m of forest.</cell><cell></cell><cell></cell><cell></cell></row><row><cell>complex_veg_water</cell><cell>Find vegetation patches larger than 2 hectares, then calculate how</cell><cell cols="3">0.5 m 63.93 ha [62.5, 65.4]</cell></row><row><cell></cell><cell>much of their area (in hectares) lies within 200m of water.</cell><cell></cell><cell></cell><cell></cell></row><row><cell>complex_agri_water</cell><cell>Find agricultural land patches larger than 2 hectares, then</cell><cell>0.3 m</cell><cell>4.47 ha</cell><cell>[4.37, 4.57]</cell></row><row><cell></cell><cell>calculate how much of their area (in hectares) lies within 200m of</cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell>water.</cell><cell></cell><cell></cell><cell></cell></row><row><cell>complex_urban_fire</cell><cell>Find urban areas larger than 1 hectare, then calculate how much</cell><cell>0.5 m</cell><cell>3.02 ha</cell><cell>[2.95, 3.09]</cell></row><row><cell></cell><cell>of their area (in hectares) lies within 50m of vegetation.</cell><cell></cell><cell></cell><cell></cell></row><row><cell>complex_urban_flood</cell><cell>Find urban areas larger than 1 hectare, then calculate how much</cell><cell>0.5 m</cell><cell>4.03 ha</cell><cell>[3.94, 4.12]</cell></row><row><cell></cell><cell>of their area (in hectares) lies within 100m of water.</cell><cell></cell><cell></cell><cell></cell></row><row><cell>complex_size_filter</cell><cell>What is the total area (in hectares) of utility-scale solar</cell><cell>0.3 m</cell><cell>0 ha</cell><cell>[0.0, 0.0]</cell></row><row><cell></cell><cell>installations, that is, installations larger than 5 hectares?</cell><cell></cell><cell></cell><cell></cell></row><row><cell>complex_average</cell><cell>What is the average size (in hectares) of solar installations,</cell><cell>0.3 m</cell><cell>1.33 ha</cell><cell>[1.31, 1.35]</cell></row><row><cell></cell><cell>excluding installations smaller than 0.01 hectares?</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 11 :</head><label>11</label><figDesc>The 24 question types in SQuID.</figDesc><table><row><cell>Question type</cell><cell>Count Share Description</cell></row><row><cell cols="2">Tier 1: Basic Quantification (710 questions, 35.5%)</cell></row><row><cell>count</cell><cell>178 8.9% Number of regions above an area threshold</cell></row><row><cell>binary_comparison</cell><cell>172 8.6% Whether one class covers more area than another</cell></row><row><cell>size</cell><cell>166 8.3% Size of the largest or smallest region</cell></row><row><cell>percentage</cell><cell>157 7.8% Percentage of the image covered by one class</cell></row><row><cell>binary_threshold</cell><cell>11 0.6% Whether the total area exceeds a threshold</cell></row><row><cell>binary_presence</cell><cell>10 0.5% Whether any instance exceeds a size</cell></row><row><cell>binary_multiple</cell><cell>10 0.5% Whether several instances exceed a size</cell></row><row><cell>total_area</cell><cell>6 0.3% Total area of all instances</cell></row><row><cell cols="2">Tier 2: Spatial Relationships (616 questions, 30.8%)</cell></row><row><cell>proximity_percentage</cell><cell>123 6.2% Percentage of class A within distance D of class B</cell></row><row><cell>binary_proximity</cell><cell>122 6.1% Whether class A lies within distance D of class B</cell></row><row><cell>proximity_area</cell><cell>107 5.4% Area of class A within distance D of class B</cell></row><row><cell>connectivity</cell><cell>104 5.2% Number of regions within a size range</cell></row><row><cell>fragmentation</cell><cell>98 4.9% Whether a class is connected or fragmented</cell></row><row><cell>building_proximity</cell><cell>35 1.8% Buildings within distance D of a land cover</cell></row><row><cell>power_calculation</cell><cell>14 0.7% Solar capacity in megawatts from panel area</cell></row><row><cell>building_fire_risk</cell><cell>9 0.5% Buildings within 50 m of forest</cell></row><row><cell>building_flood_risk</cell><cell>4 0.2% Buildings within 100 m of water</cell></row><row><cell cols="2">Tier 3: Complex Multi-Condition (674 questions, 33.7%)</cell></row><row><cell>complex_multi_condition</cell><cell>490 24.5% Size filter, proximity and area computation</cell></row><row><cell>complex_agri_water</cell><cell>81 4.1% Agricultural patches over 2 ha within 200 m of water</cell></row><row><cell>complex_veg_water</cell><cell>32 1.6% Vegetation patches over 2 ha within 200 m of water</cell></row><row><cell>complex_urban_fire</cell><cell>32 1.6% Urban areas over 1 ha within 50 m of vegetation</cell></row><row><cell>complex_urban_flood</cell><cell>18 0.9% Urban areas over 1 ha within 100 m of water</cell></row><row><cell>complex_average</cell><cell>15 0.8% Average size, excluding small artifacts</cell></row><row><cell>complex_size_filter</cell><cell>6 0.3% Total area above a utility-scale threshold</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 12 :</head><label>12</label><figDesc>Accuracy (%) by question type for 12 configurations. QASR-A to QASR-F are the configurations of Table3, run with predicted masks. Rows follow Table11, and the best value in each row is in bold.</figDesc><table><row><cell></cell><cell></cell><cell></cell><cell cols="4">QASR, predicted masks</cell><cell></cell><cell></cell><cell cols="4">End-to-end VLMs</cell><cell></cell></row><row><cell>Question type</cell><cell>N</cell><cell>QASR-A</cell><cell>QASR-B</cell><cell>QASR-C</cell><cell>QASR-D</cell><cell>QASR-E</cell><cell>QASR-F</cell><cell>GPT-5</cell><cell>Qwen3-VL-30B-A3B</cell><cell>Qwen3-VL-8B</cell><cell>GeoChat</cell><cell>Geo-R1</cell><cell>Qwen2.5-VL-7B</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>Preprint.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_1"><p>† Mean [0.430, 0.411, 0.296] and standard deviation [0.213, 0.156, 0.143].</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Supplementary Material</head><p>This appendix gives the complete versions of the tables and figures that are shortened in the main paper, the training details of the segmentation models, a cross-domain evaluation, and the protocols behind the reference-mask replay, SQuID-Train and the human reference. The text comes first, and the tables and figures follow in this order.</p><p>• Table <ref type="table">5</ref>: ConvNeXt-UNet training configuration.</p><p>• Table <ref type="table">6</ref>: topics QASR can request and the ConvNeXt models behind them.</p><p>• Table <ref type="table">7</ref>: DINOv3 + Mask2Former configuration and results.</p><p>• Table <ref type="table">8</ref>: cross-domain evaluation on GEOBench-VLM.</p><p>• Figure <ref type="figure">6</ref>: annotation interface used for the human calibration.</p><p>• Table <ref type="table" target="#tab_10">9</ref>: classes of each source and their minimum area thresholds.</p><p>• Table <ref type="table">10</ref>: one complete question for each of the 24 types.</p><p>• Table <ref type="table">11</ref>: the 24 question types and their counts.</p><p>• Figure <ref type="figure">7</ref>: QASR developer prompt.</p><p>• Figure <ref type="figure">8</ref>: programs for a percentage, a counting and a proximity question.</p><p>• Figure <ref type="figure" target="#fig_8">9</ref>: a full QASR pipeline example.</p><p>• Figure <ref type="figure">10</ref>: a correct and an incorrect prediction from gpt-oss-120B programs.</p><p>• Table <ref type="table">12</ref>: accuracy by question type for 12 configurations.</p><p>• Figure <ref type="figure">11</ref>: reasoning traces of Qwen3-VL-30B-A3B-Thinking.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.1 Segmentation Models</head><p>ConvNeXt-UNet. The main segmentation model of QASR uses a ConvNeXt <ref type="bibr" target="#b25">[26]</ref> encoder pretrained on ImageNet with a U-Net <ref type="bibr" target="#b34">[35]</ref> decoder. We train separate models on EarthVQA, DeepGlobe, Solar and AIRS <ref type="bibr" target="#b4">[5]</ref> (Table <ref type="table">5</ref>). Training examples are generated by random affine patching at several resolutions spanning a range of GSDs, followed by random color augmentation (RGB shifts, brightness, contrast and saturation changes, gamma correction). An input image outside the trained GSD range is rescaled to the center of the range before inference. For instance segmentation of building roofs (AIRS), we use the same architecture with a background class for non-object pixels.</p><p>At inference, the segmentation server receives an image and a list of requested topics, which are semantic classes or object instances. Each pixel receives the class with the largest logit across models, per-class weights reflect confidence or disable classes of individual models, and a mode box filter assigns the most common class within a local neighborhood to reduce noise. The list of available topics is given to the program generator (Table <ref type="table">6</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>DINOv3 + Mask2Former.</head><p>As an alternative, we train a DINOv3 + Mask2Former model following the official DINOv3 protocol <ref type="bibr" target="#b38">[39]</ref>, with a frozen satellite-pretrained ViT-L/16 backbone (SAT-493M, about 300M parameters), a trainable adapter and a Mask2Former decoder (56.6M parameters). It reaches 57.58% mIoU on the EarthVQA validation split (Table <ref type="table">7</ref>). Its lower accuracy on SQuID aside, it shows that QASR accepts a different segmentation model without modification.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2 Cross-Domain Evaluation</head><p>To evaluate QASR beyond SQuID, we use the Single split of GEOBench-VLM <ref type="bibr" target="#b7">[8]</ref>, with 3,211 multiple-choice questions across 17 task types. For QASR, counting tasks (1,054 questions) use program generation with segmentation, while the other tasks (2,157 questions) use GPT-5 end to end. GPT-5 and the two QASR configurations therefore share the same accuracy on the non-counting tasks (57.3%).</p><p>Table <ref type="table">8</ref> reports the results. GPT-5 used end to end reaches 48.2% overall. On counting, QASR with SAM-3 (15.8%) and RemoteSAM (15.6%) both fall below GPT-5 (29.6%). Performance varies by object category. On vehicle counting, QASR with RemoteSAM reaches 50.7% against 18.0% for GPT-5, but it scores lower on buildings and aircraft. These results do not isolate the effects of object size, training data or class definitions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.3 Human Annotation and Dataset Details</head><p>Ten annotators answered the 50 NAIP questions with a grid-based interface built on Turkle <ref type="bibr" target="#b13">[14]</ref> (Figure <ref type="figure">6</ref>). For percentage questions, they select the grid cells that cover a land-cover class, with a grid adjustable from 10×10 to 320×320 cells, and for proximity questions they measure distances with a ruler. Table <ref type="table" target="#tab_10">9</ref> lists the classes of each source with the minimum area stated in the questions, Table <ref type="table">10</ref> gives one complete question per type, and Table <ref type="table">11</ref> gives the number of questions of each type.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.4 QASR Prompt and Programs</head><p>All program generators receive the same developer prompt (Figure <ref type="figure">7</ref>). Its API descriptions are generated from the function docstrings and its topics from the segmentation models available on the server, so both can be extended without retraining. Figure <ref type="figure">8</ref> gives short programs for three question types, Figure <ref type="figure" target="#fig_8">9</ref> follows one question from the dataset entry to the final answer, and Figure <ref type="figure">10</ref> shows a correct and an incorrect prediction from gpt-oss-120B programs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.5 Additional Results</head><p>Table <ref type="table">12</ref> gives accuracy by question type for 12 configurations. For Qwen3-VL-30B-A3B-Thinking, the answer is the text after the closing &lt;/think&gt; token (token ID 151668), and Figure <ref type="figure">11</ref> shows two of its reasoning traces.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.6 Reference-Mask Replay</head><p>For GPT-5 and Llama-3.1-8B, we replay the logged programs on the 1,950 mask-derived questions in the same sandbox. The only change is the segmentation call, which returns shapes computed from the reference masks of the requested classes instead of predicted masks. The geometry functions, scoring rule and tolerance ranges are unchanged, and no program is regenerated. The 50 NAIP questions have human-consensus answers and no source masks, so they are excluded. Tables <ref type="table">3</ref> and <ref type="table">4</ref> report the accuracies and outcome transitions. The replay mode is included in the released evaluation code.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.7 SQuID-Train and Fine-Tuning</head><p>SQuID-Train is generated with the same pipeline, templates and quota-based sampler as the benchmark, on 1,443 labeled images of the source datasets that do not overlap with the benchmark images. It contains 75,687 question-answer pairs. We fine-tune Qwen2.5-VL-7B-Instruct <ref type="bibr" target="#b1">[2]</ref> on SQuID-Train with LoRA <ref type="bibr" target="#b12">[13]</ref> of rank 16 and a batch size of 2, and evaluate it on SQuID with the protocol of Section 5. Its accuracy rises from 16.1% to 40.7%, with 53.5%, 56.0% and 13.2% on Tiers 1 to 3.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.8 Human Reference</head><p>We score each of the 500 annotator responses (50 NAIP questions, 10 annotators each) exactly as a model output is scored. Numeric answers must fall within the tolerance range and categorical answers must match exactly. Of the 500 responses, 313 are accepted (62.6%). On the same 50 questions, 13 of the evaluated systems score between 12% and 46%. The same annotators' consensus defines the reference, so the aggregate answer matches it by construction. We report 62.6% as individualresponse agreement rather than an independent upper bound. The annotators were researchers trained on the interface, including its grid-cell selection and distance ruler, and we did not evaluate a separate cohort of RS experts. Figure <ref type="figure">7</ref>: QASR developer prompt. The API descriptions are generated from the function docstrings and the topics from the segmentation models available on the server, so both can be extended without retraining.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>SQuID image</head><p>Predicted agricultural land (yellow) and roofs (magenta) Dataset entry § ¤ { "id": "SQuID_1144", "image": "earthvqa_0.3m/2923.png", "question": "How many buildings (larger than 0.01 hectares) are within 200m of agricultural land? (GSD: 0.3m)", "answer": 6, "type": "building_proximity", "tier": 2, "gsd": 0.3, "acceptable_range": [ 4, 8 ] } Left, the image and the predicted masks. Right, the dataset entry, the generated program and its output. The answer 7 falls within the tolerance range <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b7">8]</ref> of the reference answer 6.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 9 :</head><label>9</label><figDesc>", "roof"], gsd=gsd) shapes = seg_result["shapes"] agric_shapes = [s for s in shapes if s["class_type"] == "agric"] roofs = [s for s in shapes if s["class_type"] == "roof"] min_hectares = 0.01 large_roofs = [s for s in roofs if s.get("area_hectares", 0) &gt; min_hectares] distance_m = 200.0 roofs_within = find_shapes_within_distance( large_roofs, agric_shapes, distance_m, resolution=gsd) answer = len(roofs_within) Full QASR pipeline example (GPT-5 + ConvNeXt).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_10"><head>Table 9 :</head><label>9</label><figDesc>Classes in SQuID and their minimum area thresholds. Questions state these thresholds to reduce the effect of small segmentation artifacts.Load and segment an image from a file path or PIL Image using mask-based approach. Args: image_input (str | PIL.Image), topics (list[str]), min_area_pixels (int, optional), gsd (float, optional). Returns: dict with shapes (list of shape dicts containing id, class_type, area_pixels, area_hectares, polygon, etc.), image_width, image_height, total_pixels find_shapes_within_distance(target, reference, distance_m, resolution) CUTS/CLIPS target shapes to portions within distance_m of any reference shape. Returns: list[dict] of NEW clipped shape dicts. calculate_shape_distances(target, reference, resolution) MODIFIES target shapes in place, adding distance_meters field. Returns: same list. Topics: urban, forest, agric, grass, barren, water, solar, roof Context: IMAGE_PATH contains the image path. Do not open with PIL. Question: [User's geospatial question with GSD]. Generate ONLY the Python code.</figDesc><table><row><cell>Class</cell><cell>Minimum area</cell></row><row><cell>DeepGlobe, 0.5 m GSD</cell><cell></cell></row><row><cell>Urban area</cell><cell>0.1 ha</cell></row><row><cell>Vegetation  *</cell><cell>0.125 ha</cell></row><row><cell>Water bodies</cell><cell>0.1 ha</cell></row><row><cell>Barren land</cell><cell>0.125 ha</cell></row><row><cell>EarthVQA, 0.3 m GSD</cell><cell></cell></row><row><cell>Buildings</cell><cell>0.01 ha</cell></row><row><cell>Agricultural land</cell><cell>0.125 ha</cell></row><row><cell>Forest area</cell><cell>0.125 ha</cell></row><row><cell>Water bodies</cell><cell>0.1 ha</cell></row><row><cell>Barren land</cell><cell>0.125 ha</cell></row><row><cell>Solar, 0.3 m GSD</cell><cell></cell></row><row><cell>Solar panels</cell><cell>0.01 ha</cell></row><row><cell>NAIP, 1.0 m GSD</cell><cell></cell></row><row><cell>Buildings</cell><cell>0.01 ha</cell></row><row><cell>Urban area</cell><cell>0.1 ha</cell></row><row><cell>Water bodies</cell><cell>0.1 ha</cell></row><row><cell>Agricultural land</cell><cell>0.125 ha</cell></row><row><cell>Forest area</cell><cell>0.125 ha</cell></row><row><cell>Barren land</cell><cell>0.125 ha</cell></row><row><cell>Grass and rangeland</cell><cell>0.125 ha</cell></row><row><cell>You are a code generator for geospatial image analysis.</cell><cell></cell></row><row><cell>CRITICAL RULES:</cell><cell></cell></row><row><cell>• Output ONLY executable Python code</cell><cell></cell></row><row><cell>• NO explanatory text before or after code</cell><cell></cell></row><row><cell>• NO imports (everything is already imported)</cell><cell></cell></row><row><cell>• NO markdown code blocks</cell><cell></cell></row><row><cell>• Store final result in variable answer</cell><cell></cell></row><row><cell cols="2">Available APIs (already imported, do not import anything):</cell></row><row><cell cols="2">segment_image_from_path(image_input, topics, min_area_pixels=0, gsd=1.0)</cell></row></table><note><p>*</p><p>In DeepGlobe, vegetation groups agriculture, rangeland and forest.</p><p>QASR Developer Prompt (identical for all program generators)</p></note></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxuan</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruizhe</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqin</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xionghui</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zesen</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianghao</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chang</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunjiang</forename><surname>Ge</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2511.21631</idno>
+		<ptr target="https://arxiv.org/abs/2511.21631" />
+		<title level="m">Qwen3-VL technical report</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqin</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuejing</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jialin</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenbin</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sibo</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Dang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shijie</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Tang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2502.13923</idno>
+		<title level="m">Qwen2.5-VL technical report</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Segment anything with concepts</title>
+		<author>
+			<persName><forename type="first">Nicolas</forename><surname>Carion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laura</forename><surname>Gustafson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan-Ting</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shoubhik</forename><surname>Debnath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ronghang</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dídac</forename><surname>Surís Coll-Vinent</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chaitanya</forename><surname>Ryali</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kalyan</forename><surname>Vasudev Alwala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haitham</forename><surname>Khedr</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Huang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">SpatialVLM: Endowing vision-language models with spatial reasoning capabilities</title>
+		<author>
+			<persName><forename type="first">Boyuan</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuo</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sean</forename><surname>Kirmani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Ichter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dorsa</forename><surname>Sadigh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leonidas</forename><surname>Guibas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Xia</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/CVPR52733.2024.01370</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="14455" to="14465" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Aerial imagery for roof segmentation: A large-scale dataset towards automatic mapping of buildings</title>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifan</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangming</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiling</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steven</forename><forename type="middle">L</forename><surname>Waslander</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.isprsjprs.2018.11.011</idno>
+	</analytic>
+	<monogr>
+		<title level="j">ISPRS Journal of Photogrammetry and Remote Sensing</title>
+		<imprint>
+			<biblScope unit="volume">147</biblScope>
+			<biblScope unit="page" from="42" to="55" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Vision transformer adapter for dense predictions</title>
+		<author>
+			<persName><forename type="first">Zhe</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuchen</forename><surname>Duan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenhai</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junjun</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tong</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jifeng</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Qiao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Masked-attention mask transformer for universal image segmentation</title>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ishan</forename><surname>Misra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><forename type="middle">G</forename><surname>Schwing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Kirillov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rohit</forename><surname>Girdhar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="1290" to="1299" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">GEOBench-VLM: Benchmarking vision-language models for geospatial tasks</title>
+		<author>
+			<persName><forename type="first">Muhammad</forename><surname>Sohail</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danish</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><surname>Akhtar Munir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Syed</forename><surname>Roshaan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ali</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kartik</forename><surname>Kuckreja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fahad</forename><surname>Shahbaz Khan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paolo</forename><surname>Fraccaro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Lacoste</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salman</forename><surname>Khan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV)</title>
+		<meeting>the IEEE/CVF International Conference on Computer Vision (ICCV)</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="7132" to="7142" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">DeepGlobe 2018: A challenge to parse the earth through satellite images</title>
+		<author>
+			<persName><forename type="first">Ilke</forename><surname>Demir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Krzysztof</forename><surname>Koperski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Lindenbaum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guan</forename><surname>Pang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saikat</forename><surname>Basu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Forest</forename><surname>Hughes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devis</forename><surname>Tuia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ramesh</forename><surname>Raskar</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/CVPRW.2018.00031</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition Workshops (CVPRW)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition Workshops (CVPRW)</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="172" to="181" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Earth-Agent: Unlocking the full landscape of earth observation with agents</title>
+		<author>
+			<persName><forename type="first">Peilin</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhutao</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junyan</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaolei</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinjie</forename><surname>Huo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinhua</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wanghan</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenlong</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Conghui</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weijia</forename><surname>Li</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2509.23141" />
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Making the V in VQA matter: Elevating the role of image understanding in visual question answering</title>
+		<author>
+			<persName><forename type="first">Yash</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tejas</forename><surname>Khot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Douglas</forename><surname>Summers-Stay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dhruv</forename><surname>Batra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devi</forename><surname>Parikh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2017-07">July 2017</date>
+			<biblScope unit="page" from="6904" to="6913" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Visual programming: Compositional visual reasoning without training</title>
+		<author>
+			<persName><forename type="first">Tanmay</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aniruddha</forename><surname>Kembhavi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="14953" to="14962" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelong</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<biblScope unit="page">2022</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Turkle: A Django-based clone of Amazon&apos;s Mechanical Turk service</title>
+		<ptr target="https://github.com/hltcoe/turkle" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+		<respStmt>
+			<orgName>Human Language Technology Center of Excellence, Johns Hopkins University</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Multiresolution dataset for photovoltaic panel segmentation from satellite and aerial imagery</title>
+		<author>
+			<persName><forename type="first">Hou</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ling</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ning</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yujun</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenghu</forename><surname>Zhou</surname></persName>
+		</author>
+		<idno type="DOI">10.5194/essd-13-5389-2021</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Earth System Science Data</title>
+		<imprint>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<biblScope unit="page" from="5389" to="5401" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">GeoNet: Benchmarking unsupervised adaptation across geographies</title>
+		<author>
+			<persName><forename type="first">Tarun</forename><surname>Kalluri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wangdong</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manmohan</forename><surname>Chandraker</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/CVPR52729.2023.01475</idno>
+	</analytic>
+	<monogr>
+		<title level="m">2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Content Analysis: An Introduction to Its Methodology</title>
+		<author>
+			<persName><forename type="first">Klaus</forename><surname>Krippendorff</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+			<publisher>Sage Publications</publisher>
+			<pubPlace>Thousand Oaks, CA</pubPlace>
+		</imprint>
+	</monogr>
+	<note>2nd edition</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">GeoChat: Grounded large vision-language model for remote sensing</title>
+		<author>
+			<persName><forename type="first">Kartik</forename><surname>Kuckreja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><surname>Sohail Danish</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muzammal</forename><surname>Naseer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhijit</forename><surname>Das</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salman</forename><surname>Khan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fahad</forename><surname>Shahbaz Khan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="27831" to="27840" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">LISA: Reasoning segmentation via large language model</title>
+		<author>
+			<persName><forename type="first">Xin</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuotao</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yukang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanwei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhui</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaya</forename><surname>Jia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="9579" to="9589" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Detecting outliers: Do not use standard deviation around the mean, use absolute deviation around the median</title>
+		<author>
+			<persName><forename type="first">Christophe</forename><surname>Leys</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christophe</forename><surname>Ley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olivier</forename><surname>Klein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Philippe</forename><surname>Bernard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laurent</forename><surname>Licata</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.jesp.2013.03.013</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Experimental Social Psychology</title>
+		<imprint>
+			<biblScope unit="volume">49</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="764" to="766" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">SegEarth-OV: Towards training-free open-vocabulary segmentation for remote sensing images</title>
+		<author>
+			<persName><forename type="first">Kaiyu</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruixun</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyong</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xueru</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feng</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Deyu</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhi</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="10545" to="10556" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">HRVQA: A visual question answering benchmark for high-resolution aerial images</title>
+		<author>
+			<persName><forename type="first">Kun</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Vosselman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Ying</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename></persName>
+		</author>
+		<idno type="DOI">10.1016/j.isprsjprs.2024.06.002</idno>
+	</analytic>
+	<monogr>
+		<title level="j">ISPRS Journal of Photogrammetry and Remote Sensing</title>
+		<imprint>
+			<biblScope unit="volume">214</biblScope>
+			<biblScope unit="page" from="65" to="81" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Lost in embeddings: Information loss in vision-language models</title>
+		<author>
+			<persName><forename type="first">Wenyan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raphael</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengzu</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Caiqi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ivan</forename><surname>Vulić</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anders</forename><surname>Søgaard</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.findings-emnlp.1235</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2025</title>
+		<meeting><address><addrLine>Suzhou, China</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="22676" to="22693" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">RemoteCLIP: A vision language foundation model for remote sensing</title>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Delong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhangqingyun</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaocong</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiale</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiaolin</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liyong</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhou</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TGRS.2024.3390838</idno>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Geoscience and Remote Sensing</title>
+		<imprint>
+			<biblScope unit="volume">62</biblScope>
+			<biblScope unit="page" from="1" to="16" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Visual instruction tuning</title>
+		<author>
+			<persName><forename type="first">Haotian</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunyuan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingyang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yong Jae</forename><surname>Lee</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="34892" to="34916" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">A ConvNet for the 2020s</title>
+		<author>
+			<persName><forename type="first">Zhuang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanzi</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chao-Yuan</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christoph</forename><surname>Feichtenhofer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Trevor</forename><surname>Darrell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saining</forename><surname>Xie</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="11976" to="11986" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">RSVQA: Visual question answering for remote sensing data</title>
+		<author>
+			<persName><forename type="first">Sylvain</forename><surname>Lobry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Diego</forename><surname>Marcos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jesse</forename><surname>Murray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Devis</forename><surname>Tuia</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TGRS.2020.2988782</idno>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Geoscience and Remote Sensing</title>
+		<imprint>
+			<biblScope unit="volume">58</biblScope>
+			<biblScope unit="issue">12</biblScope>
+			<biblScope unit="page" from="8555" to="8566" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Llama 3.1 model card</title>
+		<ptr target="https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/MODEL_CARD.md" />
+	</analytic>
+	<monogr>
+		<title level="j">Meta</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Pervasive label errors in test sets destabilize machine learning benchmarks</title>
+		<author>
+			<persName><forename type="first">Curtis</forename><surname>Northcutt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anish</forename><surname>Athalye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonas</forename><surname>Mueller</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks</title>
+		<meeting>the Neural Information Processing Systems Track on Datasets and Benchmarks</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">GPT-5 system card</title>
+		<ptr target="https://openai.com/index/gpt-5-system-card/" />
+		<imprint>
+			<date type="published" when="2025-08">August 2025</date>
+		</imprint>
+		<respStmt>
+			<orgName>OpenAI</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<ptr target="https://arxiv.org/abs/2508.10925" />
+		<title level="m">OpenAI. gpt-oss-120b &amp; gpt-oss-20b model card</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">VHM: Versatile and honest vision language model for remote sensing image analysis</title>
+		<author>
+			<persName><forename type="first">Chao</forename><surname>Pang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingxing</forename><surname>Weng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiayu</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaxing</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weijia</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Litong</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gui-Song</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Conghui</forename><surname>He</surname></persName>
+		</author>
+		<idno type="DOI">10.1609/aaai.v39i6.32683</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI Conference on Artificial Intelligence</title>
+		<meeting>the AAAI Conference on Artificial Intelligence</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">39</biblScope>
+			<biblScope unit="page" from="6381" to="6388" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Chain-of-visual-thought: Teaching VLMs to see and think better with continuous visual tokens</title>
+		<author>
+			<persName><forename type="first">Yiming</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bomin</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaxin</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Konstantinos</forename><surname>Kallidromitis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stephanie</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Trevor</forename><surname>Darrell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xudong</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/978-3-032-37359-5_25</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Computer Vision -ECCV 2026</title>
+		<title level="s">Lecture Notes in Computer Science</title>
+		<editor>
+			<persName><forename type="first">Paolo</forename><surname>Favaro</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Zuzana</forename><surname>Kukelova</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Atsuto</forename><surname>Maki</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Anna</forename><surname>Rohrbach</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Konrad</forename><surname>Schindler</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Federico</forename><surname>Tombari</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Cham</addrLine></address></meeting>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">17050</biblScope>
+			<biblScope unit="page" from="445" to="462" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Learning transferable visual models from natural language supervision</title>
+		<author>
+			<persName><forename type="first">Alec</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jong</forename><forename type="middle">Wook</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Hallacy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Goh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sandhini</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Girish</forename><surname>Sastry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanda</forename><surname>Askell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pamela</forename><surname>Mishkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jack</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gretchen</forename><surname>Krueger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Sutskever</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 38th International Conference on Machine Learning (ICML)</title>
+		<meeting>the 38th International Conference on Machine Learning (ICML)</meeting>
+		<imprint>
+			<publisher>PMLR</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">139</biblScope>
+			<biblScope unit="page" from="8748" to="8763" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">U-Net: Convolutional networks for biomedical image segmentation</title>
+		<author>
+			<persName><forename type="first">Olaf</forename><surname>Ronneberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Philipp</forename><surname>Fischer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Brox</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/978-3-319-24574-4_28</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Medical Image Computing and Computer-Assisted Intervention -MICCAI 2015</title>
+		<title level="s">Lecture Notes in Computer Science</title>
+		<editor>
+			<persName><forename type="first">Nassir</forename><surname>Navab</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Joachim</forename><surname>Hornegger</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">William</forename><forename type="middle">M</forename><surname>Wells</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Alejandro</forename><forename type="middle">F</forename><surname>Frangi</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Cham</addrLine></address></meeting>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="volume">9351</biblScope>
+			<biblScope unit="page" from="234" to="241" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Comparing the quality of crowdsourced data contributed by expert and non-experts</title>
+		<author>
+			<persName><forename type="first">Linda</forename><surname>See</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexis</forename><surname>Comber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carl</forename><surname>Salk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steffen</forename><surname>Fritz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marijn</forename><surname>Van Der Velde</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christoph</forename><surname>Perger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Schill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ian</forename><surname>Mccallum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Kraxner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Obersteiner</surname></persName>
+		</author>
+		<idno type="DOI">10.1371/journal.pone.0069958</idno>
+	</analytic>
+	<monogr>
+		<title level="j">PLoS ONE</title>
+		<imprint>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="issue">7</biblScope>
+			<biblScope unit="page">69958</biblScope>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<monogr>
+		<title level="m" type="main">ThinkGeo: Evaluating tool-augmented agents for remote sensing tasks</title>
+		<author>
+			<persName><forename type="first">Akashah</forename><surname>Shabbir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><surname>Akhtar Munir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akshay</forename><surname>Dudhane</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><forename type="middle">Umer</forename><surname>Sheikh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><surname>Haris Khan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paolo</forename><surname>Fraccaro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Juan</forename><forename type="middle">Bernabe</forename><surname>Moreno</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fahad</forename><surname>Shahbaz Khan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salman</forename><surname>Khan</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2505.23752" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">GeoPixel: Pixel grounding large multimodal model in remote sensing</title>
+		<author>
+			<persName><forename type="first">Akashah</forename><surname>Shabbir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammed</forename><surname>Zumri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammed</forename><surname>Bennamoun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fahad</forename><surname>Shahbaz Khan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salman</forename><surname>Khan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 42nd International Conference on Machine Learning (ICML)</title>
+		<meeting>the 42nd International Conference on Machine Learning (ICML)</meeting>
+		<imprint>
+			<publisher>PMLR</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">267</biblScope>
+			<biblScope unit="page" from="54095" to="54111" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title/>
+		<author>
+			<persName><forename type="first">Oriane</forename><surname>Siméoni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Huy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maximilian</forename><surname>Vo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Federico</forename><surname>Seitzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maxime</forename><surname>Baldassarre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cijo</forename><surname>Oquab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vasil</forename><surname>Jose</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marc</forename><surname>Khalidov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Seungeun</forename><surname>Szafraniec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michaël</forename><surname>Yi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ramamonjisoa</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">DINOv3. Transactions on Machine Learning Research</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">EarthDial: Turning multi-sensory earth observations to interactive dialogues</title>
+		<author>
+			<persName><forename type="first">Sagar</forename><surname>Soni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akshay</forename><surname>Dudhane</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hiyam</forename><surname>Debary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mustansar</forename><surname>Fiaz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><surname>Akhtar Munir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Muhammad</forename><surname>Sohail Danish</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paolo</forename><surname>Fraccaro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Campbell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Levente</forename><forename type="middle">J</forename><surname>Watson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fahad</forename><surname>Klein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salman</forename><surname>Shahbaz Khan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Khan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</meeting>
+		<imprint>
+			<date type="published" when="2025-06">June 2025</date>
+			<biblScope unit="page" from="14303" to="14313" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Modular visual question answering via code generation</title>
+		<author>
+			<persName><forename type="first">Sanjay</forename><surname>Subramanian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Medhini</forename><surname>Narasimhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kushal</forename><surname>Khangaonkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arsha</forename><surname>Nagrani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cordelia</forename><surname>Schmid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andy</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Trevor</forename><surname>Darrell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Klein</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2023.acl-short.65</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics</title>
+		<editor>
+			<persName><forename type="first">Anna</forename><surname>Rogers</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Jordan</forename><surname>Boyd-Graber</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Naoaki</forename><surname>Okazaki</surname></persName>
+		</editor>
+		<meeting>the 61st Annual Meeting of the Association for Computational Linguistics<address><addrLine>Toronto, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="747" to="761" />
+		</imprint>
+	</monogr>
+	<note>Short Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">ViperGPT: Visual inference via python execution for reasoning</title>
+		<author>
+			<persName><forename type="first">Dídac</forename><surname>Surís</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sachit</forename><surname>Menon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carl</forename><surname>Vondrick</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV)</title>
+		<meeting>the IEEE/CVF International Conference on Computer Vision (ICCV)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="11888" to="11898" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<author>
+			<persName><forename type="first">U</forename><forename type="middle">S</forename></persName>
+		</author>
+		<title level="m">Geological Survey Earth Resources Observation and Science (EROS) Center. National agriculture imagery program (NAIP): 2003-present. U.S. Geological Survey data release</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">EarthVQA: Towards queryable earth via relational reasoning-based remote sensing visual question answering</title>
+		<author>
+			<persName><forename type="first">Junjue</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuo</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ailong</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanfei</forename><surname>Zhong</surname></persName>
+		</author>
+		<idno type="DOI">10.1609/aaai.v38i6.28357</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI Conference on Artificial Intelligence</title>
+		<meeting>the AAAI Conference on Artificial Intelligence</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">38</biblScope>
+			<biblScope unit="page" from="5481" to="5489" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">The factor of scale in remote sensing</title>
+		<author>
+			<persName><forename type="first">Curtis</forename><forename type="middle">E</forename><surname>Woodcock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alan</forename><forename type="middle">H</forename><surname>Strahler</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/0034-4257(87)90015-0</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Remote Sensing of Environment</title>
+		<imprint>
+			<biblScope unit="volume">21</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="311" to="332" />
+			<date type="published" when="1987">1987</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<monogr>
+		<title level="m" type="main">EarthSpatialBench: Benchmarking spatial reasoning capabilities of multimodal LLMs on earth imagery</title>
+		<author>
+			<persName><forename type="first">Zelin</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yupu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saugat</forename><surname>Adhikari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saiful</forename><surname>Islam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tingsong</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zibo</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shigang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Da</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhe</forename><surname>Jiang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2602.15918" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">RemoteSAM: Towards segment anything for earth observation</title>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Delong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuanyi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yijun</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shimin</forename><surname>Di</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhui</forename><surname>Zheng</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3746027.3754950</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 33rd ACM International Conference on Multimedia (MM &apos;25)</title>
+		<meeting>the 33rd ACM International Conference on Multimedia (MM &apos;25)</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">When and why vision-language models behave like bags-of-words, and what to do about it</title>
+		<author>
+			<persName><forename type="first">Mert</forename><surname>Yuksekgonul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Federico</forename><surname>Bianchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pratyusha</forename><surname>Kalluri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Jurafsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Zou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<biblScope unit="page">2023</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Good at captioning, bad at counting: Benchmarking GPT-4V on earth observation data</title>
+		<author>
+			<persName><forename type="first">Chenhui</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sherrie</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/CVPRW63382.2024.00780</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition Workshops (CVPRW)</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition Workshops (CVPRW)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="7839" to="7849" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<analytic>
+		<title level="a" type="main">Text2Seg: Zero-shot remote sensing image semantic segmentation via text-guided visual foundation models</title>
+		<author>
+			<persName><forename type="first">Jielu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhongliang</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gengchen</forename><surname>Mai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mengxuan</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihan</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lan</forename><surname>Mu</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3687123.3698287</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 7th ACM SIGSPATIAL International Workshop on AI for Geographic Knowledge Discovery (GeoAI &apos;24)</title>
+		<meeting>the 7th ACM SIGSPATIAL International Workshop on AI for Geographic Knowledge Discovery (GeoAI &apos;24)</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<biblScope unit="page">2024</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">Geo-R1: Improving few-shot geospatial referring expression understanding with reinforcement fine-tuning</title>
+		<author>
+			<persName><forename type="first">Zilun</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zian</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tiancheng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haozhan</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxiang</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhonggen</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongheng</forename><surname>Shang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhaojun</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianwei</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.isprsjprs.2026.04.023</idno>
+	</analytic>
+	<monogr>
+		<title level="j">ISPRS Journal of Photogrammetry and Remote Sensing</title>
+		<imprint>
+			<biblScope unit="volume">237</biblScope>
+			<biblScope unit="page" from="113" to="129" />
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<analytic>
+		<title level="a" type="main">RSVLM-QA: A benchmark dataset for remote sensing vision language model-based question answering</title>
+		<author>
+			<persName><forename type="first">Xing</forename><surname>Zi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinghao</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunxiao</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xian</forename><surname>Tao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ali</forename><surname>Braytee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mukesh</forename><surname>Prasad</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3746027.3758235</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 33rd ACM International Conference on Multimedia (MM &apos;25)</title>
+		<meeting>the 33rd ACM International Conference on Multimedia (MM &apos;25)</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<biblScope unit="page">2025</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

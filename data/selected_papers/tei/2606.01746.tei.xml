@@ -1,0 +1,1578 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Sensitivity as a Double-Edged Sword: A Trade-off Between Discriminability and Adversarial Robustness</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Kai</forename><surname>Wang</surname></persName>
+							<email>kkaiwwana@gmail.com</email>
+						</author>
+						<title level="a" type="main">Sensitivity as a Double-Edged Sword: A Trade-off Between Discriminability and Adversarial Robustness</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">30178618BF85AB24F52155017B65703F</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:56+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Modern neural networks are highly susceptible to adversarial perturbations. In this work, we identify that part of this vulnerability stems from the sensitivity of the widely used fully connected (FC) classifiers to such perturbations. In contrast, simple ℓ 2 distance-based classifiers exhibit significantly greater robustness. We provide thorough theoretical and empirical analysis showing that while FC classifiers' high sensitivity makes them discriminative, it also makes them vulnerable. Conversely, ℓ 2 -classifiers' insensitivity grants robustness but limits performance. Motivated by this trade-off, we propose a novel ℓ 2 -reclassifier based on a Hybrid Prototype Mixing (HPM) framework. This method retains the discriminative power of FC classifiers while leveraging the robustness of ℓ 2 distance. It yields ℓ 2distance-based predictions by fusing two prototype types: (1) stable, dataset-level prototypes updated via EMA, and (2) dynamic, batch-level prototypes generated from the FC classifier's predictions using a Straight-Through Estimator (STE). However, this dynamic, STE-based architecture introduces significant challenges for evaluation, such as gradient obfuscation and forward discontinuity. To address this, we propose a new, rigorous evaluation protocol, the Mixed Surrogate Attack (MSA), which uses multiple surrogates along with powerful AutoAttack to ensure a fair and robust assessment. Extensive experiments demonstrate that our lightweight, plug-and-play module, with minimal finetuning, effectively enhances the adversarial robustness of various existing SOTA adversarially trained models.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.">Introduction</head><p>Modern neural networks are highly vulnerable to adversarial perturbations <ref type="bibr" target="#b32">[33]</ref>. Numerous studies have investigated the causes of this phenomenon, such as the local linearity of neural networks <ref type="bibr" target="#b21">[22]</ref>, reliance on non-robust features <ref type="bibr" target="#b26">[27]</ref>, and limited out-of-distribution generalizability <ref type="bibr" target="#b50">[51]</ref>. In this paper, we offer a new perspective on this vulnerability, focusing on the classifier component. We first observe that a standard FC classifier exhibits significantly weaker adver-Figure <ref type="figure">1</ref>. Accuracy on CIFAR-10 <ref type="bibr" target="#b31">[32]</ref> validation set under APGD attack from AutoAttack <ref type="bibr" target="#b13">[14]</ref>). We adopt ResNet-34 <ref type="bibr" target="#b23">[24]</ref> to CIFAR-10 and replace its classifier with a simple ℓ2-classifier.</p><p>sarial robustness compared to a simple ℓ 2 -distance-based classifier (see Fig. <ref type="figure">1</ref>). Under a minimal ℓ ∞ perturbation, a model with an FC classifier's accuracy can collapse, while an ℓ 2 -classifier maintains high accuracy, even when both models are trained normally without adversarial training. This highlights the inherent robustness of the ℓ 2 -classifier.</p><p>To understand this discrepancy, we analyze both classifiers from a unified perspective, focusing on their sensitivity to feature variations. Our theoretical and empirical analysis ( §3.3-3.4) reveals that FC classifiers are almost always more sensitive to feature variations than ℓ 2 -classifiers, especially in high-dimensional spaces. This sensitivity is a double-edged sword: it allows FC classifiers to capture subtle, discriminative differences in clean data, but it also makes them highly susceptible to adversarial noise. Conversely, the ℓ 2 -classifier's insensitivity reduces the impact of adversarial noise but hinders its ability to capture meaningful differences between classes ( §3.5).</p><p>Motivated by this, we aim to design a solution that lever-ages the robustness of ℓ 2 -classifiers while retaining the discriminative power of FC classifiers. To this end, we propose a Hybrid Prototype Mixing (HPM) framework ( §3.6). This ℓ 2 -reclassifier generates adaptive prototypes by fusing stable, dataset-level centroids (updated via EMA) with dynamic, batch-level centroids. Crucially, these dynamic centroids are generated based on the predictions of the existing FC classifier, using a Straight-Through Estimator (STE) to ensure end-to-end trainability. The final classification is then performed using the robust ℓ 2 -distance to these fused hybrid prototypes. However, this dynamic, input-dependent architecture, which relies on the discrete argmax operation (via STE), poses a significant challenge to standard adversarial evaluation. It creates issues of gradient obfuscation and forward discontinuity, where small input perturbations can cause abrupt changes in the model's internal state, rendering standard gradient-based attacks ineffective ( §3.7). A naive evaluation would thus report a false sense of security.</p><p>To fairly assess our defense, we introduce as a second key contribution: a new, rigorous evaluation protocol called the Mixed Surrogate Attack (MSA) ( §3.7). This protocol is specifically designed to evaluate dynamic, discontinuous defenses by leveraging an ensemble of white-box surrogate models (including the base FC classifier itself) to find worstcase adversarial examples.</p><p>We demonstrate the effectiveness of our HPM reclassifier through extensive experiments ( §4) on CIFAR-10, CIFAR-100, and ImageNet. We show that our module, when applied as a lightweight, plug-and-play component to existing SOTA adversarially trained models, can further enhance their robustness with minimal, classifier-only finetuning. In short, our main contributions are:</p><p>• We explore the fundamental trade-off between sensitivity, discriminative power, and adversarial robustness by comparing FC and ℓ 2 -classifiers.</p><p>• We propose a novel ℓ 2 -reclassifier, the Hybrid Prototype Mixing (HPM) framework, that leverages FC predictions to create robust, dynamic ℓ 2 -decision boundaries.</p><p>• We identify the evaluation challenges (gradient obfuscation, discontinuity) inherent in such dynamic defenses and propose a rigorous Mixed Surrogate Attack (MSA) protocol to address them.</p><p>• We demonstrate through extensive experiments that our method effectively improves the robustness of existing SOTA models via minimal fine-tuning.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Related Work</head><p>Adversarial Attack and Defense. Adversarial attack and defense is a critical area, in enhancing the robustness and security of AI systems, which are vulnerable <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b37">38,</ref><ref type="bibr" target="#b49">50]</ref> to adversarial samples which are subtly altered inputs <ref type="bibr" target="#b21">[22,</ref><ref type="bibr" target="#b49">50]</ref> (the strength of perturbations are usually constrained by ℓ p norm, e.g. ℓ 2 , ℓ ∞ ) to deceive models. Research in this field primarily considers two settings: black-box and whitebox. In black-box attacks <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b42">43]</ref>, attackers have limited access, typically only interacting with the model's outputs, while white-box attacks allow full access to model internals, enabling more optimized attack strategies. Key algorithms have set milestones in this field. For example, the fast gradient sign method (FGSM) <ref type="bibr" target="#b21">[22]</ref> and projected gradient descent (PGD) <ref type="bibr" target="#b32">[33]</ref> are prominent white-box attack methods, while adversarial training <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b32">33]</ref> remains one of the most effective defense mechanisms, hardening models by exposing them to adversarial examples during training. In this work, we will expose models armored by our ℓ 2 -reclassifier to various kinds of attack algorithms, using standardized benchmark RobustBench <ref type="bibr" target="#b15">[16]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Distance-based Classifiers.</head><p>Early distance-based (DB) classifiers, such as K-Nearest Neighbors (KNN) <ref type="bibr" target="#b12">[13]</ref>, Minimum Distance Classifier (MDC) <ref type="bibr" target="#b24">[25]</ref>, and Nearest Class Mean (NCM) <ref type="bibr" target="#b55">[56]</ref>, date back to the last century. Among them, representing each class by its centroid offers strong interpretability <ref type="bibr" target="#b52">[53]</ref> and efficiency. However, traditional DB methods struggle with high-dimensional <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b8">9]</ref>, large-scale data. With the advent of deep networks like ResNet <ref type="bibr" target="#b23">[24]</ref>, which map inputs into lower-dimensional space, DB classifiers have regained attention. This revival has led to methods such as Matching Networks <ref type="bibr" target="#b51">[52]</ref> and Prototypical Networks <ref type="bibr" target="#b48">[49]</ref>, particularly in few-shot and zero-shot learning <ref type="bibr" target="#b45">[46,</ref><ref type="bibr" target="#b53">54]</ref>. Subsequent improvements focus on optimizing prototype representation and incorporating learnable components <ref type="bibr" target="#b19">[20,</ref><ref type="bibr" target="#b20">21,</ref><ref type="bibr" target="#b27">28,</ref><ref type="bibr" target="#b36">37]</ref>. These techniques have also been extended to domain adaptation <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b40">41]</ref> and continual learning <ref type="bibr" target="#b33">[34,</ref><ref type="bibr" target="#b43">44]</ref>. Nevertheless, DB classifiers generally underperform FC classifiers when scaled to larger datasets and class counts. An exception is Deep Nearest Centroids (DNC) <ref type="bibr" target="#b52">[53]</ref>, which leverages clustering algorithm for subcentroids discovery and achieves performance comparable to FC classifiers on ImageNet <ref type="bibr" target="#b17">[18]</ref>. However, its accuracy only dropped slightly from 77.80% to 77.31%, while the FC baseline achieves 77.52%, when reduced to a single centroid per class (in this case, it has same parameters counts to FC classifier). This suggests that the clustering mechanism is not the key factor behind DNC's success. While the use of a memory bank helps generate more informative centroids, we argue that the critical factor is the use of cosine similarity over normalized features <ref type="foot" target="#foot_0">1</ref> . This design mimics FC classifiers and leads to comparable results. In contrast, DeepNCM <ref type="bibr" target="#b22">[23]</ref>, a similar work that leverages ℓ 2classifier, experiences severe performance decay on larger CIFAR-100 <ref type="bibr" target="#b31">[32]</ref> dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Deep Metric Learning.</head><p>Despite what its name might sug-gest, most work in deep metric learning (DML) <ref type="bibr" target="#b29">[30]</ref> does not aim to explicitly design an interpretable, task-specific distance function <ref type="bibr" target="#b39">[40]</ref>. Instead, the primary focus has been on learning a better embedding space <ref type="bibr" target="#b46">[47]</ref>, where intra-class samples are pulled closer and inter-class samples are pushed farther apart. As such, although some recent studies <ref type="bibr" target="#b34">[35]</ref> have explored the use of DML for adversarial defense, their emphasis lies in leveraging triplet-based losses <ref type="bibr" target="#b25">[26]</ref> to obtain more robust feature representations, rather than altering the form of the decision function <ref type="bibr" target="#b56">[57]</ref> itself, which remains structurally similar to a FC layer operating under cosine distance. Instead, to the best of our knowledge, our work is the first to identify that simply changing the decision rule can lead to substantial differences in adversarial robustness.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Methodology</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1.">Notations</head><p>Let x ∈ R h×w×c and X ∈ R b×h×w×c denote a single image and a batch of images, respectively, where b is the batch size, c the number of channels, and h, w the image height and width. The true and predicted labels are denoted by y, ŷ ∈ {0, . . . , k-1} (or {0, . . . , k-1} b for batches), where k is the number of classes. We denote the backbone (feature extractor) as ϕ, which maps x or X to a feature vector z ∈ R d or Z ∈ R b×d , where d is the feature dimension. All vectors are assumed to be row vectors by default.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2.">Unified Perspective of Classifiers</head><p>The fundamental difference between a DB classifier and a FC classifier lies in their respective decision and optimization forms. We first define the DB classifier F d and the FC classifier F c , both of which map feature representations to output logits. For simplicity and considering the effectiveness of multi-centroids strategy, we only discuss DB classifiers with a single centroid per class. Let W d ∈ R k×d and W c ∈ R d×k denote the weight matrices of the DB and FC classifiers (excluding bias), respectively. The FC classifier predicts labels via:</p><formula xml:id="formula_0">ŷc = argmax (z • W c ) = argmax [⟨z, W c :,i ⟩] k-1 i=0<label>(1)</label></formula><p>where W c :,i denotes the i-th column of W c . In contrast, the DB classifier is defined as:</p><formula xml:id="formula_1">ŷd = argmax -d(z, W d ) = argmax -[d(z, W d i )] k-1 i=0</formula><p>(2) where d(•, •) is a distance metric and W d i is the centroid of class i. Interestingly, in recent SOTA work <ref type="bibr" target="#b52">[53]</ref>, the DB classifier uses cosine similarity between normalized features and centroids. Under this setting, the DB classifier becomes equivalent in form to the FC classifier, and therefore yields comparable performance, whereas the solution with ℓ 2 -classifier <ref type="bibr" target="#b22">[23]</ref> fails. This implies that the two classifiers can be made nearly equivalent through decision form design, yet may differ substantially when their decision mechanisms diverge. Regarding optimization, modern DB classifiers <ref type="bibr" target="#b22">[23,</ref><ref type="bibr" target="#b33">34,</ref><ref type="bibr" target="#b52">53]</ref> typically learn the feature extractor jointly with classification, rather than fitting centroids on fixed features as in early works <ref type="bibr" target="#b35">[36]</ref>. In this setting, the centroids are not explicitly updated via gradient descent, yet implicitly shaped by supervised learning through the features. So what truly differentiates the two? We identify a key insight: compared to FC classifiers, those using ℓ 2 -distance tend to be less sensitive to variations in feature representations. As we will show, this insensitivity is a double-edged sword, providing improved robustness but reduced discriminative capability.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3.">Sensitivity to Feature Variations</head><p>We provide a simple insight: DB classifiers, specifically those using ℓ 2 -distance, tend to be less sensitive to feature perturbations than FC classifiers based on inner products. For clarity, we assume that the variation in feature representation is ϵ ∈ R d , and both the feature vector z and the perturbation ϵ have the same ℓ 2 norm under both classifiers, as they share the same feature extractor. Let w c and w d denote the reference vectors for the FC and DB classifiers (i.e., W c :,i and W d i ), respectively. The relative sensitivity of the DB classifier, denoted as S c ∈ R ≥0 , is defined as:</p><formula xml:id="formula_2">S c = (z c + ϵ c ) • w c -z c • w c z c • w c = ∥ϵ c ∥ • |cos(γ)| ∥z c ∥ • |cos(θ c )| (<label>3</label></formula><formula xml:id="formula_3">)</formula><p>where θ c is the angle of z c and w c , and γ is the angle of ϵ c and w c . Similarly, the relative sensitivity for ℓ 2 -classifier, denoted as S d ∈ R ≥0 , is:</p><formula xml:id="formula_4">S d = ∥(z d + ϵ d ) -w d ∥ -∥z d -w d ∥ ∥z d -w d ∥<label>(4)</label></formula><p>We aim to explore the relationship between S c and the supremum of S d . First, we can easily derive the supremum of S d via triangle inequity and cosine formula, which is given as follows:</p><formula xml:id="formula_5">sup S d = ∥ϵ d ∥ ∥z d ∥ 2 + ∥w d ∥ 2 -2∥z d ∥∥w d ∥cos(θ d )<label>(5)</label></formula><p>where θ d is the angle of z d and w d . Then, we can derive an equivalent form and further give a sufficient condition for S c being greater or equal to sup S d as follows:</p><formula xml:id="formula_6">S c ≥ sup S d ⇐⇒ (<label>6</label></formula><formula xml:id="formula_7">)</formula><formula xml:id="formula_8">|cos(θ c )| ≤|cos(γ)| • ∥w d ∥ ∥z c ∥ 2 -2 • cos(θ d ) ∥w d ∥ ∥z c ∥ + 1 ⇐= | cos(θ c )| ≤ |cos(γ)| • |sin(θ d )|<label>(7)</label></formula><p>Thus, we can derive the following inference, which indicates under what sufficient conditions the decision results based on inner products are more sensitive:</p><formula xml:id="formula_9">|cos(θ c )| |sin(θ d )| ≤ |cos(γ)| =⇒ S c ≥ sup S d (<label>8</label></formula><formula xml:id="formula_10">)</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4.">Distributional Analysis</head><p>Next, we are interested in the distribution of random variable |cos(θc</p><formula xml:id="formula_11">)| /|sin(θ d )|.</formula><p>From this, we can infer the probability that Eq.( <ref type="formula" target="#formula_9">8</ref>)'s condition holds. To proceed, we denote H = cos(θ c ) and T = sin(θ d ), and their respective probability density functions (PDFs) are denoted as p H and p T . Next, we aim to derive the cumulative distribution function (CDF) F X (x) of X = | H /T |, with the process as follows:</p><formula xml:id="formula_12">F X (x) = P(X ≤ x) = P(| H T | ≤ x) = P(|H| ≤ T • x) = 1 0 p T (τ, d) • P(|H| ≤ τ • x) dτ = 1 0 p T (τ, d) τ •x -τ •x p H (η, d)dηdτ<label>(9)</label></formula><p>Isotropic Distribution. If we assume that z is uniformly distributed in direction over the space, or alternatively adopt a more conveniently defined concept, we assume that z follows an isotropic distribution, e.g., multivariate Gaussian distribution with a shared variance in each component. These two assumptions are equivalent when the norm of z is fixed <ref type="bibr" target="#b41">[42]</ref>; otherwise, isotropy is a sufficient condition for directional uniformity. Then, basing on angle distribution in random packing on sphere <ref type="bibr" target="#b10">[11]</ref>, p H and p T can be easily derived as follows (the proof can be found in the supplementary material):</p><formula xml:id="formula_13">   p H (η, d) = Γ( d /2) Γ( d-1 2 ) √ π • (1 -η 2 ) d-1 2 -1 p T (τ, d) = 2Γ( d /2) Γ( d-1 2 ) √ π • τ d-2 (1-τ 2 ) 1 /2<label>(10)</label></formula><p>Then, the probability that Eq.( <ref type="formula" target="#formula_9">8</ref>) holds can be derived by combining Eq.( <ref type="formula" target="#formula_12">9</ref>) and Eq.( <ref type="formula" target="#formula_13">10</ref>), as follows (also see Fig. <ref type="figure" target="#fig_0">2</ref>):</p><formula xml:id="formula_14">P( |cos(θ c )| |sin(θ d )| ≤ |cos(γ)|) = F X (|cos(γ)|) = (<label>11</label></formula><formula xml:id="formula_15">)</formula><formula xml:id="formula_16">2 • Γ 2 ( n 2 ) π • Γ 2 ( n-1 2 ) 1 0 x d-2 √ 1 -x 2 x•cos(γ) 0 (1 -y 2 ) n-3 2 dxdy</formula><p>Empirical Distribution. Although the above results indeed characterize that, as the feature dimensionality increases, the FC classifier is almost always more sensitive than the ℓ 2classifier, in practical scenarios, the input feature vectors are rarely randomly distributed over the entire space. Instead, they are typically correlated with the reference vectors of each class in the classifier. However, we cannot analytically derive the distribution of the angles between them. Therefore, we aim to model the real features and classifier parameters from large-scale datasets and, based on this modeling, obtain an analytically tractable empirical probability distribution. Specifically, we extract features from the dataset using a trained network and statistically analyze the angular distributions between these features and the reference vectors in the classification head. In particular, considering the distinct relationships between a feature vector and its corresponding class versus non-corresponding class reference vectors, we model these angles separately as positive and negative samples. Formally, for a feature vector z of class K and reference vectors w i=K d and w i̸ =K d , we respectively compute the distributions of their angles and fit them using truncated Gaussian distributions. The resulting PDFs are then combined according to the sample sizes to obtain the final empirical distribution. Since we are dealing with angular distributions, we truncate the Gaussian range to [0, π] and estimate the empirical parameters µ + c , σ + c and µ - c , σ - c accordingly. Similarly, we obtain the empirical parameters µ + d , σ + d and µ - d , σ - d for the trained distance-based classifier. Then the PDF of θ d and θ c are given as follows:</p><formula xml:id="formula_17">     p θc (x) = α c • t(x, µ + c , σ + c ) + (1 -α c ) • t(x, µ - c , σ - c ) p θ d (x) = α d • t(x, µ + d , σ + d ) + (1 -α d ) • t(x, µ - d , σ - d ) t(x, µ, σ) = 1 σ • φ( (x-µ) /σ) Φ( (π-µ) /σ)+Φ( µ /σ)-1 (<label>12</label></formula><formula xml:id="formula_18">)</formula><p>where α is the ratio of number of samples with corresponding category, φ(•) is the PDF of standard normal distribution and Φ(•) is its CDF. By applying variable substitution, we can easily derive p H and p T , and then empirical probability can be derived as follows:</p><formula xml:id="formula_19">P( |cos(θ c )| |sin(θ d )| ≤ |cos(γ)|) = F X (|cos(γ)|) = (<label>13</label></formula><formula xml:id="formula_20">) π 2 0 (p θ d (x) + p θ d (π -x)) sin(x)• cos(γ) sin(x)• -cos(γ) p θc (cos -1 (y)) 1 -y 2 dxdy</formula><p>We begin by validating the rationality of our assumption regarding the angular distribution of positive and negative samples on the ImageNet validation set. Specifically, we observe that the angles between feature vectors and their corresponding class prototypes (positive samples), and those with non-corresponding class prototypes (negative samples), form two distinct modes. Using ResNet-50 as an example, the positive sample angles exhibit a mean of µ  <ref type="formula" target="#formula_17">12</ref>), and substituting the observed statistics µ + c , σ + c and µ - c , σ - c , we can derive an approximated CDF for the probability in Eq.( <ref type="formula" target="#formula_9">8</ref>). The corresponding results are illustrated in Fig. <ref type="figure" target="#fig_2">3</ref>, showcasing our method yields a plausible analytical model for such distribution compared with observed empirical distribution. These findings collectively suggest that, under both idealized and empirical angular distributions, ℓ 2 -classifiers exhibits lower sensitivity to feature variations. This reduced sensitivity contributes to improved robustness; however, it also comes at a cost, as insensitivity to feature variations may hinder discriminability.  <ref type="formula" target="#formula_19">13</ref>)) of random variable cos(θc) /sin(θ d ).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.5.">Sensitivity: A Double-edge Sword</head><p>Through analysis and numerical computation, we can observe that, especially in high-dimensional spaces, decisionmaking via FC methods is very likely to be more sensitive than using ℓ 2 -distance. This trait is essentially a double-edged sword: in the case of adversarial attacks, ϵ in the above derivation can represent the maximum perturbation that an attacker can apply on the feature space (which can be bounded by the ℓ 2 -norm by assumption), and the above conclusion suggests that ℓ 2 -classification strategies are less susceptible to perturbations, meaning such models will have stronger adversarial robustness. However, if ϵ is viewed as the natural feature differences between samples in the dataset, it implies that ℓ 2 -classifier is less able to capture these differences, leading to weaker classification capabilities. This is consistent with the observations people have made over time, e.g., the performance of Deep-NCM that uses a regular ℓ 2 -classifier drops in more challenging datasets, while its close counterpart DNC that leverages inner-product similarity achieves comparable results to FC classifier. In this case, we aim to acknowledge the weaknesses of vanilla ℓ 2 -classifier while leveraging their valuable aspects. Rather than leaving them to operate in isolation, we explicitly take advantage of the merits of FC classifiers. By combining estimated sample class centroids with dataset-level class centroids, we use fused prototypes to achieve refined classification outcomes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.6.">Hybrid Prototype Re-Classification Strategy</head><p>As discussed in §3.5, the ℓ 2 -classifier's insensitivity provides robustness at the cost of discriminative precision, whereas the FC classifier exhibits the opposite trade-off. Our primary objective is to devise a learning framework that effectively integrates the strengths of both. Specifically, we aim to exploit the FC classifier's fine-grained predictive capability to generate dynamic prototypes, and then employ the ℓ 2 -classifier's robust distance metric to reconstruct a more stable decision boundary.</p><p>However, our preliminary experiments revealed a critical limitation in this idea: a model relying solely on dynamic batch prototypes (derived from FC logits) fails to achieve genuine robustness. The apparent defense effect is merely an artifact of the FC classifier's argmax dependency. This dependence introduces unavoidable<ref type="foot" target="#foot_2">foot_2</ref> gradient masking issues (will be elaborated in §3.7), rendering the FC model itself a perfectly exploitable surrogate for adversarial attacks.</p><p>To establish a defense with genuine robustness, we propose a Hybrid Prototype Mixing (HPM) framework. This strategy eliminates exclusive reliance on the vulnerable FC predictions by introducing stable, dataset-level prototypes as anchors. The HPM framework jointly optimizes the backbone ϕ, the FC classifier W c , and a prototype mixer m(•, •) parameterized by ϕ m . It is constructed upon two distinct types of prototypes:</p><p>Dataset-Level Prototypes (C global ). We maintain a set of stable dataset-level prototypes C global ∈ R k×d as a persistent buffer. Since the feature distribution ϕ(X) shifts during training, computing dataset-wide centroids at each step is infeasible. Instead, we update C global using an Exponential Moving Average (EMA), aligning with the fact that newer features better reflect the current model state. The update rule, applied during training, is:</p><formula xml:id="formula_21">C global ← λ • C global + (1 -λ) • C gt batch (<label>14</label></formula><formula xml:id="formula_22">)</formula><p>where λ is the momentum coefficient, and C gt batch is the batch-level prototype computed using ground-truth labels y, ensuring the stability and correctness of this anchor.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Dynamic Batch-Level Prototypes (C batch ).</head><p>We compute dynamic batch-level prototypes C batch ∈ R k×d based on the predicted labels from the FC classifier. This provides a fine-grained, adaptive signal. To ensure end-to-end trainability while using discrete argmax assignments, we use the Straight-Through Estimator From this, C batch can be simply obtained as follows:</p><formula xml:id="formula_23">C batch = (P ste ) ⊤ Z b-1 i=0 (P ste ) i,j k-1 j=0 + ε (<label>16</label></formula><formula xml:id="formula_24">)</formula><p>where Z = ϕ(X), and ε is a small constant for numerical stability, and the division is broadcasted.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Prototype Fusion and Final Prediction.</head><p>Given the reliable but coarse C global and the fine-grained but noisy C batch , we introduce a learnable prototype mixer m(•, •) parameterized by ϕ m = {W m , b m }. We adopt a simple linear transformation to fuse them into the final hybrid prototype C hybrid :</p><formula xml:id="formula_25">C hybrid = m(C global , C batch ) = [C global , C batch ]•W m +b m (<label>17</label></formula><formula xml:id="formula_26">)</formula><p>where W m ∈ R 2d×d and b m ∈ R d are the learnable parameters of the mixer. The model's final output logits, L hybrid , are the negative ℓ 2 -distances from each feature Z i to this hybrid prototype:</p><formula xml:id="formula_27">(L hybrid ) ij = -∥Z i -(C hybrid ) j ∥ 2 (<label>18</label></formula><formula xml:id="formula_28">)</formula><p>The entire architecture, comprising the backbone ϕ, the FC classifier W c , and the prototype mixer ϕ m , can be trained in an end-to-end manner. The HPM framework is hypothesized to enhance robustness because the final decision (Eq.18) no longer depends exclusively on the vulnerable FC logit assignments but is instead stabilized through the EMA-updated Cglobal, providing a more reliable and resilient decision boundary. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.7.">Evaluation Protocol</head><p>The HPM architecture ( §3.6), although more robust, still employs a semi-discrete STE mechanism (Eq.( <ref type="formula">15</ref>)) and therefore poses substantial challenges to standard gradientbased adversarial attacks, resulting in obfuscated gradients <ref type="bibr" target="#b3">[4]</ref>. While such obfuscation may increase the practical difficulty of an attack in real-world, a rigorous academic evaluation requires a worst-case analysis under the assumption of a white-box adversary capable of bypassing these artifacts. The gradient obfuscation observed in our model arises from two principal sources: (1) Gradient Signal Problem: The STE mechanism supplies a backward gradient (through P soft ) that poorly approximates the true forward mapping, which depends on P hard . (2) Forward Discontinuity Problem: Even when a backward gradient is available (e.g., through the built-in STE), the forward pass itself remains discontinuous. A small perturbation ϵ added to Z t during the t-th step of an attack may cause argmax(L t ) to switch labels, leading to an abrupt change in the computed C batch (Eq.( <ref type="formula">15</ref>)). Such discontinuities violate the static model assumption of iterative attacks, as the gradient computed at X t no longer provides a valid direction for minimizing the loss at X t+1 .</p><p>To address these challenges, we first adopt the Backward Pass Differentiable Approximation (BPDA) strategy <ref type="bibr" target="#b3">[4]</ref>. We assume the attacker possesses full knowledge of our architecture, including the STE mechanism. The attacker may thus utilize the smooth gradients derived from P soft to perform gradient-based attacks. However, BPDA alone cannot fully resolve the forward discontinuity issue. To establish a stable optimization landscape for the attacker, we introduce a fully soft model that uses P soft in forward-pass as our surrogate model. Moreover, considering the fact that such approach base its prediction on FC's, it indicates the vanilla FC model would be another powerful surrogate model.</p><p>Therefore, we propose a Mixed Surrogate Attack (MSA) protocol that integrates two complementary white-box surrogate models to generate maximally effective adversarial examples: Surrogate 1: The FC Oracle. This surrogate targets the discontinuity problem directly. The attack is optimized solely against the FC logits, which is the most effective means of inducing abrupt changes in C batch . This approach poses a genuine threat to our model, as the re-classification process fundamentally relies on FC-based predictions.</p><p>Surrogate 2: The Soft-Hybrid Model. This surrogate targets the final ℓ 2 decision boundary under the assumption of a perfectly smooth STE. It substitutes P ste with P soft to compute a soft batch centroid C batch soft , which is subsequently fused with the fixed C global through the same learned mixer m(•, •).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Final Evaluation Protocol.</head><p>Our worst-case evaluation is defined as the minimum accuracy observed across a comprehensive suite of attack methods. This protocol is particularly crucial for multi-class scenarios, where both gradient mismatch and decision discontinuity are more pronounced. It is worth noting that, although black-box attacks typically exhibit limited success against conventional models compared to gradient-based attacks, they are of special importance here because they can expose pseudo-robust samples when gradient information is unreliable. Accordingly, our complete evaluation protocol is as follows:</p><p>Step 1: Mixed Surrogate Attack (MSA): An adaptive PGD-based attack (e.g., APGD from AutoAttack) employing an ensemble of surrogates. The generated adversarial examples X adv are then evaluated on the test model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Step 2: Gradient-Free Black-Box Attack:</head><p>A highstrength black-box attack (Square Attack <ref type="bibr" target="#b2">[3]</ref>) on test model to estimate the worst-case robustness independently of any gradient-based assumptions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Rationale and Contributions.</head><p>This evaluation framework is motivated by both practical and academic considerations. From a practical standpoint, dynamic, input-dependent architectures like ours represent a promising direction for developing defenses that inherently challenge standard adversarial methodologies. Our work provides a concrete realization of such a defense. From an academic perspective, this study exposes a critical gap between conventional evaluation protocols and emerging defensive paradigms. It offers a detailed case study of two distinct yet intertwined challenges: gradient mismatch (addressed by BPDA) and forward discontinuity (addressed by surrogate modeling). We hope this work encourages the development of nextgeneration adaptive attacks designed to rigorously evaluate dynamic, discontinuous, and hybrid defense architectures.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.">Experiment</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.">Datasets</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>CIFAR-10 &amp; CIFAR-100</head><p>We evaluate the adversarial robustness of models on CIFAR-10 and CIFAR-100 datasets <ref type="bibr" target="#b31">[32]</ref>. CIFAR-10 has 10 categories of common objects, with 60000 32×32 color images split into 50000 for training and 10000 for testing. While CIFAR-100, with 100 more fine-grained categories, has the same image count but only 600 images per category, making it sparser and more challenging than CIFAR-10.</p><p>ImageNet To provide a more credible analysis, we validated our method on a larger-scale dataset, ImageNet <ref type="bibr" target="#b17">[18]</ref>. However, considering the sheer volume of ImageNet and the high computational cost of generating adversarial examples, all experiments were conducted on a subset of Im-ageNet. Specifically, we sampled 10 images per class from the training set, resulting in a total of 10,000 images for fine-tuning. For evaluation, we sampled 5 images per class from the validation set, yielding 5,000 images in total.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.">Evaluation Setup</head><p>We evaluate all models on the integrated standard adversarial robustness benchmark platform, RobustBench <ref type="bibr" target="#b15">[16]</ref>. To prove our method can further enhance various existing adversarially robust models, including both top-ranked SOTA methods and relatively weaker model. Moreover, since these works typically provide models based on different architectures, we also deliberately choose networks with diverse architectures to validate the applicability of our method. (The specific model architectures can be found in the supplementary materials.) Then, we applied our reclassifier using their pretrained parameters (frozen) and adversarially fine-tune them on the corresponded dataset. This is highly efficient since most of these models were massive, whereas training classifier only is far less demanding. Finally, we report the robust accuracy of the enhanced models under our evaluation protocol. We compare it with the original models' robust accuracy that we re-evaluated under the same attack settings. Our implementation details can be found in the supplementary material.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Works / Methods</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>CIFAR-10, ℓ ∞ = 8 /255</head><p>CIFAR-100, ℓ ∞ = 8 /255 Clean Acc. Robust Acc. Clean Acc. Robust Acc.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>→ Build on fully-connected classifier</head><p>Cui <ref type="bibr" target="#b16">[17]</ref> 92.9 67.7 73.1 38.6 Wang <ref type="bibr" target="#b54">[55]</ref> 93.4 71.3 73.6 42.7 Jia <ref type="bibr" target="#b28">[29]</ref> 85.3 58.0 65.9 31.5 Bartoldson <ref type="bibr" target="#b6">[7]</ref> 93.7 74.1 --</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>→ Build on distance-based classifier</head><p>Cui <ref type="bibr" target="#b16">[17]</ref> 91.8 69.8(+2.2) 72.9 39.4(+0.8) Wang <ref type="bibr" target="#b54">[55]</ref> 92.0 72.9(+1.6) 73.6 43.1(+0.4) Jia <ref type="bibr" target="#b28">[29]</ref> 82.8 63.6(+5.6) 65.9 33.3(+1.8) Bartoldson <ref type="bibr" target="#b6">[7]</ref> 91.9 76.4(+2.3) --Table <ref type="table">1</ref>. Quantitative results of adversarial robustness experiment on CIFAR-10 and CIFAR-100.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Works / Methods</head><p>ImageNet, ℓ ∞ = 4 /255 Clean Acc. Robust Acc.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>→ Build on fully-connected classifier</head><p>Xu <ref type="bibr" target="#b57">[58]</ref> 78.5 58.3 Amini <ref type="bibr" target="#b1">[2]</ref> 77.8 58.5 Singh <ref type="bibr" target="#b47">[48]</ref> 72.8 48.1 Mo <ref type="bibr" target="#b38">[39]</ref> 68.0 33.0 → Build on distance-based classifier Xu <ref type="bibr" target="#b57">[58]</ref> 78.0 60.6(+2.3) Amini <ref type="bibr" target="#b1">[2]</ref> 76.1 60.5(+2.0) Singh <ref type="bibr" target="#b47">[48]</ref> 68.4 49.6(+1.5) Mo <ref type="bibr" target="#b38">[39]</ref> 67.7 35.7(+2.7) Table 3. Results of ablation study. All setup variants are based on the SOTA model from [58] on ImageNet. Notably, we provide a special implementation and denoted as FC-Head in the DistDeci column. It means we use FC head again as similarity measure in our reclassification head.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.">Quantitative Results</head><p>Our main results on CIFAR-10/100 and ImagNet can be found in Tab. 1 and Tab. 2, respectively. It can be observed that our method enhances the robustness of all models we randomly selected. This aligns well with our theoretical analysis: as the number of classes and feature dimensionality increases, the input feature vectors tend to be nearly orthogonal to the reference vectors of almost all categories for FC classifier. This makes them highly susceptible to adversarial perturbations, resulting in large deviations from the original predictions. Moreover, correct predictions, while themselves vulnerable, are further affected by perturbations collaboratively induced by these unrelated classes. In contrast, the re-classifier, which makes decisions based on the ℓ 2 distance, exhibits a significant advantage. The re-classification strategy also ensures that the distancebased classifier retains strong discriminative power even when dealing with large-scale datasets. We will deeply analyze the effectiveness of each competent in next section.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4.">Ablation Study and Analysis</head><p>To assess the effectiveness of the proposed method, we decompose it into three components: dataset-level centroid estimation (CEst), the parameterized mixer (PMixer), and the DB decision module (DistDeci). We then remove these components, or when their functionality is indispensable, replace them with the simplest possible alternatives (details can be found in the supplementary material). The results are reported in Tab. <ref type="table">3</ref>. All components provide clear and positive contributions to robustness. We further compare different distance measures to validate the advantage of the ℓ 2 -distance-based classifier. Replacing the negative ℓ 2 distance with inner-product similarity leads to additional performance degradation (see the last row of Tab. <ref type="table">3</ref>). We also examine the vanilla ℓ 2 classifier. For example, replacing the FC layer of Cui's model <ref type="bibr" target="#b16">[17]</ref> with an ℓ 2 head yields a 4.6% improvement under the APGD-CE attack on CIFAR-100. However, the vanilla ℓ 2 classifier fails on ImageNet when applied to Xu's model <ref type="bibr" target="#b57">[58]</ref>, where the large number of classes amplifies its limited discriminative capacity. This observation is consistent with our analysis.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.">Conclusion</head><p>In this paper, we analyzed the fundamental trade-off between sensitivity, discriminative power, and robustness in FC versus ℓ 2 -classifiers. To effectively leverage and unify their benefits, we proposed the Hybrid Prototype Mixing (HPM) framework, a dynamic ℓ 2 re-classifier that fuses batch-and dataset-level prototypes. Recognizing that this architecture causes challenges like gradient obfuscation, we introduced the rigorous Mixed Surrogate Attack (MSA) protocol for fair evaluation. Our lightweight, plug-and-play HPM module successfully enhanced the adversarial robustness of various SOTA models with minimal fine-tuning. allows some borderline samples to evade successful attacks. As a result, the overall accuracy we report (including that of baseline models) is approximately 0.5% higher than the corresponding scores on the RobustBench <ref type="bibr" target="#b15">[16]</ref> leaderboard. Nevertheless, this discrepancy does not affect the direct comparisons between models in Tab. 1 and Tab. 2 of the main paper, as all models follow exactly the same evaluation settings. Additionally, we list the concrete model architectures and their rankings on the RobustBench leaderboard for the evaluated works here: • Cui <ref type="bibr" target="#b16">[17]</ref> RANK# No.9 on CIFAR-10, RANK# No.4 on CIFAR-100; Architecture: WideResNet-28-10.</p><p>• Wang <ref type="bibr" target="#b54">[55]</ref> RANK# No.5 on CIFAR-10, RANK# No.1 on CIFAR-100; Architecture: WideResNet-70-16.</p><p>• Jia <ref type="bibr" target="#b28">[29]</ref> RANK# No.43 on CIFAR-10, RANK# No.17 on CIFAR-100; Architecture: WideResNet-70-16 for CIFAR-10 and WideResNet-34-20 for CIFAR-100.</p><p>• Bartoldson <ref type="bibr" target="#b6">[7]</ref> RANK# No.1 on CIFAR-10, RANK# N/A on CIFAR-100; Architecture: WideResNet-94-16.</p><p>• Xu <ref type="bibr" target="#b57">[58]</ref> RANK# No.1 on ImageNet; Architecture: Swin-L.</p><p>• Amini <ref type="bibr" target="#b1">[2]</ref> RANK# No.6 on ImageNet; Architecture: MeanSparse ConvNeXt-L.</p><p>• Singh <ref type="bibr" target="#b47">[48]</ref> RANK# No.16 on ImageNet; Architecture: ConvNeXt-T + ConvStem.</p><p>• Mo <ref type="bibr" target="#b38">[39]</ref> RANK# No.26 on ImageNet; Architecture: ViT-B.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.">Proof of Classifier Sensitivity</head><p>We define the sensitivity of FC and DB classifiers in Eq. 1 and Eq. 2 of our main paper, reflecting how significantly the model's predictions change in response to variations in the input feature representations. We first derive the supremum of S d in Eq. 5 of the main paper. The proof of this result is simply as follows:</p><formula xml:id="formula_29">S d = | ∥z d + ϵ d -w d ∥ -∥z d -w d ∥ ∥z d -w d ∥ | ≤ ∥ϵ d ∥ ∥z d -w d ∥ = ∥ϵ∥ (∥z d ∥ 2 + ∥w d ∥ 2 -2∥z d ∥∥w d ∥ • cos(θ d ))<label>(19)</label></formula><p>Equivalence holds iff ϵ d is collinear with z d -w d . Obviously, this value is the supremum of S d , which is the maximum influence on the model output when the feature changes. Then, we can easily derive the condition for S c ≥ sup S d as follows:</p><formula xml:id="formula_30">S c ≥ sup S d ⇐⇒ ∥ϵ c ∥ • |cos(γ)| ∥z c ∥ • |cos(θ c )| ≥ ∥ϵ d ∥ ∥z d ∥ 2 + ∥w d ∥ 2 -2∥z d ∥∥w d ∥cos(θ d ) (<label>20</label></formula><formula xml:id="formula_31">) ⇐⇒ ∥z c ∥ • |cos(θ c )| ≤ |cos(γ)| • ∥z d ∥ 2 + ∥w d ∥ 2 -2∥z d ∥∥w d ∥cos(θ d ) (<label>21</label></formula><formula xml:id="formula_32">) ⇐⇒ |cos(θ c )| ≤ |cos(γ)| • ∥w d ∥ ∥z c ∥ 2 -2 • cos(θ d ) ∥w d ∥ ∥z c ∥ + 1 (<label>22</label></formula><formula xml:id="formula_33">)</formula><p>Meanwhile, we have</p><formula xml:id="formula_34">∥w d ∥ ∥z∥ 2 -2 • cos(θ d ) ∥w d ∥ ∥z∥ + 1 ≥ |sin(θ d )|</formula><p>, and then we can derive such condition as in Eq. 8 of the main text, which indicates when FC classifiers are more sensitive to feature variations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.1.">Isotropic Distribution</head><p>Further more, we wish to derive the probability that such condition holds under our isotropic assumption. Firstly, we already know from <ref type="bibr" target="#b10">[11]</ref> that the probability density functions of the random variables θ d and θ c are as follows:</p><formula xml:id="formula_35">p(θ, d) = Γ( d 2 ) Γ( d-1 2 ) √ π • sin d-2 θ = C • sin d-2 (θ) (<label>23</label></formula><formula xml:id="formula_36">)</formula><p>where C is a coefficient term and θ ∈ [0, π]. What we aim to explore is the distribution of |cos(θc</p><formula xml:id="formula_37">)| /|sin(θ d )|.</formula><p>By performing a variable substitution: let η = cos(θ) and τ = sin(θ), we can easily derive the distributions of H = cos(θ c ) and T = sin(θ d ), and their PDFs are as follows:</p><formula xml:id="formula_38">p H (η, d) = C • (1 -η 2 ) d-1 2 -1 , p T (τ, d) = 2C • τ d-2 √ 1 -τ 2<label>(24)</label></formula><p>Notably, when computing the distribution of sin(θ d ), attention should be paid to the range of θ. When making a variable substitution, we let θ = arcsin(τ ) where τ ∈ [0, 1], and then we should multiply the probability density by 2. Next, we can derive the distribution function of X = | H /T |, and the calculation process is as follows:</p><formula xml:id="formula_39">F X (x) = P(X ≤ x) = P(| H T | ≤ x) = P(|H| ≤ T • x)<label>(25)</label></formula><formula xml:id="formula_40">= 1 0 p T (τ, d) • P(|H| ≤ τ • x) dτ<label>(26)</label></formula><formula xml:id="formula_41">= 1 0 p T (τ, d) τ •x -τ •x p H (η, d)dηdτ<label>(27)</label></formula><formula xml:id="formula_42">= 1 0 2C • τ d-2 √ 1 -τ 2 τ •x 0 2C • (1 -η 2 ) d-3 2 dηdτ (<label>28</label></formula><formula xml:id="formula_43">)</formula><p>For the computational efficiency and simplicity, we let τ = sin(x), η = sin(y) to further reparametrize integration variables in trigonometric form when numerically computing CDF as in Fig. <ref type="figure" target="#fig_0">2</ref> of the main text, as follows:</p><formula xml:id="formula_44">F X (z) = 4 • Γ 2 ( d 2 ) π • Γ 2 ( d-1 2 ) π 2 0 sin d-2 (x) sin -1 ( cos(γ)• sin(z)) 0 cos d-2 (y)dxdy<label>(29)</label></formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.">Empirical Distribution</head><p>Here, we provide the proof hint of our conclusion in Eq. 13 of the main text. First, based on our analysis and assumptions, the PDFs of θ c and θ d are given in Eq. 12 of the main text. Then, we apply a variable substitution similar to Eq. ( <ref type="formula" target="#formula_38">24</ref>) to derive the PDFs of p H and p T . Considering the complexity of their PDFs, however, we avoid applying variable substitution directly to their analytical forms. Instead, we derive a generalized form of F X from Eq.( <ref type="formula" target="#formula_41">27</ref>) first, which is easy to prove, for any p H and p T as follows:</p><formula xml:id="formula_45">F X (z) = 1 0 p θ d (sin -1 (x)) + p θ d (π -sin -1 (x)) √ 1 -x 2 x•z -x•z p θc (cos -1 (y)) 1 -y 2 dxdy (<label>30</label></formula><formula xml:id="formula_46">)</formula><p>Finally, we apply simple variable substitution by letting x = sin(t) to simplify the results presented in Eq.13 of the main text.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.">Limitations and Future Work</head><p>There are still several limitations in this work. First, we evaluate our model by fine-tuning pretrained models from existing works. However, since the fine-tuning setup may differ significantly from the original training configurations (e.g., training objectives, data augmentations), extensive fine-tuning could lead to overfitting and performance degradation, making it challenging to determine the optimal fine-tuning settings. Nonetheless, we see great potential in our method and believe that incorporating it into existing frameworks for from-scratch training could further enhance their robustness. Unfortunately, due to our very limited computational resources, we were unable to conduct such large-scale adversarial training. (For example, <ref type="bibr" target="#b6">[7]</ref> achieves SOTA performance on CIFAR-10 while requiring over 10 21 training FLOPs!) In addition, there remains considerable room for exploration regarding various design choices within our method, such as selecting better criterion functions (e.g., contrastive learning loss <ref type="bibr" target="#b33">[34]</ref>). As we aim to approach the problem from a simple perspective, specifically, by comparing FC classifiers and ℓ 2 -classifiers, and to provide a focused theoretical analysis, we are constrained by the scope and length of this paper and are therefore unable to explore the broader implications of classifier sensitivity differences from a higher-level perspective. For instance, since this work reveals a link between feature sensitivity, adversarial robustness, and classification performance, a natural question arises: under a constraint that balances robustness and accuracy, can we derive an optimal form of classifier? Moreover, the sensitivity analysis presented in this paper remains at the level of individual logit elements. The quantitative effect of classifier sensitivity on the model's overall prediction (particularly the top-confidence class) remains an open question. We hope these discussions can inspire future research.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 .</head><label>2</label><figDesc>Figure 2. The CDFs of X with given dimensions under isotropic assumption. Notably, γ is the angle between feature variation and reference vector in FC classifier, which tends to be near zero (| cos(γ)| would be close to 1.0) to results in greater perturbations under adversarial attack.</figDesc><graphic coords="4,317.25,72.00,237.60,150.15" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><figDesc>+ c = 66.81 • and a standard deviation of σ + c = 5.56 • , while the negative sample angles are highly concentrated around 90 • (with µ - c = 90.01 • and σ - c = 3.02 • ). Similarly, we train a ResNet-50 equipped with a ℓ 2 -classifier on ImageNet. The resulting angular statistics, denoted as µ + d and σ + d for positives and µ - d and σ - d for negatives, are 74.3 • and 7.9 • , and 101.3 • and 4.3 • , respectively. By modeling the empirical distributions as in Eq.(</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 .</head><label>3</label><figDesc>Figure3. The empirical distribution of θc, θ d and the empirical and modeled CDF (from Eq. (13)) of random variable cos(θc) /sin(θ d ).</figDesc><graphic coords="5,58.50,504.24,236.25,174.88" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>P</head><figDesc>(STE) based on the FC logits L = ZW c : soft = softmax(L) P hard = one-hot(argmax(L)) P ste = P soft + stop-grad(P hard -P soft ) (15)</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 4 .</head><label>4</label><figDesc>Figure 4. An overview to the proposed evaluation protocol for genuine robustness of dynamic models like our proposed.</figDesc><graphic coords="6,317.25,154.88,236.26,180.64" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 2 .</head><label>2</label><figDesc>Quantitative results of adversarial robustness experiment on ImageNet.</figDesc><table><row><cell></cell><cell cols="2">COMPONENTS</cell><cell cols="2">Xu [58], ImageNet, ℓ ∞ = 4 /255</cell></row><row><cell cols="3">CEest PMixer DistDeci</cell><cell>Clean Acc.</cell><cell>Robust Acc.</cell></row><row><cell></cell><cell cols="2">Default Classifier</cell><cell>78.5</cell><cell>58.3</cell></row><row><cell>✓</cell><cell>✓</cell><cell>✓</cell><cell>78.0</cell><cell>60.6(+2.3)</cell></row><row><cell></cell><cell>✓</cell><cell>✓</cell><cell>78.4</cell><cell>58.4(+0.1)</cell></row><row><cell>✓</cell><cell></cell><cell>✓</cell><cell>78.2</cell><cell>58.8(+0.5)</cell></row><row><cell></cell><cell></cell><cell>✓</cell><cell>76.5</cell><cell>55.1(-3.2)</cell></row><row><cell>✓</cell><cell>✓</cell><cell>FC-Head</cell><cell>73.1</cell><cell>55.3 (-3.0)</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Their implementation applies layer normalization<ref type="bibr" target="#b4">[5]</ref> and ℓ</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_1"><p>normalization to both features and class centroids.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_2"><p>In fact, although we can theoretically replace the argmax with a fully differentiable low-temperature softmax, its impact on the gradient exploitability for adversarial attacks is equally fatal.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_3"><p>The implementation of the IKL loss and training procedure can be found in their official repository: github.com/jiequancui/DKL.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_4"><p>These setups can be found in their official implementation: github.com/bbartoldson/Adversarial-Robustness-Limits.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Sensitivity as a Double-Edged Sword: A Trade-off Between Discriminability and Adversarial Robustness</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Supplementary Material</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.">Implementation Details</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1.">Environments</head><p>Our project is implemented entirely in Python using PyTorch <ref type="bibr" target="#b44">[45]</ref> and PyTorch-Lightning <ref type="bibr" target="#b18">[19]</ref>, with all experiments conducted on a Linux server equipped with a single GPU. The versions and models of key software and hardware are summarized in Tab. 4.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Component</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Version / Model</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>System</head><p>Ubuntu 22.04 LTS Python 3.12.2 PyTorch 2.4.1+cu121 GPU 1× NVIDIA RTX 4090</p><p>Table 4. Key software versions and GPU model of our implementation. cu121 means the CUDA version is 12.1.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2.">Adversarial Fine-tuning</head><p>When fine-tuning on clean data alone, we find it is often sufficient to enhance the robustness of certain models at some point. However, since these models primarily achieve adversarial robustness through adversarial training, we choose to further improve their performance using a similar adversarial training approach during fine-tuning. Specifically, we employ adversarial training based on the Improved Kullback-Leibler (IKL) loss <ref type="bibr" target="#b16">[17]</ref>. The IKL loss, an enhanced version of the Decoupled Kullback-Leibler (DKL) loss, is equivalent to the KL loss during gradient-based optimization and consists of two components: a weighted Mean Squared Error (wMSE) and a Cross-Entropy (CE) loss with soft labels. This composite loss serves as our optimization objective. During training, adversarial samples are generated to maximize the IKL loss over 10 gradient-based update steps 3 , and these samples are subsequently used for adversarial training. Additionally, we configure the key hyperparameters for the fine-tuning process as follows:</p><p>• The learning rate for Adam <ref type="bibr" target="#b30">[31]</ref> optimizer is set to 5 × 10 -5 for all models.</p><p>• The momentum parameters λ 1 and λ 2 are set to λ 1 = λ 2 = 0.98 for CIFAR-10, while for CIFAR-100 and ImageNet, they are increased to λ 1 = λ 2 = 0.995 to accommodate more classes, given a fixed batch size of 64.</p><p>• For the CIFAR-10, the training amount is set to one epoch. This number is doubled due to the larger number of categories for CIFAR-100 and ImageNet.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3.">Evaluation Details</head><p>In this section , We detail our use of AutoAttack to evaluate the model's adversarial robustness under the two most powerful white-box attacks, specifically, APGD-CE, APGD-DLR <ref type="bibr" target="#b13">[14]</ref> and Square Attack <ref type="bibr" target="#b2">[3]</ref>. Unlike the standard evaluation used in RobustBench <ref type="bibr" target="#b15">[16]</ref>, we omit the white-box FAB Attack <ref type="bibr" target="#b14">[15]</ref>, as this attack is significantly less effective and fail to pose a threat to the models we evaluated. Therefore, similar to the setup in <ref type="bibr" target="#b6">[7]</ref> 4 , we choose to exclude it. Additionally, due to our limited computational resources, we further reduce the evaluation cost of adversarial robustness (as generating a single adversarial example involves dozens of forward and backward passes). First, we evaluate robustness using only 25% of the test samples (for CIFAR-10 and CIFAR-100), which are uniformly sampled and then fixed. Second, we reduce the number of attack steps for generating adversarial examples from the default 100 steps to 40 (again, following <ref type="bibr" target="#b6">[7]</ref>). This reduction is justified, as vulnerable samples are often successfully attacked within fewer steps, while increasing the number of steps for robust samples does not significantly improve the attack success rate. However, this setup inevitably</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">On the surprising behavior of distance metrics in high dimensional space</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Charu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Aggarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">A</forename><surname>Hinneburg</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Keim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on database theory</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2001">2001</date>
+			<biblScope unit="page" from="420" to="434" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Meansparse: Post-training robustness enhancement through mean-centered feature sparsification</title>
+		<author>
+			<persName><forename type="first">Sajjad</forename><surname>Amini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammadreza</forename><surname>Teymoorianfard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiqing</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Houmansadr</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.05927</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Square attack: a query-efficient black-box adversarial attack via random search</title>
+		<author>
+			<persName><forename type="first">Maksym</forename><surname>Andriushchenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Francesco</forename><surname>Croce</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nicolas</forename><surname>Flammarion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Hein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European conference on computer vision</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Obfuscated gradients give a false sense of security: Circumventing defenses to adversarial examples</title>
+		<author>
+			<persName><forename type="first">Anish</forename><surname>Athalye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nicholas</forename><surname>Carlini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Wagner</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="274" to="283" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Jimmy</forename><surname>Lei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ba</forename></persName>
+		</author>
+		<idno type="arXiv">arXiv:1607.06450</idno>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Layer normalization. arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Recent advances in adversarial training for adversarial robustness</title>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinqi</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bihan</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qian</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2102.01356</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Konstantinos Parasyris, and Bhavya Kailkhura. Adversarial robustness limits via scaling-law and human-alignment studies</title>
+		<author>
+			<persName><forename type="first">James</forename><surname>Brian R Bartoldson</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Diffenderfer</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2404.09349</idno>
+		<imprint>
+			<date type="published" when="2024">2024. 8, 1, 2, 3</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Analysis of representations for domain adaptation</title>
+		<author>
+			<persName><forename type="first">Shai</forename><surname>Ben-David</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Blitzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koby</forename><surname>Crammer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fernando</forename><surname>Pereira</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+			<biblScope unit="volume">19</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">When is &quot;nearest neighbor&quot; meaningful?</title>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Beyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Goldstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raghu</forename><surname>Ramakrishnan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Uri</forename><surname>Shaft</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Database Theory-ICDT&apos;99: 7th International Conference Jerusalem</title>
+		<meeting><address><addrLine>Israel</addrLine></address></meeting>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="1999">January 10-12. 1999. 1999</date>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page" from="217" to="235" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Adversarial attack vulnerability of medical image analysis systems: Unexplored factors</title>
+		<author>
+			<persName><forename type="first">Gerda</forename><surname>Bortsova</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cristina</forename><surname>González-Gonzalo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Suzanne</forename><forename type="middle">C</forename><surname>Wetstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Dubost</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ioannis</forename><surname>Katramados</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laurens</forename><surname>Hogeweg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bart</forename><surname>Liefers</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bram Van Ginneken</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">W</forename><surname>Josien</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mitko</forename><surname>Pluim</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Veta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Medical Image Analysis</title>
+		<imprint>
+			<biblScope unit="volume">73</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page">102141</biblScope>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Distributions of angles in random packing on spheres</title>
+		<author>
+			<persName><forename type="first">Tony</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianqing</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tiefeng</forename><surname>Jiang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="1837" to="1864" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Zeroth order optimization based blackbox attacks to deep neural networks without training substitute models</title>
+		<author>
+			<persName><forename type="first">Pin-Yu</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yash</forename><surname>Sharma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinfeng</forename><surname>Yi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cho-Jui</forename><surname>Hsieh</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zoo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 10th ACM workshop on artificial intelligence and security</title>
+		<meeting>the 10th ACM workshop on artificial intelligence and security</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="15" to="26" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Nearest neighbor pattern classification</title>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Cover</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Hart</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on information theory</title>
+		<imprint>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="21" to="27" />
+			<date type="published" when="1967">1967</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Reliable evaluation of adversarial robustness with an ensemble of diverse parameter-free attacks</title>
+		<author>
+			<persName><forename type="first">Francesco</forename><surname>Croce</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Hein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Minimally distorted adversarial examples with a fast adaptive boundary attack</title>
+		<author>
+			<persName><forename type="first">Francesco</forename><surname>Croce</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Hein</surname></persName>
+		</author>
+		<idno>PMLR, 2020. 1</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<biblScope unit="page" from="2196" to="2205" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">Robustbench: a standardized adversarial robustness benchmark</title>
+		<author>
+			<persName><forename type="first">Francesco</forename><surname>Croce</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maksym</forename><surname>Andriushchenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vikash</forename><surname>Sehwag</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edoardo</forename><surname>Debenedetti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nicolas</forename><surname>Flammarion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mung</forename><surname>Chiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prateek</forename><surname>Mittal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Hein</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2010.09670</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page">1</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Decoupled kullback-leibler divergence loss</title>
+		<author>
+			<persName><forename type="first">Jiequan</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuotao</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhisheng</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaojuan</forename><surname>Qi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bei</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanwang</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page">2</biblScope>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Imagenet: A large-scale hierarchical image database</title>
+		<author>
+			<persName><forename type="first">Jia</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li-Jia</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Fei-Fei</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2009 IEEE conference on computer vision and pattern recognition</title>
+		<imprint>
+			<publisher>Ieee</publisher>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">7</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Falcon and The PyTorch Lightning team</title>
+		<author>
+			<persName><surname>William</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">PyTorch Lightning</title>
+		<imprint>
+			<biblScope unit="issue">1</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Hybrid attention-based prototypical networks for noisy fewshot relation classification</title>
+		<author>
+			<persName><forename type="first">Tianyu</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xu</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maosong</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI conference on artificial intelligence</title>
+		<meeting>the AAAI conference on artificial intelligence</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="6407" to="6414" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Manas</forename><surname>Gogoi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sambhavi</forename><surname>Tiwari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shekhar</forename><surname>Verma</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2211.12479</idno>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Adaptive prototypical networks. arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">Explaining and harnessing adversarial examples</title>
+		<author>
+			<persName><forename type="first">Ian</forename><forename type="middle">J</forename><surname>Goodfellow</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1412.6572</idno>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">Deepncm: Deep nearest class mean classifiers</title>
+		<author>
+			<persName><forename type="first">Samantha</forename><surname>Guerriero</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Barbara</forename><surname>Caputo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Mensink</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Deep residual learning for image recognition</title>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoqing</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Reducing the computational requirements of the minimum-distance classifier</title>
+		<author>
+			<persName><surname>Michael E Hodgson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Remote sensing of environment</title>
+		<imprint>
+			<biblScope unit="volume">25</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="117" to="128" />
+			<date type="published" when="1988">1988</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Deep metric learning using triplet network</title>
+		<author>
+			<persName><forename type="first">Elad</forename><surname>Hoffer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nir</forename><surname>Ailon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International workshop on similarity-based pattern recognition</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="84" to="92" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Adversarial examples are not bugs, they are features</title>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Ilyas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shibani</forename><surname>Santurkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dimitris</forename><surname>Tsipras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Logan</forename><surname>Engstrom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brandon</forename><surname>Tran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aleksander</forename><surname>Madry</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in neural information processing systems</title>
+		<imprint>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Improved prototypical networks for fewshot learning</title>
+		<author>
+			<persName><forename type="first">Zhong</forename><surname>Ji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingliang</forename><surname>Chai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunlong</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanwei</forename><surname>Pang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhongfei</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Pattern Recognition Letters</title>
+		<imprint>
+			<biblScope unit="volume">140</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="81" to="87" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Las-at: adversarial training with learnable attack strategy</title>
+		<author>
+			<persName><forename type="first">Xiaojun</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yong</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baoyuan</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ke</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jue</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaochun</forename><surname>Cao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Deep metric learning: A survey</title>
+		<author>
+			<persName><forename type="first">Mahmut</forename><surname>Kaya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hasan S ¸akir</forename><surname>Bilge</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Symmetry</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">9</biblScope>
+			<biblScope unit="page">1066</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<author>
+			<persName><forename type="first">P</forename><surname>Diederik</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kingma</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1412.6980</idno>
+		<title level="m">Adam: A method for stochastic optimization</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Krizhevsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vinod</forename><surname>Nair</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Hinton</surname></persName>
+		</author>
+		<ptr target="https://www.cs.toronto.edu/kriz/cifar.html" />
+		<title level="m">Cifar-10 and cifar-100 datasets</title>
+		<imprint>
+			<date type="published" when="2007">2009. 1, 2, 7</date>
+			<biblScope unit="volume">6</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title level="m" type="main">Towards deep learning models resistant to adversarial attacks</title>
+		<author>
+			<persName><forename type="first">Aleksander</forename><surname>Madry</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1706.06083</idno>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Supervised contrastive replay: Revisiting the nearest class mean classifier in online class-incremental continual learning</title>
+		<author>
+			<persName><forename type="first">Zheda</forename><surname>Mai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruiwen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyunwoo</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Scott</forename><surname>Sanner</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE/CVF conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Metric learning for adversarial robustness</title>
+		<author>
+			<persName><forename type="first">Chengzhi</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyuan</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junfeng</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carl</forename><surname>Vondrick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baishakhi</forename><surname>Ray</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Distance-based image classification: Generalizing to new classes at near-zero cost</title>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Mensink</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Verbeek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Florent</forename><surname>Perronnin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriela</forename><surname>Csurka</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<biblScope unit="page" from="2624" to="2637" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<monogr>
+		<title level="m" type="main">Elise Van der Pol, and Cees Snoek. Hyperspherical prototype networks</title>
+		<author>
+			<persName><forename type="first">Pascal</forename><surname>Mettes</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+	<note>Advances in neural information processing systems</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">A survey on the vulnerability of deep neural networks against adversarial attacks</title>
+		<author>
+			<persName><forename type="first">Andy</forename><surname>Michel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sumit</forename><surname>Kumar Jha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rickard</forename><surname>Ewetz</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Progress in Artificial Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="131" to="141" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">When adversarial training meets vision transformers: Recipes from training to architecture</title>
+		<author>
+			<persName><forename type="first">Yichuan</forename><surname>Mo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongxian</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifei</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiwen</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yisen</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">A metric learning reality check</title>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Musgrave</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Serge</forename><surname>Belongie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ser-Nam</forename><surname>Lim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="681" to="699" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Transferrable prototypical networks for unsupervised domain adaptation</title>
+		<author>
+			<persName><forename type="first">Yingwei</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ting</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yehao</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chong-Wah</forename><surname>Ngo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Mei</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE/CVF conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="2239" to="2247" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">High-dimensional probability: An introduction with applications in data science</title>
+		<author>
+			<persName><forename type="first">Omiros</forename><surname>Papaspiliopoulos</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Practical black-box attacks against machine learning</title>
+		<author>
+			<persName><forename type="first">Nicolas</forename><surname>Papernot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Mcdaniel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ian</forename><surname>Goodfellow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Somesh</forename><surname>Jha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Berkay Celik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ananthram</forename><surname>Swami</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2017 ACM on Asia conference on computer and communications security</title>
+		<meeting>the 2017 ACM on Asia conference on computer and communications security</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="506" to="519" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Continual lifelong learning with neural networks: A review</title>
+		<author>
+			<persName><forename type="first">Ronald</forename><surname>German I Parisi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jose</forename><forename type="middle">L</forename><surname>Kemker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Part</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefan</forename><surname>Kanan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Wermter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Neural networks</title>
+		<imprint>
+			<biblScope unit="volume">113</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="54" to="71" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Pytorch: An imperative style, high-performance deep learning library</title>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Paszke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sam</forename><surname>Gross</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Francisco</forename><surname>Massa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Lerer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Bradbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gregory</forename><surname>Chanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Trevor</forename><surname>Killeen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeming</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Natalia</forename><surname>Gimelshein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luca</forename><surname>Antiga</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alban</forename><surname>Desmaison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Kopf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zachary</forename><surname>Devito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Raison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alykhan</forename><surname>Tejani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sasank</forename><surname>Chilamkurthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benoit</forename><surname>Steiner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junjie</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Soumith</forename><surname>Chintala</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="page" from="8024" to="8035" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">An embarrassingly simple approach to zero-shot learning</title>
+		<author>
+			<persName><forename type="first">Bernardino</forename><surname>Romera</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">-</forename><surname>Paredes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Philip</forename><surname>Torr</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="2152" to="2161" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Facenet: A unified embedding for face recognition and clustering</title>
+		<author>
+			<persName><forename type="first">Florian</forename><surname>Schroff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dmitry</forename><surname>Kalenichenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Philbin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="815" to="823" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Revisiting adversarial training for imagenet: Architectures, training and generalization across threat models</title>
+		<author>
+			<persName><forename type="first">Naman Deep</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Francesco</forename><surname>Croce</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Hein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page">2</biblScope>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<monogr>
+		<title level="m" type="main">Prototypical networks for few-shot learning. Advances in neural information processing systems</title>
+		<author>
+			<persName><forename type="first">Jake</forename><surname>Snell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Swersky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Zemel</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<monogr>
+		<title level="m" type="main">Intriguing properties of neural networks</title>
+		<author>
+			<persName><surname>Szegedy</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1312.6199</idno>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">Robustness may be at odds with accuracy</title>
+		<author>
+			<persName><forename type="first">Dimitris</forename><surname>Tsipras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shibani</forename><surname>Santurkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Logan</forename><surname>Engstrom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Turner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aleksander</forename><surname>Madry</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2019">2019. 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<monogr>
+		<title level="m" type="main">Matching networks for one shot learning. Advances in neural information processing systems</title>
+		<author>
+			<persName><forename type="first">Oriol</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Blundell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timothy</forename><surname>Lillicrap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daan</forename><surname>Wierstra</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">29</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<monogr>
+		<title level="m" type="main">Visual recognition with deep nearest centroids</title>
+		<author>
+			<persName><forename type="first">Wenguan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cheng</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianfei</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongfang</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2209.07383</idno>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<analytic>
+		<title level="a" type="main">Generalizing from a few examples: A survey on few-shot learning</title>
+		<author>
+			<persName><forename type="first">Yaqing</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quanming</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><forename type="middle">T</forename><surname>Kwok</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lionel</forename><forename type="middle">M</forename><surname>Ni</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM computing surveys (csur)</title>
+		<imprint>
+			<biblScope unit="volume">53</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="1" to="34" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<analytic>
+		<title level="a" type="main">Better diffusion models further improve adversarial training</title>
+		<author>
+			<persName><forename type="first">Zekai</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianyu</forename><surname>Pang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chao</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Min</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiwei</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuicheng</forename><surname>Yan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<monogr>
+		<author>
+			<persName><surname>Andrew R Webb</surname></persName>
+		</author>
+		<title level="m">Statistical pattern recognition</title>
+		<imprint>
+			<publisher>John Wiley &amp; Sons</publisher>
+			<date type="published" when="2003">2003</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<analytic>
+		<title level="a" type="main">Distance metric learning for large margin nearest neighbor classification</title>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Kilian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawrence</forename><forename type="middle">K</forename><surname>Weinberger</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Saul</surname></persName>
+		</author>
+		<idno>2009. 3</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of machine learning research</title>
+		<imprint>
+			<biblScope unit="volume">10</biblScope>
+			<biblScope unit="issue">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<monogr>
+		<title level="m" type="main">Masked image modeling for mutual information-based adversarial robustness</title>
+		<author>
+			<persName><forename type="first">Xiaoyun</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shujian</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuoran</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stjepan</forename><surname>Picek</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Mimir</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2312.04960</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

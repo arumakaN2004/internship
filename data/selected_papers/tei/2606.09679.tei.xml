@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">SoccerNet 2026 Player-Centric Ball-Action Spotting: Retraining and Post-Processing Extensions to the FOOTPASS Baselines</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Parthsarthi</forename><surname>Rawat</surname></persName>
+							<email>sarthi.rawat@gc.com</email>
+						</author>
+						<title level="a" type="main">SoccerNet 2026 Player-Centric Ball-Action Spotting: Retraining and Post-Processing Extensions to the FOOTPASS Baselines</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">ECC3D9FEC4238F529196A7787CF25D69</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:44+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>We describe our system for the SoccerNet 2026 Player-Centric Ball-Action Spotting Challenge, which requires predicting who performs which action and when, across eight classes in broadcast soccer. Building on the three FOOT-PASS baselines [1] (TAAD, TAAD+GNN, and TAAD+DST), we contribute four extensions: (1) gradient checkpointing to enable full-backbone fine-tuning on a single GPU; (2) fusion of GNN logits into the DST encoder, combining graph-based tactical context with per-player visual features; (3) squareroot frequency class weighting to address the 213:1 passto-tackle imbalance in the training data; and (4) a postprocessing pipeline comprising per-class logit gating, temporal frame refinement, jersey re-assignment, and a two-model ensemble. Our system achieves 0.548 Macro F1 on the test set and 0.446 on the challenge set (server evaluation).</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.">FOOTPASS Baseline System</head><p>The challenge organisers provide three reference model architectures and training code <ref type="bibr" target="#b0">[1]</ref>; we trained all models from scratch. The primary metric is Macro F1: the unweighted average of per-class F1 across all eight action classes, giving equal importance to tackle (24 ground-truth events in the challenge set) and pass (2 744 events). The three baselines form a cascade: TAAD produces noisy per-player action logits from video; TAAD+GNN enriches those logits with player-graph context; TAAD+DST reads the full sequence of logit tracks and decodes a clean event list. TAAD <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b2">3]</ref>. An X3D-S backbone <ref type="bibr" target="#b3">[4]</ref> shared across M =26 tracked players extracts multi-scale video features, which are fused via lateral upsampling into a (B, 192, T, 44, 80) tensor. Per-player crops are extracted with RoIAlign <ref type="bibr" target="#b4">[5]</ref> (4×2 grid, scale 0.125); a temporal Conv1d(192→512, k=3) and linear head yield 9-class logits (background plus eight actions) per player per frame. TAAD+GNN <ref type="bibr" target="#b1">[2]</ref>. An EdgeConv <ref type="bibr" target="#b5">[6]</ref> branch models interactions among players. Each player-frame node carries a 69-dimensional feature (pitch coordinates, velocities, onehot role encoding, jersey number, and team side) concatenated with a 64-dimensional visual projection from the same RoIAlign crop; each player is connected to its six nearest spatial neighbours. Three EdgeConv layers (hidden dim 128, max-aggregation) interleaved with temporal Conv1d(k=5) blocks propagate spatial and temporal context, yielding a second set of 9-class per-player logits that capture who is near the ball and what role they play.</p><p>TAAD+DST <ref type="bibr" target="#b6">[7]</ref>. Rather than thresholding TAAD logits independently per frame, the Denoising Sequence Transducer (DST) <ref type="bibr" target="#b7">[8]</ref> reads the entire sequence of per-player logit tracks as a source and autoregressively decodes a de-duplicated list of (action, player, frame) events. This allows the model to suppress spurious detections by attending to context across the full 25-second window. The default configuration uses 364-dimensional source tokens, hidden dimension 512, 6 encoder and 6 decoder layers, and 8 attention heads over a 750-frame context window. The model is trained with crossentropy loss and label smoothing 0.05. At a 15% global confidence threshold this baseline achieves 0.493 Macro F1 on the test set.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Our Extensions</head><p>The four extensions address training capacity, feature richness, class imbalance, and inference quality, in that order.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1.">Gradient Checkpointing for Full Backbone Fine-Tuning</head><p>The baseline TAAD training script freezes the X3D backbone after the initial epochs because unfreezing at batch size 14 exceeds the 22 GB GPU memory limit. We add gradient checkpointing on X3D blocks 0-4, enabling full fine-tuning at batch size 6. Training runs 20 epochs with the backbone frozen for epochs 1-2 then unfrozen, using AdamW (lr 5×10 -5 backbone, 10 -3 head, 50-step warm-up).</p><p><ref type="url" target="https://arxiv.org/abs/2606.09679v1">arXiv:2606.09679v1 [cs.CV] 8 Jun 2026</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2.">GNN-Logit Fusion into the DST Encoder</head><p>The baseline DST encodes only TAAD logits (364-dim token per frame, 26 players). We concatenate GNN logits along the feature axis, producing a 598-dim token (364 TAAD + 234 GNN: 26×9 logits). This fused model, GNN-DST, lets the decoder jointly attend to the visual-only TAAD stream and the graph-contextualised GNN stream, capturing spatial proximity and player role. The fusion raises the test set Macro F1 from 0.493 to 0.505.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3.">Square-Root Class-Weighted Training</head><p>The training corpus contains ≈37 000 pass events but only 174 tackle events (ratio 213:1). Trained with uniform loss, the DST learns to ignore rare classes. We scale the action cross-entropy loss by w c = 1/ √ n c , where n c is the perclass training count, giving tackle a ≈10× relative boost over drive. Inverse-frequency weighting (≈118×) was also evaluated and caused the model to hallucinate rare classes while collapsing drive and pass recall; square-root weighting does not exhibit this failure. Weights apply only to the action head; the role and frame heads remain unweighted. We train two DST variants: GNN-DST (with GNN fusion and squareroot weights) and Base-DST (TAAD-only input, no class weighting), which serve as the two members of the inference ensemble.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4.">Post-Processing Pipeline</head><p>All post-processing operates on the raw JSON event predictions produced by the DST inference pipeline; no additional model training is involved.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Combined logit gating.</head><p>For each prediction in the four classes most prone to false positives (shot, header, tackle, block), we retrieve the peak TAAD and GNN raw logits for the predicted player within a ±12-frame window and form a combined score s = ℓ TAAD + ℓ GNN . Predictions below a per-class threshold τ c are discarded (shot 3.0, header 2.5, tackle/block 4.0; calibrated from test set TP/FP logit distributions). This removes 57% of block false positives and 74% of tackle false positives while retaining all test set true positives.</p><p>Temporal refinement and jersey re-assignment. For header, tackle, and block predictions, the frame is shifted to the peak TAAD logit within a ±25-frame search window, and the jersey number is re-assigned to whichever player has the highest peak logit within ±12 frames, requiring a margin of at least 0.5 over the current assignment to prevent flipping a correct jersey. These operations are restricted to rare classes because applying them to drive and pass displaces predictions outside the ±12-frame evaluation tolerance. Per-class NMS and two-model ensemble. Non-maximum suppression uses class-specific windows: 25 frames for tackle, 20 frames for block, and 15 frames for all other classes. Predictions from GNN-DST (post-processed) and Base-DST (raw) are then merged and re-suppressed. Base-DST tackle predictions are excluded from the ensemble because this variant produces no true positives for tackle on the test set while adding false positives.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Experiments</head><p>Ablation. Table <ref type="table" target="#tab_0">1</ref> shows the cumulative Macro F1 gain of each extension on the test set. GNN fusion and class weighting each contribute roughly equally, while the postprocessing pipeline adds a further 0.027.  </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 .</head><label>1</label><figDesc>Test set Macro F1: cumulative ablation.Table2reports per-class F1 on both splits. Common classes (drive, pass, throw-in, cross) transfer well from test to challenge. Rare classes degrade sharply: tackle collapses to F 1 =0.056 on the challenge set (2 TP / 46 FP) because logit-gate thresholds calibrated on the test set overfit to its logit distribution. Block similarly degrades for the same reason. The overall test-to-challenge gap of 0.10 Macro F1 is almost entirely attributable to tackle and block.</figDesc><table><row><cell>System</cell><cell>Test Macro F1</cell></row><row><cell>TAAD+DST baseline [7]</cell><cell>0.493</cell></row><row><cell>+ GNN logit fusion (598-dim)</cell><cell>0.505</cell></row><row><cell>+ Sqrt class-weighted training</cell><cell>0.521</cell></row><row><cell>+ Logit gating + frame refinement</cell><cell>0.535</cell></row><row><cell>+ Ensemble + gate tuning</cell><cell>0.548</cell></row><row><cell>Per-class results.</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 .</head><label>2</label><figDesc>Per-class F1 on test and challenge sets (best submission).The dominant failure mode is precision collapse on rare classes: with only 24 GT tackle events in the challenge set, even a handful of false positives collapses F1, and logit-gate thresholds calibrated on the test set do not transfer reliably. Cross-validated thresholds and retraining with focal loss<ref type="bibr" target="#b8">[9]</ref> (γ=2) are the most direct remedies. A secondary limitation is tracking coverage: approximately 20% of GT events lack a bounding box, causing the pipeline to fall back to a centred crop that cannot identify the correct player.</figDesc><table><row><cell>Class</cell><cell cols="2">Test F1 Challenge F1</cell></row><row><cell>drive</cell><cell>0.703</cell><cell>0.650</cell></row><row><cell>pass</cell><cell>0.734</cell><cell>0.679</cell></row><row><cell>cross</cell><cell>0.679</cell><cell>0.502</cell></row><row><cell cols="2">throw-in 0.732</cell><cell>0.632</cell></row><row><cell>shot</cell><cell>0.607</cell><cell>0.536</cell></row><row><cell>header</cell><cell>0.342</cell><cell>0.338</cell></row><row><cell>block</cell><cell>0.336</cell><cell>0.178</cell></row><row><cell>tackle</cell><cell>0.256</cell><cell>0.056</cell></row><row><cell>Macro</cell><cell>0.548</cell><cell>0.446</cell></row><row><cell>Failure modes.</cell><cell></cell><cell></cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">FOOTPASS: A multi-modal multi-agent tactical context dataset for play-by-play action spotting in soccer broadcast videos. Computer Vision and Image Understanding</title>
+		<author>
+			<persName><forename type="first">Jérémie</forename><surname>Ochin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raphaël</forename><surname>Chekroun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bogdan</forename><surname>Stanciulescu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sotiris</forename><surname>Manitsaris</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.cviu.2026.104790</idno>
+		<imprint>
+			<date type="published" when="2026">104790. 2026</date>
+			<biblScope unit="volume">269</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Game state and spatio-temporal action detection in soccer using graph neural networks and 3d convolutional networks</title>
+		<author>
+			<persName><forename type="first">Jeremie</forename><surname>Ochin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Devineau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bogdan</forename><surname>Stanciulescu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sotiris</forename><surname>Manitsaris</surname></persName>
+		</author>
+		<idno type="DOI">10.5220/0013161100003905</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 14th International Conference on Pattern Recognition Applications and Methods (ICPRAM)</title>
+		<meeting>the 14th International Conference on Pattern Recognition Applications and Methods (ICPRAM)</meeting>
+		<imprint>
+			<publisher>INSTICC, SciTePress</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="636" to="646" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Spatio-temporal action detection under large motion</title>
+		<author>
+			<persName><forename type="first">Gurkirt</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vasileios</forename><surname>Choutas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Suman</forename><surname>Saha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fisher</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luc</forename><surname>Van Gool</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Winter Conference on Applications of Computer Vision (WACV)</title>
+		<meeting>the IEEE/CVF Winter Conference on Applications of Computer Vision (WACV)</meeting>
+		<imprint>
+			<date type="published" when="2023-01">January 2023</date>
+			<biblScope unit="page" from="6009" to="6018" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">X3D: Expanding architectures for efficient video recognition</title>
+		<author>
+			<persName><forename type="first">Christoph</forename><surname>Feichtenhofer</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/CVPR42600.2020.00028</idno>
+	</analytic>
+	<monogr>
+		<title level="m">2020 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="200" to="210" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title/>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Georgia</forename><surname>Gkioxari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Dollár</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ross</forename><surname>Girshick</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1703.06870" />
+	</analytic>
+	<monogr>
+		<title level="j">Mask R-CNN</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Dynamic graph CNN for learning on point clouds</title>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongbin</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziwei</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjay</forename><forename type="middle">E</forename><surname>Sarma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><forename type="middle">M</forename><surname>Bronstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Justin</forename><forename type="middle">M</forename><surname>Solomon</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1801.07829" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Beyond pixels: Leveraging the language of soccer to improve spatio-temporal action detection in broadcast videos</title>
+		<author>
+			<persName><forename type="first">Jeremie</forename><surname>Ochin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raphael</forename><surname>Chekroun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bogdan</forename><surname>Stanciulescu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sotiris</forename><surname>Manitsaris</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 22nd International Conference on Advanced Concepts for Intelligent Vision Systems (ACIVS)</title>
+		<meeting>the 22nd International Conference on Advanced Concepts for Intelligent Vision Systems (ACIVS)</meeting>
+		<imprint>
+			<date type="published" when="2025-11">2025. November 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niki</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Llion</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aidan</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Illia</forename><surname>Polosukhin</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1706.03762" />
+		<title level="m">Attention is all you need</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">Focal loss for dense object detection</title>
+		<author>
+			<persName><forename type="first">Tsung-Yi</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Priya</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ross</forename><surname>Girshick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Dollár</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1708.02002" />
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

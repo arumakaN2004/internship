@@ -1,0 +1,1106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Data Quality Profiling at Scale with Progressive Sampling: A Benchmark for Data-Centric AI Pipelines</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-07-28">28 Jul 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Laure</forename><surname>Berti-Équille</surname></persName>
+							<email>laure.berti@ird.fr</email>
+							<affiliation key="aff0">
+								<orgName type="institution" key="instit1">IRD</orgName>
+								<orgName type="institution" key="instit2">ESPACE-DEV</orgName>
+								<address>
+									<addrLine>500, rue Jean-François Breton</addrLine>
+									<postCode>34093</postCode>
+									<settlement>Montpellier</settlement>
+									<country key="FR">France</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Data Quality Profiling at Scale with Progressive Sampling: A Benchmark for Data-Centric AI Pipelines</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-07-28">28 Jul 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">4502FF076C0B6F452EA3FBFF08D59FD6</idno>
+					<idno type="arXiv">arXiv:2607.25356v1[cs.DB]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T10:40+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Data-centric AI</term>
+					<term>Data quality profiling</term>
+					<term>Progressive sampling</term>
+					<term>MCMC sampling</term>
+					<term>Benchmark</term>
+					<term>Big data</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Systematic data quality profiling -computing missing-value rates, duplicate fractions, outlier densities, and functional-dependency violations -is foundational for data-centric AI pipelines, yet exhaustive scans over millions of rows are prohibitively slow for near-real-time monitoring. Progressive sampling is the standard lightweight alternative; the key open question is which strategy best preserves profile fidelity at scale. We benchmark nine progressive sampling strategiesblind (random uniform, geometric, Yamane, cluster) and proxy-guided (Metropolis-Hastings, DAG, stratified by column type or quality score, importance-weighted)-on three real-world datasets (NYC 311, NYPD arrests, UCI Adult; up to 500K rows), an IoT sensor stream (2.3M rows), two ultra-large real datasets including the Ultra-Marathon Running dataset [18] (up to 7.4M rows), and synthetic data scaled to 5 × 10 6 rows.</p><p>Contrary to the common assumption that exploiting dependency structure sharpens profile estimates, blind representative samplers dominate uniformly. At a 5% budget, random uniform achieves 0.49% mean relative error on NYC 311; DAG-guided MCMC yields 19.5% (≈40× worse at this budget), and across all real datasets DAG is 11-49× worse (Wilcoxon W = 0, p = 0.002, n = 9 independent pairs). Cluster sampling matches random uniform (MRE 0.110 vs. 0.111) with no added complexity; proxyguided methods share the same failure mode as DAG (MRE 0.20-0.35). At scale, random uniform is near-linear (O(N 0.964 )) while DAG is superlinear (O(N 1.272 )), running 28-47× slower on ultra-large data with 6× worse accuracy. Root-cause analysis identifies an IQR proxy mismatch: proxy-guided samplers over-pursue numeric outliers, while quality defects concentrate in categorical columns invisible to the proxy. The actionable finding is that representativeness, not domain knowledge, determines sampler quality -schema-free random uniform or cluster sampling suffices for production-grade quality profiling at scale.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Data quality profiling is a foundational stage in data-centric AI (DC-AI) pipelines: computing indicators such as missing-value rates, duplicate fractions, and outlier densities over large tabular datasets is a prerequisite for downstream analytics, model training, and regulatory compliance <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b13">14]</ref>. Administrative datasets in particular (such as the available US 311 service requests, arrest records, social registries) routinely exceed hundreds of thousands to millions of rows, are updated continuously, and carry quality deficiencies that are heterogeneous across columns and non-stationary over time. Exhaustive profiling at this scale is expensive: a full scan of a 5M-row table to recompute a suite of quality indicators may take tens of seconds to minutes per refresh cycle, making real-time or nearreal-time monitoring impractical.</p><p>Data Quality Profiling as a DC-AI gate. In the DC-AI paradigm, model quality is bounded by data quality, and profiling is the gate that determines whether a dataset is fit for training, evaluation, or serving <ref type="bibr" target="#b18">[19,</ref><ref type="bibr" target="#b32">33,</ref><ref type="bibr" target="#b30">31]</ref>. Production DC-AI pipelines are cyclic: data is ingested, profiled, curated (cleaned or filtered based on the profile), used for model training or inference, then monitored for distributional drift before the loop repeats. At each iteration, the profiling step must not become a bottleneck-a pipeline ingesting 500K rows per hour cannot afford a full-scan profiler with a 30-second per-cycle latency. Progressive sampling breaks this bottleneck by trading a controlled accuracy loss for a proportional reduction in scan cost. The central engineering question is which sampling strategy achieves the best accuracy-cost trade-off without requiring schema metadata or handcrafted dependency graphs that are expensive to maintain as data evolves. Our benchmark is the first systematic answer to this question in sampling strategies ranging from blind draws to MCMC-guided, stratified, and importance-weighted approaches.</p><p>Why the choice of sampler matters. A wrong sampler does not merely degrade accuracy-it silently corrupts the decisions downstream. Three concrete scenarios illustrate the stakes and are based on our experiments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Welfare eligibility registry.</head><p>A government agency profiles a 3M-row social registry daily to trigger data cleaning before updating an eligibility model. Using DAG-guided MCMC at a 5% budget on this administrative table (categorical columns dominating) yields a missing-value estimate that is systematically off by ≈20% relative error -large enough to miss a genuine spike in missing agency codes that would have triggered a data repair step. The same 5% budget with random uniform sampling achieves &lt;1% relative error, reliably flagging or clearing the quality gate.</p><p>IoT-driven predictive maintenance. A facility operator monitors 2.3M sensor readings per day from 54 devices to detect equipment faults (outlier rate ≈30%) before they propagate into a predictive maintenance model. DAG-guided MCMC concentrates draws on extreme-value rows, causing sample IQR to widen until virtually no row is flagged as an outlier-the estimated outlier rate collapses to ≈ 3 × 10 -6 (true: 29.6%). At every budget level, including 100%, the sampler reports near-zero defect rates while 30% of the dataset is corrupted. Random uniform avoids this collapse: at 5% budget it estimates 29.3%, within 0.3 points of ground truth.</p><p>Urban AI retraining trigger. A city's data team uses a 311 service-request dataset to retrain a predictive model weekly; the retraining trigger fires when the duplicate rate or missing rate shifts by more than 1 point from the reference profile. With a DAG-guided profiler (MRE 19.5% at 5% budget on NYC 311), the estimated profile fluctuates by several percentage points across runs even when the data is stable-generating false retraining triggers that consume GPU hours and delay production deployments. Random uniform at the same budget (MRE 0.49%) produces stable estimates that correctly reflect true distributional change.</p><p>Progressive sampling as a practical alternative. Progressive sampling-evaluating quality indicators on a random or adaptively chosen subset of rows and extrapolating to the full table-offers a principled trade-off between computational cost and estimation accuracy. The notion of progressive (or incremental) sampling was formalized by Provost et al. <ref type="bibr" target="#b23">[24]</ref>, who showed that a geometric growth schedule dominates fixed-size sampling in practice; John and Langley <ref type="bibr" target="#b16">[17]</ref> earlier demonstrated that dynamic sampling adapts better than static budgets for data mining tasks. The key question is which sampling strategy to use. Guided samplers, notably MCMC-based methods that exploit the attribute dependency graph (DAG) of the data, are a natural candidate: the attribute-dependency structure studied by Abedjan et al. <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b0">1]</ref> motivates focusing sampling effort on rows most likely to carry quality defects. Their appeal is intuitive: if quality errors cluster along known dependency edges, a structure-aware sampler should outperform blind random draws. Note that MCMC in this context is used for row sampling, distinct from its use for probabilistic inference in database systems <ref type="bibr" target="#b24">[25]</ref>.</p><p>The empirical question. Does guided MCMC sampling actually improve profiling accuracy in practice? We answer this question through a systematic benchmark spanning synthetic tabular data, three real-world administrative datasets (NYC 311 service requests, NYPD arrest records, UCI Adult census), and two IoT sensor datasets: a 2.3M-row real-world stream from the Intel Berkeley Research Lab <ref type="bibr" target="#b28">[29]</ref> and a 510K-row synthetic dataset with matching schema. We compare nine progressive sampling strategies-random uniform, geometric, Yamane, cluster, Metropolis-Hastings, DAG-guided MCMC, stratified-column, stratified-quality, and importance-weighted. Each strategy is evaluated across five budgets (5%-50% of full-scan cost) and multiple quality indicators.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Main finding.</head><p>The answer is a clear negative: random uniform (RU) outperforms all guided MCMC methods on every real dataset we tested. The DAG-guided sampler is 11-49× worse than random uniform on NYC 311 and NYPD data (mean relative error 0.195-0.263 vs. 0.004-0.020; Wilcoxon W = 0, p = 0.002, n = 9 independent pairs) and 13× worse on UCI Adult (0.263 vs. 0.020). At 5% sampling budget, random uniform achieves &lt;1% profiling error on NYC 311, whereas DAG yields ≈20% error regardless of budget. At scale, DAG incurs super-linear cost (exponent 1.272 vs. 0.964 for random uniform) and is 12× slower at N = 5M rows while remaining 6× less accurate. We identify the root cause: the IQR-based error proxy used by guided samplers targets extreme numeric values, while quality defects in administrative and census data concentrate in categorical and string columns-a systematic proxy mismatch that importance-weighting corrections cannot fully overcome.</p><p>Contributions. We make the following contributions:</p><p>C1 We formalize the progressive profiling loop (Algorithm 2), establishing geometric growth schedules and relative-change convergence criteria applicable to any sampling strategy. C2 We show that random_uniform (RU) achieves &lt; 1% mean relative error at a 5% sampling budget on real-world administrative data (NYC 311, 500K rows, 9.4% missing), without requiring any schema metadata or dependency graph-meeting the accuracy threshold for production-grade DC-AI quality gates at one-twentieth of the full-scan cost. C3 We provide a rigorous comparative evaluation of nine sampling strategies, demonstrating that blind representative samplers (random uniform, cluster) outperform all proxy-guided methods on every real dataset; DAG is 11-49× worse (W = 0, p = 0.002, n = 9 independent pairs over real-world datasets), establishing that the costly dependency-graph construction step can be eliminated from DC-AI profiling pipelines without accuracy loss. C4 We characterize scalability: RU scales near-linearly (O(N 0.964 )) with stable 5.5-6.3% error from N = 10 4 to N = 5 × 10 6 , while DAG degrades to superlinear cost (O(N 1.272 )). Confirmed on two XXL real datasets (with 7.4M and 6.0M rows), where DAG is 28-47× slower with 12-86× worse accuracy at 5% budget. C5 We show that random_uniform (RU) is the most robust baseline under injected errors across all error types and injection rates 1-30% (mean relative error 0.065, vs. 0.365 for DAG; 5.6× gap). C6 We provide directional evidence that attribute correlation modulates MCMC sampling quality: dag and gibbs both outperform metropolis_hastings across all correlation levels ρ ∈ {0.3, 0.5, 0.7, 0.9} (mean MRE 0.550/0.545 vs. 0.599, 8-9% reduction), though the effect is underpowered at n=5 seeds per stratum (minimum achievable Wilcoxon p = 0.03125). C7 We extend the benchmark to IoT sensor data, showing that RU achieves &lt;1% MRE at 5% budget on 2.3M real sensor rows while DAG fails with 26.9% MRE at all budgets-a new failure mode we call IQR estimation collapse, distinct from the categorical proxy mismatch in administrative data.</p><p>Section 1.1 formalizes the progressive profiling loop; Section 2 describes the nine sampling strategies; Section 3 reports experiments E1-E8; Section 4 analyzes failure modes; and Section 6 concludes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.1">Problem Statement</head><p>Consider a data engineer monitoring NYC 311 service requests (500K rows): what fraction of records have missing agency codes, which rows are duplicated, and how many contain implausible geographic values? The answers determine whether the dataset is fit for training a predictive model (the DC-AI quality gate from Section 1). Exhaustively computing these figures requires a full scan; our goal is to estimate them reliably from a small fraction of the data. The sampler's choice is consequential: as the welfare-registry and IoT scenarios above illustrate, systematic estimation bias can propagate undetected through an entire DC-AI pipeline. Definitions 1-3 formalize the profile, the sampler, and the estimation error; Table <ref type="table" target="#tab_0">1</ref> summarises all notation.</p><p>Definition 1 (Data Quality Profile). Let D be a tabular dataset with N rows and M columns. The data quality profile Q(D) = (q 1 , q 2 , q 3 , q 4 ) is a 4dimensional vector whose components are:</p><p>1. missing_rate: fraction of (row, col) cell pairs whose value is null; 2. duplicate_rate: fraction of rows that are exact duplicates of at least one other row in D; 3. outlier _rate: fraction of rows containing at least one numeric value that lies beyond 1.5 IQR from Q 1 or Q 3 in its column (mild Tukey fence); 4. inconsistency_rate: fraction of rows that violate at least one functional dependency (FD) rule derived from the schema.</p><p>These four indicators cover complementary defect types: completeness, uniqueness, distributional plausibility, and relational consistency, following established multidimensional models of information quality <ref type="bibr" target="#b5">[6]</ref> and constituting a compact, interpretable summary for automated monitoring in DC-AI pipelines.</p><p>Since computing Q(D) exactly requires a full scan of D-prohibitive for large datasets-we instead estimate it from a sample S ⊆ D of size n = ⌊b • N ⌋ at budget fraction b ∈ (0, 1].</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Definition 2 (Progressive Sampler).</head><p>A progressive sampler A takes a budget fraction b ∈ (0, 1] and returns a sample S ⊆ D of size ⌊b • N ⌋. The estimated profile Q(S) = (q 1 , q2 , q3 , q4 ) approximates Q(D).</p><p>Definition 3 (Relative Error). The mean relative error of an estimated profile Q(S) with respect to the ground truth Q(D) is:</p><formula xml:id="formula_0">rel_err(b) = 1 4 4 i=1 min |q i -q i | max(q i , 0.05) , 1.0 .</formula><p>The denominator is floored at 0.05 to avoid division by zero when a groundtruth indicator is near zero, and the ratio is capped at 1.0. The floor is set at 0.05 (5%) to match the practical significance threshold below which quality indicator changes are operationally negligible in the DC-AI monitoring contexts we target: a 0.1% missing rate and a 0.05% missing rate are both effectively zero for model-selection or data-release decisions. An indicator below 5% therefore contributes error bounded by the absolute deviation |q i -q i |, which we cap at 1.0 for robustness. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Sampling Methods</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Static Baselines</head><p>Random Uniform (RU). Draw n = ⌊bN ⌋ rows uniformly at random without replacement from D. Each row has equal selection probability n/N ; the quality estimate is an unweighted mean over the sample. Time complexity is O(N ) per budget level. RU requires no schema knowledge, no metadata, and no prior profiling.</p><p>Geometric. Batch sizes decrease geometrically: the first batch draws ⌊N/2⌋ rows, the second ⌊N/4⌋, and so on, until the budget is exhausted. This mimics an anytime scheduler that front-loads large batches to obtain a rough estimate quickly, then refines with smaller ones. Like RU, Geometric requires no schema and operates in O(N ) per batch. For datasets with N ≥ 50,000 rows, the geometric sampler's expected inter-row spacing N/n converges numerically to that of random uniform; pilot experiments confirmed identical MRE values to three decimal places across all tested conditions. We therefore exclude it from experiments on large-scale datasets (E6, XXL) and note that its results are subsumed by those of RU at the scales benchmarked here.</p><p>Yamane. The Yamane formula <ref type="bibr" target="#b31">[32]</ref> computes a one-shot sample size</p><formula xml:id="formula_1">n Y = N 1 + N e 2 , e = 0.05,<label>(1)</label></formula><p>designed to bound the estimation error of a proportion at margin e. Yamane is a budget-oblivious baseline: its sample size is determined by the desired margin of error rather than the available fraction b.</p><p>Cluster. We partition D into k = max(10, ⌊ √ N ⌋) consecutive blocks of approximately equal size (by storage order) and draw ⌈b • k⌉ blocks uniformly at random without replacement, retaining all rows in the selected blocks. Quality estimates are unweighted means over the retained rows. Cluster requires no schema knowledge, no proxy scores, and no pre-computation beyond a single pass to assign row indices to blocks; its sole hyperparameter k is set by the square-root rule for all experiments. Unlike stratified sampling, Cluster does not use any quality proxy: blocks are defined by row position alone, making Cluster as schema-free as random uniform sampling while allowing spatial locality in data quality to reduce estimation variance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">MCMC-Guided Samplers</head><p>The three guided samplers share a common error proxy that approximates perrow data quality without running the full profiler. For each numeric column c, the proxy score for row i is</p><formula xml:id="formula_2">σ i = 1 M M c=1 1[x ic &lt; Q1 c -1.5 IQR c ∨ x ic &gt; Q3 c + 1.5 IQR c ] + 1 M M c=1 1[x ic is missing],<label>(2)</label></formula><p>i.e. the fraction of numeric columns in which row i is a Tukey outlier plus its missing-value fraction. Scores are computed once over the full dataset in O(N M ) before sampling begins.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Algorithm 1 DAG-Guided MCMC Sampler</head><p>Require: Dataset D (N rows, M columns), budget b, batch size B, temperature λ, correlation threshold ρmin = 0.</p><p>3 Ensure: Importance-weighted sample S ⊆ D, weights w 1: Compute per-row proxy scores σ ← ErrorProxy(D) 2: Build attribute DAG: add edge c → c ′ if |ρ cc ′ | &gt; ρmin 3: Precompute column priority p ← ClusterPriority(DAG) 4: Precompute column tail thresholds [lc, hc] at 5th/95th percentiles 5: Warm-start: draw B rows ∝ σ; let S ← warm-start 6: σcurr ← mean(σ[S]) 7: while |S| &lt; ⌊bN ⌋ do 8: Sample pivot column c * ∼ Categorical(p) 9: C ← {i / ∈ S : xic * ≤ lc * ∨ xic * ≥ hc * } 10: if C = ∅ then 11: C ← D \ S 12: end if 13: Draw proposal batch P ⊆ C, |P | = min(B, |C|), uniformly 14: σprop ← mean(σ[P ]) 15: if ln U &lt; λ (σprop -σcurr), U ∼ Unif(0, 1) (natural logarithm) then 16: S ← S ∪ P 17: else 18: S ← S ∪ UniformBatch(D \ S, B/4) 19: end if 20: Update σcurr incrementally 21: end while 22: w ← HTWeights(σ[S]) 23: return S, w</p><p>All three samplers correct for induced sampling bias via Horvitz-Thompson (HT) importance weighting (Section 2.3). Both the outlier quality indicator (Definition 1) and the sampling proxy use the mild Tukey fence (1.5×IQR) <ref type="foot" target="#foot_0">1</ref> , ensuring the proxy targets the same anomaly type it is asked to estimate.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Metropolis-Hastings (MH).</head><p>At each MCMC step, a batch of B = 500 candidate rows is drawn uniformly. Acceptance follows the Metropolis criterion with temperature λ = 2.0. MH uses no dependency information; it steers proposals toward rows with higher error-proxy scores.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>DAG-guided (DAG).</head><p>We design an IQR-proxy-weighted MCMC row-sampler guided by an attribute DAG inferred from column correlations, following the attribute-dependency perspective of Abedjan et al. <ref type="bibr" target="#b0">[1]</ref>. An attribute dependency graph is built from the Pearson correlation matrix: a directed edge c → c ′ is added whenever |ρ cc ′ | &gt; 0.3. At each step, a pivot column is selected with probability proportional to its cluster-priority score; candidate rows are filtered to extreme tails of the pivot column. The acceptance criterion is identical to MH (λ = 2.0). Algorithm 1 gives the full procedure. 2   Design note. Abedjan et al. <ref type="bibr" target="#b0">[1]</ref> study column-level dependency analysis and data error detection; they do not propose a row-selection MCMC algorithm. Our DAG sampler is an original design that repurposes attribute-dependency structure for row-level progressive sampling: each row's inclusion probability is proportional to its per-row IQR-outlier proxy score σ i (Section 2.2), with the correlation DAG topology fixing the Metropolis-Hastings proposal distribution. This design bridges attribute-level dependency modeling and row-level progressive sampling and is, to our knowledge, novel in the data quality profiling literature.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Gibbs.</head><p>At each step, one numeric column c is chosen uniformly at random; a quantile band is selected and B rows are drawn from unsampled rows within that band. Gibbs always accepts (no rejection step). It provides a controlled ablation for studying the marginal value of cross-attribute dependencies (contribution C6, open finding).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Importance Weighting</head><p>Because MCMC samplers oversample high-proxy-score rows, we correct using Horvitz-Thompson (HT) weights <ref type="bibr" target="#b15">[16]</ref>:</p><formula xml:id="formula_3">w i = 1 max(σ i , ε 0 ) , ε 0 = 10 -6 ,<label>(3)</label></formula><p>normalised so that i w i = 1. We clip at the 95th percentile of {w i } before normalisation. The final quality estimate is the weighted mean of per-row indicators:</p><formula xml:id="formula_4">Q(S) = i∈S w i q i i∈S w i .<label>(4)</label></formula><p>Static samplers (RU, Geometric, Yamane) use uniform weights (w i = 1/|S|).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Method Comparison</head><p>Table <ref type="table" target="#tab_1">2</ref> summarises the ten candidate methods along three axes. Nine are fully benchmarked in experiments E1, E3-E6, and E8 (excluding Gibbs); geometric is additionally omitted from experiment E6 (XXL datasets) because it degenerates numerically to RU for N ≥ 50,000 (Section 2.1). Gibbs is described for theoretical completeness but excluded from these accuracy experiments: its O(N M ) initialization cost makes it impractical on the datasets used in this benchmark, and pilot runs confirmed runtimes 30-60× those of MH. It appears only in</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Algorithm 2 ProgressiveProfiler</head><p>Require: dataset D (N rows), sampler A, quality metrics Q, convergence threshold ε, initial fraction b0, growth factor γ, patience k Ensure: quality profile P , convergence round t * , final sample size n * 1: n ← ⌊b0 • N ⌋; t ← 0; stable ← 0 2: if A is guided (MH / Gibbs / DAG) then 3: Pre-compute σ ← ErrorProxy(D) 4:</p><p>if A = DAG then 5:</p><p>Build attribute DAG; precompute column priority p and percentile thresholds 6:</p><p>end if 7: end if 8: S0 ← Draw(D, n, A, σ); P0 ← ComputeProfile(S0, Q, w0) 9: while n &lt; N and stable &lt; k do 10:</p><p>n ← min(⌊γ • n⌋, N ); t ← t + 1 11:</p><p>St ← Draw(D, n, A, σ) 12:</p><p>Pt ← ComputeProfile(St, Q, wt)</p><formula xml:id="formula_5">13: ∆ ← max q∈Q | Pt[q] -Pt-1[q]| max( Pt-1[q], δ) 14:</formula><p>if ∆ &lt; ε then 15:</p><p>stable ← stable + 1 16: else 17:</p><p>stable ← 0 18:</p><p>end if 19: end while 20: return Pt, t * ← t, n * ← n experiment E2, which provides directional-but underpowered (n = 5 seeds)evidence on small synthetic data (contribution C6, open finding).</p><p>In the benchmark experiments b 0 = 0.05, γ = 2, ε = 0.01, and k = 1.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.5">Progressive Profiling Loop</head><p>Algorithm 2 formalizes the progressive profiling loop underlying all experiments. The outer loop doubles the sample size at each round (growth factor γ = 2), motivated by Provost et al.'s efficiency result <ref type="bibr" target="#b23">[24]</ref>. Convergence is declared when the maximum relative change across all quality indicators falls below threshold ε for k consecutive rounds.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Experiments</head><p>Experiment overview. Eight experiments test complementary facets of the benchmark. E1 compares all nine methods on primary datasets (D1, D2, D3, D4) across all budgets: cluster and RU achieve the lowest error (primary mean MRE 0.110-0.111); proxy-guided methods, including the four new stratified and importance-weighted variants, yield 0.20-0.35 (supporting contribution C3 with Table <ref type="table" target="#tab_4">5</ref>). E2 provides directional evidence that attribute correlation helps dag over MH on synthetic data, but is underpowered (contribution C6, open finding with Table <ref type="table" target="#tab_10">11</ref>). E3 shows dag is budget-invariant at 19-27% MRE on all real datasets regardless of b, while RU reaches 0.49% at 5% budget on D2 (contribution C2 with Table <ref type="table" target="#tab_7">8</ref> ). E4 demonstrates RU is 5.6× more robust than dag under error injection (contribution C5 with Table <ref type="table" target="#tab_8">9</ref>). E5/6 establish scalability: RU scales near-linearly (O(N 0.964 )) while dag is 12-47× slower on data from 5M to 7.4M rows (contribution C4 with Table <ref type="table" target="#tab_9">10</ref> and Table <ref type="table" target="#tab_11">12</ref>). E7 shows the consistent underperformance of proxy-guided methods with two controlled ablation experiments with Table <ref type="table" target="#tab_13">14</ref>; E8 reveals a new failure mode on IoT sensor data: IQR estimation collapse drives dag's outlier estimate to ≈3×10 -6 against a true rate of 29.6%, while RU achieves 0.23% MRE (contribution C7 with Table <ref type="table" target="#tab_12">13</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Experimental Setup</head><p>Datasets. We use D1, D2, D3, and D4 as primary datasets, D5 for scalability experiments, and D7-synth/D7-real for the IoT sensor benchmark (E8); see Table <ref type="table" target="#tab_2">3</ref> for details. D4 (UCI Adult census income) extends coverage to a nonadministrative, non-NYC dataset, providing a domain-generalization check. D7real (Intel Berkeley Research Lab, 2004) consists of 2.3M readings from 54 temperature/humidity/light/voltage sensors deployed over four months; its quality  profile is dominated by numeric sensor outliers (29.6% of rows) with negligible missing, duplicate, and FD inconsistency rates.</p><p>Methods. We evaluate nine strategies: random_uniform (RU), geometric (excluded from E6 as it degenerates numerically to RU for N ≥ 50,000; see Section 2.1), yamane, cluster, dag, metropolis_hastings (MH), strat-col, strat-quality, and importance (Section 2). exhaustive (full scan) serves as the exact reference. Table <ref type="table" target="#tab_3">4</ref> maps each claim to its supporting experiment and dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Platform and protocol.</head><p>All experiments run in Python 3.12 with pandas and numpy on a single machine (Intel Core i9-9980HK CPU @ 2.40 GHz, 32 GB RAM; no GPU). Distributed-execution behaviour is outside scope. Each experiment uses 3 independent random seeds; E2 uses 5 seeds; E6 uses 10 seeds. Sampling budgets sweep b ∈ {0.05, 0.10, 0.20, 0.30, 0.50}. The primary accuracy metric is mean relative error (rel_err_mean) averaged over all four quality indicators. FD rules for the inconsistency indicator are mined automatically from each dataset <ref type="bibr" target="#b1">[2]</ref>. Statistical comparisons use the Wilcoxon signed-rank test (one-sided). Experiments E3 and E5, which operate on larger datasets, used a batch size of B = 1,000 for performance; all other experiments used the default B = 500.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">E1 -Accuracy Comparison</head><p>We compare all nine methods on D1, D2, D3, and D4 across all budgets and seeds (3 seeds × 5 budgets × 4 datasets = 60 observations per method pair). To avoid inflated effective sample size from positively correlated budget-level outcomes, we average MRE across budgets for each (dataset, seed) pair and apply a one-sided Wilcoxon signed-rank test on the resulting n = 9 independent pairs (3 seeds × 3 real datasets D2-D4). Table <ref type="table" target="#tab_4">5</ref> reports mean relative error per method and dataset.</p><p>Finding (C3). Among all nine methods, cluster and RU/geom. achieve the lowest primary mean MRE (0.110-0.111) across D1, D2, D3, and D4. On D2, dag=0.195 vs. RU=0.004 (≈49× worse); on D3, 0.213 vs. 0.019 (11×); on D4, 0.263 vs. 0.020 (13×). cluster matches RU closely: it excels on D3 (0.009, best) and D4 (0.017, best) while closely tracking RU on D2 (0.007 vs. 0.004). strat-q is competitive on D2 (0.004, tied best) and D3 (0.019) but degrades sharply on D4 (0.156), where quality proxies exhibit weaker stratification. strat-col and importance fail on all three real datasets (primary mean 0.313-0.351), comparable to dag and MH-they inherit the same IQR proxy mismatch since both concentrate sampling on high-IQR-proxy rows (Figure <ref type="figure" target="#fig_0">1</ref>). <ref type="foot" target="#foot_2">3</ref>Note on D1 MRE. RU's elevated MRE on D1 (0.401) is a measurement artefact of the floor correction: the controlled synthetic data generation sets the duplicate rate (GT = 0.025), outlier rate (GT = 0.025), and FD-inconsistency rate (GT = 0.015) below the 0.05 denominator floor, so even small absolute estimation errors yield large relative errors-with the outlier dimension alone hitting the cap of 1.0 (actual absolute error ≈ 0.060) and driving the aggregate. This floor-dominated regime is analysed in detail in Table <ref type="table" target="#tab_5">6</ref>. The missing-value rate (GT = 0.05, exactly at the floor) incurs only 2.7% MRE, confirming that RU estimates well-represented quality dimensions accurately. The aggregate MRE of 0.401 is therefore driven entirely by the three floor-dominated dimensions, not by any real failure of the sampler on D1.</p><p>Table <ref type="table" target="#tab_6">7</ref> provides a per-indicator breakdown confirming that dag's error on D2 and D3 concentrates entirely in the outlier column (MRE = 0.682 and 0.846 respectively) rather than the missing, duplicate, or FD columns, identifying IQR threshold mismatch as the sole driver of failure. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">E3 -Budget-Accuracy Trade-off</head><p>Table <ref type="table" target="#tab_7">8</ref> shows mean relative error of random_uniform and dag at each sampling budget on D2, D3, and D4. Finding (C2). On D2 (NYC 311, 500K rows), random_uniform reaches 0.49% mean relative error at a 5% sampling budget, far below the 1% threshold with only 25K rows inspected. strat-quality matches this on D2 (0.49% at b=5%); cluster reaches 1.42% at b=5% and converges to 0.21% at b=50% (Table <ref type="table" target="#tab_7">8</ref> lists RU and dag; per-budget values for all nine methods are in the released results). dag is insensitive to budget on all three real datasets (19-27% regardless of b), confirming that its proxy mismatch is structural (Figure <ref type="figure" target="#fig_1">2</ref>). </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">E4 -Robustness under Error Injection</head><p>We inject four error types (missing, duplicate, outlier, inconsistency) at rates 1%-30% into D1 and measure mean relative error (3 seeds per cell, b=0.50). Table <ref type="table" target="#tab_8">9</ref> reports means aggregated over injection rates 1%-30%. Finding (C5). random_uniform (RU) maintains a mean error of 0.065 across all error types and injection rates (range: 0.04-0.13), while dag reaches 0.365 (range: 0.33-0.44), a 5.6× gap (Figure <ref type="figure" target="#fig_2">3a</ref>).   </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.5">E5 -Scalability</head><p>We profile D5 at five scales N ∈ {10K, 100K, 500K, 1M, 5M} <ref type="foot" target="#foot_3">4</ref> and fit a power law T = aN α on log-log axes. Table <ref type="table" target="#tab_9">10</ref> reports wall-clock time and mean relative error. Finding (C4). random_uniform scales with a near-linear cost exponent (α=0.964) and achieves stable error around 5.5-6.3% across all five scales (Figure <ref type="figure" target="#fig_2">3b</ref>). At N =5M, RU completes in 14.3 s-faster than exhaustive profiling (18.9 s) while incurring only 5.5% error. dag scales super-linearly (α=1.272): at N =5M it requires 169.0 s, 12× slower than RU and 6× less accurate.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.6">E2 -Correlation Ablation</head><p>We assess whether attribute correlation strength modulates MCMC sampling quality on D1 by varying ρ ∈ {0.3, 0.5, 0.7, 0.9} (5 seeds per ρ, b=0.50). Table <ref type="table" target="#tab_10">11</ref> reports mean relative error per method and ρ.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Finding (C6) -open question.</head><p>Both dag (0.550) and gibbs (0.545) are directionally better than MH (0.599) at all 20 seed-ρ pairs each (8-9% relative reduction), but per-ρ tests are underpowered: with n=5 seeds, the minimum achievable one-sided Wilcoxon p-value is 1/2 5 = 0.03125, which does not meet the Bonferroni-corrected threshold (α/4 = 0.0125). We treat this as inconclusive directional evidence requiring n ≥ 20 seeds (Figure <ref type="figure" target="#fig_2">3c</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.7">E6 -XXL Real-Dataset Scalability</head><p>We profile two XXL real datasets: D6-A (7,461,195 rows) and D6-B (5,980,721 rows). Ground truth is computed exhaustively once and cached; 10 seeds per condition. Table <ref type="table" target="#tab_11">12</ref> reports mean relative error for both datasets.  Finding (C4 -XXL extension). On both XXL datasets, random_uniform achieves well under 5% mean relative error at 5% budget (2.03% on D6-A; 0.20% on D6-B). At 5% budget, RU completes in 0.80 s (D6-A) and 0.60 s (D6-B) while dag requires 22.19 s and 28.13 s respectively, yielding timing gaps of 28× (D6-A) and 47× (D6-B)-both larger than the 12× at N = 5M synthetic, confirming super-linear DAG scaling on real data.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.8">E8 -IoT Sensor Benchmark</head><p>We profile two IoT datasets: D7-synth (510K synthetic rows, injected defects: 5.4% missing, 2.0% duplicates, 16.0% outliers, 2.9% FD inconsistencies) and D7-real (2.3M rows from the Intel Berkeley Research Lab <ref type="bibr" target="#b28">[29]</ref>; ground truth computed exhaustively: 0.4% missing, 0.0% duplicates, 29.6% outliers, 0.0% FD inconsistencies). Outliers arise from genuine sensor malfunctions (temperature spikes, voltage drops)-a numeric-dominant quality profile absent in all prior datasets. Table <ref type="table" target="#tab_12">13</ref> reports mean relative error (MRE, %) at 5% and 50% budgets over 3 seeds. Finding (C7 -IoT sensor benchmark). On D7-real, random_uniform, geom., and strat-q all achieve 0.23% MRE at 5% budget-below the 1% threshold of C2 on a dataset 4.6× larger than NYC 311 (14.3× speedup for RU). cluster starts at 2.36% MRE at 5% budget but converges to 0.47% at 50%. dag reports 26.9% MRE across all budgets including 100%, while running 11× slower than exhaustive; strat-col (22.8%) and importance (19.0%) fail via the same IQR estimation collapse. On D7-synth, RU, geometric, and cluster (all ≈12-23% at 5-50%) outperform DAG (59.7%), MH (57.6%), and the IQRproxy-stratified methods (strat-q: 45-53%) by a factor of 2-4. With n=3 seeds, the minimum achievable one-sided Wilcoxon p-value is 1/2 3 = 0.125; E8 results are therefore reported descriptively rather than with formal significance, consistent with the per-stratum treatment in E2. The point estimates (26.9% vs. 0.23% MRE, a ratio of ≈117×) are large enough to be practically unambiguous, but formal statistical confirmation requires n ≥ 7 seeds.</p><p>The DAG failure on D7-real is mechanistically different from the categorical proxy mismatch on administrative data (Section 4): it is an estimation collapse. DAG's non-uniform sample over-represents rows near IQR boundaries; in the resulting sample, the empirical Q1/Q3 shift outward, widening the sample-level IQR so that almost no sampled row is flagged as an outlier. The estimated outlier rate collapses to ≈ 3 × 10 -6 against a true rate of 29.6%, contributing a per-indicator relative error of ≈ 1.0 that dominates the MRE. Random uniform sampling, in contrast, draws a representative cross-section whose empirical IQR matches the population, yielding an estimated outlier rate of 29.3% (true: 29.6%) at every tested budget.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Practical recommendation for DC-AI pipelines.</head><p>For IoT or sensor streaming data where quality defects are predominantly numeric and uniformly distributed across devices, random uniform sampling at a 5-10% budget is the strongly preferred choice. Markov chain methods add substantial overhead (11-13× slower) without accuracy benefit; their advantage-if any-requires data where defects are spatially concentrated and structurally encoded, conditions not met in real sensor deployments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Discussion</head><p>Why does guided sampling fail on real data? Five failure modes explain the consistent underperformance of proxy-guided methods; two controlled ablation experiments (E7 a and b) confirm the attribution.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>IQR proxy mismatch.</head><p>The IQR-based error proxy detects numeric outliersextreme latitude/longitude values in NYC 311 (D2/D3) or capital_gain/loss spikes in UCI Adult (D4). Quality defects in all three real datasets, however, concentrate in categorical and string-typed columns. This mismatch is structural: any IQR-style proxy is blind to categorical data quality by construction <ref type="bibr" target="#b13">[14]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Horvitz-Thompson weighting instability.</head><p>When row scores cluster near zero (string-heavy datasets), importance weights w i ∝ 1/score i diverge toward 10 6 . Even after clipping, over-weighted rows dominate the estimate and bias all indicators toward zero.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Proxy ablation (E7a).</head><p>A controlled ablation (dag_uniform) retains DAG's graph proposal but replaces IQR-based HT weights with uniform weights. On D2 at b=50%, dag_uniform achieves 3.8% MRE vs. DAG's persistent 19.5%-confirming the IQR proxy introduces a structural bias. We note one non-monotonic exception: at b = 5% on D2, dag_uniform achieves 30.5% MRE-worse than full dag (19.6%)-indicating that at very low budget, the IQR weights partially compensate for the proposal bias introduced by the DAG structure. The dominance of the weighting mechanism over the proposal bias is therefore budget-dependent: it is negligible at b ≤ 5% and pronounced at b ≥ 10% (dag uniform = 3.8% vs. dag = 19.5% at b = 50%). This motivates a refined root-cause framing: the IQR weighting step is the dominant failure source at operational budgets (b ≥ 10%); at very low budget, the DAG proposal and weighting interact and partially cancel. Table <ref type="table" target="#tab_13">14</ref> reports the full ablation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Hyperparameter robustness (E7b).</head><p>A sweep over MCMC batch size B ∈ {100, 200, 500, 1000} on D2 confirms that DAG's MRE varies by less than 0.001 across all four values (19.48-19.57%); the reported B=500 default is not a cherrypicked optimum. Wall-clock time decreases with larger B (2.56 s at B=100 to 0.90 s at B=1000) but accuracy is flat-the proxy mismatch dominates regardless of step granularity (detailed results available in released code). IQR estimation collapse (IoT data). On D7-real (29.6% true outlier rate), the failure mechanism is distinct from categorical proxy mismatch. DAG's nonuniform sample concentrates extreme-value rows, shifting the sample's Q1/Q3 outward and widening the IQR so that virtually no sampled row is classified as an outlier. The estimated outlier rate collapses to ≈ 3 × 10 -6 , yielding ≈ 1.0 per-indicator relative error that persists even at 100% budget-confirming this is an estimator bias, not a sampling coverage issue.</p><p>Proxy-guided non-representativeness generalises beyond MCMC. The new stratified and importance methods confirm that the root cause is not MCMCspecific: any sampler that concentrates draws on high-IQR-proxy rows shifts the sample IQR outward and biases all downstream estimates. strat-col (Neyman allocation by column type + IQR proxy) and importance (weighted reservoir sampling ∝ proxy score) both achieve primary mean MRE 0.31-0.35comparable to dag/MH-because they amplify the same proxy mismatch. By contrast, cluster (random consecutive blocks, no proxy) matches RU (primary mean 0.110 vs. 0.111), establishing that representativeness, not domain knowledge, is the decisive property for multi-indicator quality profiling.</p><p>Super-linear computational cost. At each batch step, DAG resamples the entire candidate pool, making total cost super-linear in N (O(N 1.272 ) empirically). At N = 5M rows this is 169 s against RU's 14.3 s (12× slowdown with 6× worse accuracy). On XXL real data the gap widens further: 28× on D6-A and 47× on D6-B.</p><p>Implications for DC-AI practitioners. Data quality profiling occupies three positions in a DC-AI pipeline: ingestion-time (profile each arriving batch), pretraining (verify the full training set before a model fit), and drift monitoring (compare the current profile against a stored reference baseline). Our results point to the same configuration in all three settings: use random_uniform or cluster at a 5-10% budget.</p><p>At ingestion-time, a 5% budget over a 500K-row daily update scans only 25K rows, achieving &lt;1% MRE on all four quality indicators with latency negligible against typical ingestion windows. At pre-training, the same budget over a 5M-row training corpus requires scanning 250K rows, completing in under 15 seconds on commodity hardware (vs. 169 seconds for a full scan; E5)-freeing the remainder of the training budget for model iteration rather than data scanning. For drift monitoring, the profile estimate is precise enough (&lt;1% MRE on real data) to detect meaningful shifts in missing-value rates, duplicate fractions, and outlier densities between pipeline runs.</p><p>Crucially, neither random_uniform nor cluster requires any schema metadata, dependency graph, or domain-specific tuning. This schema-free property is essential in DC-AI systems where data sources are heterogeneous and schemas evolve: the same profiler applies without reconfiguration to administrative tables, IoT sensor streams, and census microdata. DAG-guided methods, by contrast, require constructing an attribute correlation graph-a non-trivial data engineering effort that must be repeated when the schema changes, and which our results demonstrate adds no accuracy benefit on any real dataset tested. Under error injection RU is also the most robust choice (&lt;13% MRE at injection rates up to 30%; E4), making it the safe default under both clean and corrupted conditions.</p><p>The data-type-specific lesson is as follows: on administrative data with categorical defects the IQR proxy is structurally mismatched; on numeric IoT data with high outlier rates the IQR estimator collapses; in both cases any proxyguided method adds overhead without benefit. The decisive property for multiindicator quality profiling is representativeness-drawing a sample whose empirical distribution mirrors the population-not domain knowledge encoded in a proxy or graph. Whether genuinely structured relational or knowledge-graph data changes this conclusion remains an open question (E2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations.</head><p>Real-world data evaluation covers administrative, census, and IoT sensor tabular data; time-series (beyond single-stream IoT), knowledge-graph, multi-relational and multimodal settings are out of scope. All experiments use 3-10 seeds <ref type="bibr" target="#b7">[8]</ref>. Our open finding (C6) would require n ≥ 20 seeds for confirmation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Related Work</head><p>Data profiling and quality assessment. Data profiling encompasses automated discovery of metadata, structural properties, and quality indicators from datasets. Abedjan et al. provide a comprehensive taxonomy and benchmark of profiling systems <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b0">1]</ref>. Schelter et al. present an automated large-scale data quality verification system integrating declarative constraint checking into ML pipelines <ref type="bibr" target="#b26">[27]</ref>. Grafberger et al. extend this to runtime distribution debugging across pipeline stages, monitoring data slices between training and serving <ref type="bibr" target="#b11">[12]</ref>; our work targets the complementary pre-deployment question of how accurately quality profiles can be estimated from a small fraction of the data. Naumann and Herschel lay the theoretical foundations of data quality dimensions <ref type="bibr" target="#b19">[20]</ref>. Closely related to our relational-consistency indicator, Berti-Équille et al. <ref type="bibr" target="#b6">[7]</ref> study the discovery of genuine functional dependencies from relational data with missing values, a prerequisite for the FD-violation defects our profile measures. On the repair side, Rekatsinas et al. <ref type="bibr" target="#b25">[26]</ref> perform holistic data repair with probabilistic inference. Whang et al. survey data collection and quality challenges in ML pipelines from a DC-AI perspective, identifying heterogeneous quality failures across column types as primary obstacles to reliable model training <ref type="bibr" target="#b30">[31]</ref>-the same column-type heterogeneity that explains the IQR proxy mismatch we identify in Section 4. Berti-Equille examines the interaction between data quality and downstream analytical costs [4]-the same cost-quality trade-off motivating our progressive profiling approach. A critical limitation shared by all these systems is that they operate exhaustively: the full dataset must be processed before any quality indicator is reported. Our work addresses this gap by studying how well quality profiles can be estimated from progressively drawn samples.</p><p>Progressive and approximate query processing. The approximate query processing (AQP) literature addresses the cost of exact query evaluation. Hellerstein et al. pioneer online aggregation <ref type="bibr" target="#b14">[15]</ref>; Haas and Hellerstein extend this to joins <ref type="bibr" target="#b12">[13]</ref>. BlinkDB <ref type="bibr" target="#b2">[3]</ref> and Verdict <ref type="bibr" target="#b21">[22]</ref> build pre-computed stratified samples for ad-hoc analytical queries. Most recently, Zhu proposes B-AQP, which uses block-level (cluster) sampling for AQP and achieves a 41% error reduction over uniform sampling on aggregate queries <ref type="bibr" target="#b33">[34]</ref>; their finding that block draws are competitive with uniform sampling on aggregate estimation aligns with our result that our cluster sampler matches random uniform on multi-indicator quality profiling. However, AQP systems target aggregate queries over a single statistic; data quality profiling involves simultaneously estimating multiple heterogeneous indicators, leaving open the question of which sampling strategy best suits this multi-indicator setting-a question we answer empirically.</p><p>Sampling for data quality. Cormode et al. survey synopses for massive datasets <ref type="bibr" target="#b9">[10]</ref>. Vitter's reservoir sampling <ref type="bibr" target="#b29">[30]</ref> and weighted extensions of Efraimidis and Spirakis <ref type="bibr" target="#b10">[11]</ref> provide the algorithmic foundation for importanceweighted sampling underlying our MCMC-guided methods; our experiments ask whether these importance weights actually help for multi-indicator profiling, and find they do not on real administrative data.</p><p>Stratified and adaptive sampling. Stratified random sampling <ref type="bibr" target="#b20">[21]</ref> allocates sample sizes to strata proportionally to their variance. Adaptive sampling <ref type="bibr" target="#b27">[28]</ref> dy-namically adjusts stratum boundaries. We benchmark two stratified variants: strat-col partitions rows by column type and IQR proxy, and strat-quality partitions by IQR proxy quantiles, both using Neyman allocation. Contrary to expectation, both inherit the IQR proxy mismatch and match or exceed dag/MH error on real data; only strat-quality reaches RU-level accuracy on D2 and D7-real where quality defects happen to correlate with the proxy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Foundational progressive sampling.</head><p>Provost et al. <ref type="bibr" target="#b23">[24]</ref> established that geometric growth schedules are efficient for learning curves. John and Langley <ref type="bibr" target="#b16">[17]</ref> showed that dynamic sampling outperforms static budgets. The present work applies the same principle to quality profiling metrics and evaluates it across nine strategies on real administrative and IoT data at scale.</p><p>MCMC row-sampling for data quality profiling. MCMC methods for row-level selection in data quality profiling are largely unexplored in the literature. Existing work, including the comprehensive survey and benchmark of Abedjan et al. <ref type="bibr" target="#b0">[1]</ref>, focuses on column-level dependency analysis and automated error detection, not on row-level sampling strategies for profiling estimation. Our DAG-guided sampler is therefore an original contribution that bridges attribute-level dependency modeling-inspired by the column-correlation perspective of Abedjan et al.-and row-level progressive sampling: it uses the attribute DAG to shape a Metropolis-Hastings proposal distribution over rows, weighted by an IQR-based error proxy. Empirically, this bridge does not improve profiling accuracy over blind sampling on real tabular data, a finding that holds across administrative, census, and IoT data types and constitutes a reproducible negative result for structure-aware row samplers.</p><p>Our contribution in context. To our knowledge, no prior work systematically compares progressive sampling strategies for multi-indicator data quality profiling at scale. The data-centric AI movement <ref type="bibr" target="#b18">[19,</ref><ref type="bibr" target="#b32">33,</ref><ref type="bibr" target="#b22">23]</ref>, part of a broader round trip between machine learning and data management <ref type="bibr" target="#b4">[5]</ref>, has renewed interest in profiling pipelines and raised the expectation that structure-aware, dependencyguided samplers should outperform blind draws. Our work overturns this assumption: the IQR-based proxy that DAG-guided methods rely on is blind to categorical quality defects, making random uniform sampling faster and more accurate on all real datasets tested-a reproducible negative result with direct implications for production DC-AI data monitoring pipelines.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>Data-centric AI places data quality at the centre of the ML lifecycle, yet the question of how to measure that quality efficiently at scale has received little systematic attention. We have shown that representativeness, not domain knowledge or quality proxies, is the decisive property for multi-indicator data quality profiling. Across six real datasets-three administrative (NYC 311 and NYPD arrests, 500K rows each; UCI Adult census, 49K rows), two XXL tabular (D6-A: 7.4M rows, D6-B: 6.0M rows), and one IoT sensor stream (D7-real: 2.3M rows)-plus synthetic tabular data scaled to 5M rows, blind representative samplers (random uniform, cluster) dominate all nine benchmarked strategies on accuracy, cost, and robustness. DAG-guided MCMC is 11-49× less accurate on real datasets and 12× slower at N = 5M; stratified and importance-weighted methods that rely on IQR-based proxies inherit the same structural failure (stratcol and importance: MRE 0.31-0.35; strat-quality intermediate at 0.20). Cluster sampling-which draws random consecutive blocks without any proxy-matches random uniform (primary mean MRE 0.110 vs. 0.111) with O(N ) cost and no tuning.</p><p>Practical recommendation for DC-AI pipelines. Use random_uniform or cluster at a 5-10% sampling budget for routine data quality monitoring. random_uniform is also the most robust baseline under error injection across all four error types (mean error 0.065 vs. 0.365 for DAG) at injection rates up to 30% (E4), making it the default choice under both normal and error-prone conditions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>DC-AI design principle.</head><p>This benchmark instantiates a broader datacentric lesson: when a hand-crafted proxy (IQR score) guides a sampler (MCMC chain), the proxy's coverage determines the system's utility. In tabular DC-AI settings-where quality defects span numeric, categorical, and relational dimensions-no single numeric proxy captures the full quality surface. The practical consequence is that the schema-free inductive bias of random uniform sampling (every row is equally informative a priori) is better matched to the actual structure of data quality defects than any proxy-guided alternative. Profiling infrastructure for DC-AI pipelines should therefore be evaluated not on theoretical elegance but on empirical accuracy across the data types it will encounter-the approach this benchmark instantiates.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Reproducibility.</head><p>Our benchmark-covering six real datasets (up to 7.4M rows) and synthetic data scaled to 5 × 10 6 rows, nine sampling strategies, and four error types-is fully reproducible; code, data, and scripts are available at <ref type="url" target="https://github.com/LaureBerti/progressive-profiling">https://github.com/LaureBerti/progressive-profiling</ref> and permanently archived on Zenodo (DOI: <ref type="url" target="https://doi.org/10.5281/zenodo.21628028">10.5281/zenodo.21628028</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Future work.</head><p>One concrete direction remains: resolving whether DAGguided sampling helps on genuinely structured relational or knowledge-graph data requires replacing the random stub with a real dataset and running E2 at n ≥ 20 seeds per ρ level <ref type="bibr" target="#b8">[9]</ref>. Stratified sampling with a proxy that captures categorical quality defects (not IQR-based) remains an open avenue.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Fig. 1 .</head><label>1</label><figDesc>Fig.1. E1 -Mean relative error per method at b=50% on all four primary datasets. D1=synthetic 100K; D2=NYC 311 (500K); D3=NYPD arrests (500K); D4=UCI Adult census (49K). DAG-MCMC is worst on all real-world datasets (D2-D4); Uniform and Cluster are near zero.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Fig. 2 .</head><label>2</label><figDesc>Fig. 2. E3 -Relative error vs. sampling budget b. D2=NYC 311; D3=NYPD arrests; D4=UCI Adult census. dag is budget-invariant at ≈19-27%; RU converges to sub-1% at b=5% on D2.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Fig. 3 .</head><label>3</label><figDesc>Fig. 3. (a) E4 -Robustness: MRE vs. error injection rate (%, D1 synthetic, dag vs. RU, 3 seeds). (b) E5 -Scalability: wall-clock time (s) vs. N rows (D5 SDV synthetic, dag vs. RU, 1-3 seeds; see footnote). (c) E2 -Correlation ablation: MRE vs. Pearson ρ (D1 synthetic, dag vs. MH vs. Gibbs, 5 seeds per ρ). Lower MRE is better.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 .</head><label>1</label><figDesc>Summary of notation used throughout the paper.</figDesc><table><row><cell cols="2">Symbol Meaning</cell></row><row><cell>D</cell><cell>Tabular dataset</cell></row><row><cell cols="2">N = |D| Number of rows</cell></row><row><cell>M</cell><cell>Number of columns</cell></row><row><cell cols="2">b ∈ (0, 1] Sampling budget fraction</cell></row><row><cell cols="2">n = ⌊bN ⌋ Sample size</cell></row><row><cell>A</cell><cell>Progressive sampler algorithm</cell></row><row><cell>S</cell><cell>Sample returned by A, S ⊆ D, |S| = n</cell></row><row><cell>Q(D)</cell><cell>Exact quality profile (ground truth)</cell></row><row><cell>Q(S)</cell><cell>Estimated quality profile from sample</cell></row><row><cell cols="2">(q1, . . . , q4) Missing, duplicate, outlier, inconsistency rates</cell></row><row><cell>qi</cell><cell>Per-row binary quality indicator</cell></row><row><cell>σi</cell><cell>Error-proxy score for row i</cell></row><row><cell>wi</cell><cell>Horvitz-Thompson importance weight</cell></row><row><cell>b0</cell><cell>Initial budget fraction for progressive loop</cell></row><row><cell>γ</cell><cell>Sample-size growth factor (default 2)</cell></row><row><cell>ε</cell><cell>Relative-change convergence threshold</cell></row><row><cell>k</cell><cell>Patience: consecutive rounds below ε to stop</cell></row><row><cell>ρ</cell><cell>Pearson correlation (DAG edge if |ρ cc ′ | &gt; .300)</cell></row><row><cell>δ</cell><cell>Convergence floor (Algorithm 2, default .050)</cell></row><row><cell>B</cell><cell>MCMC proposal batch size</cell></row><row><cell>λ</cell><cell>Metropolis temperature</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 .</head><label>2</label><figDesc>Comparison of the ten progressive sampling strategies (N : dataset size; M : columns; B: batch size; "Schema?": requires FD rules).</figDesc><table><row><cell>Method</cell><cell>Information used</cell><cell>Per-step cost</cell><cell>Schema?</cell></row><row><cell cols="2">Random Uniform None (uniform)</cell><cell>O(N )</cell><cell>No</cell></row><row><cell>Geometric</cell><cell>None (schedule)</cell><cell>O(N )</cell><cell>No</cell></row><row><cell>Yamane</cell><cell>Desired margin e</cell><cell>O(N ) one-shot</cell><cell>No</cell></row><row><cell>Cluster</cell><cell cols="2">None (random blocks) O(N )</cell><cell>No</cell></row><row><cell>Metropolis-H.</cell><cell>IQR proxy scores</cell><cell>O(N M ) init + O(B)/step</cell><cell>No</cell></row><row><cell>Gibbs</cell><cell>Column distribution</cell><cell>O(N M ) init + O(B)/step</cell><cell>No</cell></row><row><cell>DAG</cell><cell>IQR proxy + DAG</cell><cell cols="2">O(N M +E) init + O(B)/step No  *</cell></row><row><cell>Strat.-Col.</cell><cell cols="2">Col. type + IQR proxy O(N M ) init + O(B)/draw</cell><cell>No</cell></row><row><cell>Strat.-Quality</cell><cell>IQR proxy quantiles</cell><cell>O(N M ) init + O(B)/draw</cell><cell>No</cell></row><row><cell>Importance</cell><cell cols="2">IQR proxy (weighted) O(N M ) init + O(B)/draw</cell><cell>No</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell></row></table><note><p>* DAG builds the dependency graph from data correlations; no external schema required.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 .</head><label>3</label><figDesc>Datasets. Missing% and Outlier% are ground-truth rates over the full dataset. † D4 outlier rate is zero-inflated; § D5 errors injected at 1-30% in E5.</figDesc><table><row><cell cols="2">Name Source</cell><cell>N</cell><cell cols="3">Cols Miss.% Out.% Role</cell></row><row><cell>D1</cell><cell>NumPy synthetic tabular</cell><cell>100,000</cell><cell>8</cell><cell>5.0</cell><cell>5.0 Primary (controlled)</cell></row><row><cell>D2</cell><cell>NYC 311 service requests</cell><cell>500,000</cell><cell>9</cell><cell>9.4</cell><cell>3.4 Primary (real admin.)</cell></row><row><cell>D3</cell><cell>NYPD Arrest Data</cell><cell>500,000</cell><cell>18</cell><cell>.600</cell><cell>15.9 Primary (real admin.)</cell></row><row><cell>D4</cell><cell>UCI Adult census income</cell><cell>48,842</cell><cell>14</cell><cell cols="2">.900 36.1  † Primary (non-NYC)</cell></row><row><cell>D5</cell><cell>Adult-derived synthetic</cell><cell>10K-5M</cell><cell>15</cell><cell>var.  §</cell><cell>var.  § Scalability only</cell></row><row><cell>D6-A</cell><cell cols="2">Ultra-Marathon Running [18] 7,461,195</cell><cell>13</cell><cell>26.6</cell><cell>10.5 XXL real</cell></row><row><cell>D6-B</cell><cell cols="2">NYC Yellow Taxi Jan-Feb 2023 5,980,721</cell><cell>19</cell><cell>.600</cell><cell>.000 XXL real</cell></row><row><cell cols="3">D7-synth IoT synthetic (IoTSensorGen.) 510,000</cell><cell>11</cell><cell>5.4</cell><cell>16.0 IoT</cell></row><row><cell cols="3">D7-real Intel Berkeley Lab sensors [29] 2,313,156</cell><cell>11</cell><cell>.400</cell><cell>29.6 IoT real</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 .</head><label>4</label><figDesc>Contribution#-claim-experiment-dataset correspondence. Each row maps a paper contribution (C1-C7, with C6 open finding) to the experiment that supports it and the datasets used.</figDesc><table><row><cell># Claim</cell><cell cols="2">Exp. Dataset(s)</cell><cell></cell><cell></cell></row><row><cell>C1 Formalizes progressive loop (Alg. 1 &amp; 2)</cell><cell>All</cell><cell cols="3">All (design contribution)</cell></row><row><cell>C2 RU &lt;1% error at 5% budget</cell><cell>E3</cell><cell cols="2">D2 (NYC 311, 500K)</cell><cell></cell></row><row><cell cols="2">C3 RU/cluster outperform all proxy-guided by 11-49× E1</cell><cell cols="2">D1, D2, D3, D4</cell><cell></cell></row><row><cell>C4 RU near-linear; DAG super-linear</cell><cell cols="4">E5/E6 D5 (synth., 10K-5M); D6-A</cell></row><row><cell></cell><cell></cell><cell cols="2">(7.4M); D6-B (6.0M)</cell><cell></cell></row><row><cell>C5 RU most robust under error injection</cell><cell>E4</cell><cell cols="2">D1 (injected 1-30%)</cell><cell></cell></row><row><cell>C6 DAG &gt; MH on synth. corr. data (open)</cell><cell>E2</cell><cell cols="3">D1, ρ ∈ {.300, .500, .700, .900}</cell></row><row><cell>C7 RU &lt;1% error on IoT; DAG IQR collapse</cell><cell>E8</cell><cell>D7-synth</cell><cell>(510K);</cell><cell>D7-real</cell></row><row><cell></cell><cell></cell><cell>(2.3M)</cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 5 .</head><label>5</label><figDesc>E1 -Mean relative error by method and dataset (lower is better). All budgets and seeds pooled. Bold = lowest (or tied-lowest) MRE per column; D2 has a three-way tie (RU, geom., strat-q all at 0.004).Primary mean over D1+D2+D3+D4 (arithmetic). RU achieves lower budget-averaged MRE than DAG on all 9 pairs (D2-D4, 3 seeds × 3 datasets); one-sided Wilcoxon signed-rank test on n = 9 independent pairs: dag vs. RU, W = 0, p = 0.002. cluster=0.110 ≈ RU; strat-q=0.204 (D4 gap: 0.156 vs. 0.020).</figDesc><table><row><cell>Method</cell><cell cols="2">D1 D2 D3 D4 Prim. mean  ‡</cell></row><row><cell>RU</cell><cell>.401 .004 .019 .020</cell><cell>.111</cell></row><row><cell>geom.</cell><cell>.401 .004 .019 .020</cell><cell>.111</cell></row><row><cell>yamane</cell><cell>.465 .095 .055 .068</cell><cell>.170</cell></row><row><cell>dag</cell><cell>.524 .195 .213 .263</cell><cell>.299</cell></row><row><cell>MH</cell><cell>.526 .191 .210 .269</cell><cell>.299</cell></row><row><cell>cluster</cell><cell>.407 .007 .009 .017</cell><cell>.110</cell></row><row><cell>strat-q</cell><cell>.635 .004 .019 .156</cell><cell>.204</cell></row><row><cell cols="2">strat-col .635 .421 .245 .102</cell><cell>.351</cell></row><row><cell cols="2">importance .609 .238 .213 .190</cell><cell>.313</cell></row><row><cell></cell><cell></cell><cell></cell></row></table><note><p>‡</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 6 .</head><label>6</label><figDesc>Per-dimension MRE of RU/geom. on D1, averaged over all budgets and seeds.</figDesc><table><row><cell>Quality Dimension</cell><cell cols="3">GT Rate RU Avg. MRE Floor-dominated?</cell></row><row><cell>Missing-value rate</cell><cell>.050</cell><cell>.027</cell><cell>No</cell></row><row><cell>Duplicate rate</cell><cell>.025</cell><cell>.285</cell><cell>Yes</cell></row><row><cell>Outlier rate</cell><cell>.025</cell><cell>1.000 (cap)</cell><cell>Yes</cell></row><row><cell>FD-inconsistency rate</cell><cell>.015</cell><cell>.294</cell><cell>Yes</cell></row><row><cell>Aggregate MRE</cell><cell>-</cell><cell>.401</cell><cell>-</cell></row></table><note><p>"Floor-dominated" = ground-truth rate &lt; 0.05 (denominator is clamped to 0.05). The outlier dimension hits the MRE cap of 1.0 because the estimator detects statistical outliers (≈8.5% of rows) while the D1 generator injects only 2.5% labelled outliers-an absolute gap of ≈0.060 divided by the 0.05 floor gives MRE &gt; 1.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 7 .</head><label>7</label><figDesc>Per-indicator mean MRE on D2 (NYC 311) and D3 (NYPD arrests), averaged across all budgets and seeds. Only Miss (missing) and Out (outlier) are shown; Dup and FD are identically zero across all methods in both datasets. Bold = lowest MRE per column.</figDesc><table><row><cell></cell><cell cols="3">D2 (NYC 311) D3 (NYPD)</cell></row><row><cell>Method</cell><cell>Miss</cell><cell>Out Miss</cell><cell>Out</cell></row><row><cell>RU</cell><cell>.002</cell><cell>.015 .000</cell><cell>.074</cell></row><row><cell>cluster</cell><cell>.008</cell><cell cols="2">.020 .000 .035</cell></row><row><cell>yamane</cell><cell>.007</cell><cell>.374 .003</cell><cell>.215</cell></row><row><cell>dag</cell><cell>.099</cell><cell>.682 .007</cell><cell>.846</cell></row><row><cell>MH</cell><cell>.092</cell><cell>.674 .007</cell><cell>.835</cell></row><row><cell>geom.</cell><cell>.002</cell><cell>.015 .000</cell><cell>.074</cell></row><row><cell cols="2">strat-col 1.000</cell><cell>.682 .023</cell><cell>.957</cell></row><row><cell>strat-q</cell><cell>.002</cell><cell>.015 .000</cell><cell>.074</cell></row><row><cell cols="2">importance .271</cell><cell>.682 .007</cell><cell>.846</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 8 .</head><label>8</label><figDesc>E3</figDesc><table><row><cell cols="7">The bolded D2/RU value at b=5% is 0.0049 (0.49%, C2), shown rounded to .005.</cell></row><row><cell>Dataset</cell><cell cols="6">Method b=5% b=10% b=20% b=30% b=50%</cell></row><row><cell>D2 (NYC 311)</cell><cell>RU dag</cell><cell>.005 .195</cell><cell>.007 .196</cell><cell>.004 .196</cell><cell>.003 .195</cell><cell>.003 .194</cell></row><row><cell>D3 (NYPD)</cell><cell>RU dag</cell><cell>.037 .213</cell><cell>.024 .213</cell><cell>.020 .213</cell><cell cols="2">.010 .001 .213 .213</cell></row><row><cell>D4 (Adult)</cell><cell>RU dag</cell><cell>.027 .273</cell><cell>.025 .274</cell><cell>.021 .260</cell><cell cols="2">.018 .011 .262 .264</cell></row></table><note><p>-Mean relative error vs. budget (3 seeds/cell). dag is budget-invariant at 19-27%. Bold = lowest RU error per dataset (D2 at 5%, C2; D3 and D4 at 50%).</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 9 .</head><label>9</label><figDesc>E4 -Mean relative error under error injection (rates 1-30%, 15 obs/cell). random_uniform (RU) is 5.6× more robust than dag.</figDesc><table><row><cell>Error type</cell><cell>dag RU</cell></row><row><cell>Missing</cell><cell>.438 .051</cell></row><row><cell>Duplicate</cell><cell>.342 .112</cell></row><row><cell>Outlier</cell><cell>.349 .046</cell></row><row><cell cols="2">Inconsistency .332 .050</cell></row><row><cell>Mean</cell><cell>.365 .065</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 10 .</head><label>10</label><figDesc>E5 -Wall-clock time (s) and error vs. scale on D5 (b=0.50). Power-law exponents: RU α=0.964; dag α=1.272.</figDesc><table><row><cell>Method</cell><cell>10K 100K 500K 1M 5M</cell></row><row><cell cols="2">Wall-clock time (seconds)</cell></row><row><cell>dag</cell><cell>.050 .390 2.59 8.29 169.0</cell></row><row><cell>RU</cell><cell>.030 .100 .590 1.28 14.3</cell></row><row><cell cols="2">exhaustive .030 .150 .860 1.97 18.9</cell></row><row><cell cols="2">Mean relative error</cell></row><row><cell>dag</cell><cell>.424 .407 .355 .356 .355</cell></row><row><cell>RU</cell><cell>.063 .058 .057 .057 .055</cell></row><row><cell cols="2">exhaustive .000 .000 .000 .000 .000</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_10"><head>Table 11 .</head><label>11</label><figDesc>E2 -Mean relative error vs. correlation ρ on D1 (5 seeds, b=0.50). DAG shows a consistent directional advantage (lower MRE than MH at all ρ levels) but the effect does not meet the Bonferroni-corrected significance threshold (α/4 = 0.0125); the result is reported as open/inconclusive (C6).</figDesc><table><row><cell>ρ</cell><cell cols="2">dag gibbs MH p(dag&lt;MH), n=5</cell></row><row><cell cols="2">.300 .560 .553 .601</cell><cell>.031</cell></row><row><cell cols="2">.500 .540 .540 .594 .700 .542 .534 .602</cell><cell>.031 .031</cell><cell>p=0.03125 (= 1/2 5 ) is the minimum</cell></row><row><cell cols="2">.900 .556 .554 .598</cell><cell>.031</cell></row><row><cell cols="2">Mean .550 .545 .599</cell><cell>-</cell></row></table><note><p>achievable one-sided Wilcoxon p-value with n=5. Direction is consistent: dag beats MH in all 20 seed-ρ pairs; gibbs beats MH in 21/25 pairs. Tests are underpowered per stratum.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_11"><head>Table 12 .</head><label>12</label><figDesc>E6</figDesc><table><row><cell>Dataset</cell><cell cols="2">Method b=1% b=2% b=5% b=10% b=20%</cell></row><row><cell>D6-A (7.4M)</cell><cell>RU dag</cell><cell>1.27 .560 2.03 1.10 .710 18.3 23.9 24.3 25.5 25.4</cell></row><row><cell>D6-B (6.0M)</cell><cell>RU dag</cell><cell>.420 .350 .200 .110 .060 17.4 17.3 17.2 17.4 17.6</cell></row><row><cell cols="3">Wall-clock time (s, mean over 10 seeds)</cell></row><row><cell>D6-A (7.4M)</cell><cell>RU dag</cell><cell>.240 .380 .800 8.92 12.24 22.19 40.63 79.38 1.46 2.72</cell></row><row><cell>D6-B (6.0M)</cell><cell>RU dag</cell><cell>.160 .260 .610 14.57 17.90 27.58 42.96 74.77 1.24 2.10</cell></row></table><note><p>-Mean relative error (%) on two XXL real datasets (10 seeds/cell), with mean wall-clock time (s) at each budget. dag is consistently high and far from RU regardless of budget or dataset. geometric omitted: at these budgets it degenerates to RU (identical values).</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_12"><head>Table 13 .</head><label>13</label><figDesc>E8 -Mean relative error (%) on IoT datasets, 3 seeds/cell. Bold = lowest MRE per row. cluster matches RU/geom. on D7-synth; strat-q matches RU on D7-real (uniform outlier distribution). dag, MH, strat-col, importance fail on D7-real via IQR estimation collapse (see Section 4).</figDesc><table><row><cell>Method</cell><cell cols="3">D7-synth (510K) D7-real (2.3M)</cell></row><row><cell></cell><cell>b=5%</cell><cell cols="2">b=50% b=5% b=50%</cell></row><row><cell>RU</cell><cell>23.5</cell><cell>12.2 .230</cell><cell>.180</cell></row><row><cell>geom.</cell><cell>23.5</cell><cell>12.2 .230</cell><cell>.180</cell></row><row><cell>yamane</cell><cell>28.5</cell><cell>28.5 1.33</cell><cell>1.33</cell></row><row><cell>cluster</cell><cell>23.5</cell><cell>11.9 2.36</cell><cell>.470</cell></row><row><cell>dag</cell><cell>72.6</cell><cell>59.7 26.9</cell><cell>26.9</cell></row><row><cell>MH</cell><cell>71.9</cell><cell>57.6 26.8</cell><cell>26.9</cell></row><row><cell>strat-q</cell><cell>53.0</cell><cell>45.0 .230</cell><cell>.180</cell></row><row><cell>strat-col</cell><cell>53.0</cell><cell>45.0 22.8</cell><cell>22.8</cell></row><row><cell cols="2">importance 48.5</cell><cell>35.7 19.0</cell><cell>26.9</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_13"><head>Table 14 .</head><label>14</label><figDesc>E7a -Proxy ablation: dag_uniform retains DAG's graph proposal but replaces IQR-based HT weights with uniform weights. Columns: dag = full DAG-guided MCMC (IQR proxy + graph); dag_unif. = graph proposal only (uniform weights); RU = random uniform. Means over 3 seeds. Bold = lowest MRE per row.</figDesc><table><row><cell>Dataset</cell><cell cols="3">b (%) dag dag_unif. RU</cell></row><row><cell cols="2">D2 (NYC 311) 5</cell><cell>.196</cell><cell>.305 .005</cell></row><row><cell cols="2">D2 (NYC 311) 50</cell><cell>.195</cell><cell>.038 .003</cell></row><row><cell>D3 (NYPD)</cell><cell>5</cell><cell>.213</cell><cell>.024 .037</cell></row><row><cell>D3 (NYPD)</cell><cell>50</cell><cell>.213</cell><cell>.009 .001</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>A sensitivity analysis on D2 and D4 datasets shows that a stricter 3 × IQR fence would reverse the DAG-MH ordering on D4 dataset (MH gains substantially; DAG improves only marginally), while D2 rankings are unchanged; we use 1.5 × IQR as the default and note fence choice as a tunable design parameter.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_1"><p>This differs from MCMC in probabilistic databases<ref type="bibr" target="#b24">[25]</ref>, where chains are used for inference rather than row sampling.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_2"><p>Five HT clip thresholds (none, 80th, 90th, 95th, 99th percentile) all yield identical DAG MRE (0.195±0.001) on D2 (15 conditions each), isolating DAG's failure to the sampling step rather than the weighting step.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_3"><p>The N =5M condition uses 1 seed due to wall-time constraints (≈170 s per dag run); the point is consistent with the trend at N =1M.</p></note>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><p>Acknowledgments. This work was carried out at <rs type="institution">IRD</rs>, <rs type="institution">ESPACE-DEV, Montpellier, France</rs>.</p></div>
+			</div>
+			<div type="conflict">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Disclosure of Interests.</head><p>The author has no competing interests to declare that are relevant to the content of this article.</p></div>
+			</div>
+
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Abedjan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">C</forename><surname>Fernandez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">F</forename><surname>Ilyas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ouzzani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Papotti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Stonebraker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Tang</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/2994509.2994518</idno>
+		<ptr target="https://doi.org/10.14778/2994509.2994518" />
+		<title level="m">Detecting data errors: Where are we and what needs to be done? In: VLDB</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="page" from="993" to="1004" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Profiling relational data: A survey</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Abedjan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Golab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Naumann</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/s00778-015-0389-y</idno>
+		<ptr target="https://doi.org/10.1007/s00778-015-0389-y" />
+	</analytic>
+	<monogr>
+		<title level="j">VLDB Journal</title>
+		<imprint>
+			<biblScope unit="volume">24</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="557" to="581" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">BlinkDB: Queries with bounded errors and bounded response times on very large data</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mozafari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Panda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Milner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Madden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Stoica</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/2465351.2465355</idno>
+		<ptr target="https://doi.org/10.1145/2465351.2465355" />
+	</analytic>
+	<monogr>
+		<title level="j">EuroSys. pp</title>
+		<imprint>
+			<biblScope unit="page" from="29" to="42" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Data quality awareness: A case study for cost optimal association rule mining</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Berti-Équille</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/s10115-006-0006-x</idno>
+		<ptr target="https://doi.org/10.1007/s10115-006-0006-x" />
+	</analytic>
+	<monogr>
+		<title level="j">Knowledge and Information Systems</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="191" to="215" />
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Machine learning to data management: A round trip</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Berti-Équille</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bonifati</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Milo</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICDE.2018.00226</idno>
+		<ptr target="https://doi.org/10.1109/ICDE.2018.00226" />
+	</analytic>
+	<monogr>
+		<title level="m">34th IEEE International Conference on Data Engineering (ICDE)</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1735" to="1738" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Assessment and analysis of information quality: A multidimensional model and case studies</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Berti-Équille</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Comyn-Wattiau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Cosquer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Kedad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Nugier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Peralta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">S S</forename><surname>Cherfi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Thion-Goasdoué</surname></persName>
+		</author>
+		<idno type="DOI">10.1504/IJIQ.2011.043780</idno>
+		<ptr target="https://doi.org/10.1504/IJIQ.2011.043780" />
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Information Quality</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="300" to="323" />
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Discovery of genuine functional dependencies from relational data with missing values</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Berti-Équille</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Harmouch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Naumann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Novelli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Thirumuruganathan</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3204028.3204032</idno>
+		<ptr target="https://doi.org/10.14778/3204028.3204032" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="page" from="880" to="892" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Accounting for variance in machine learning benchmarks</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Bouthillier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Delaunay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bronzi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Trofimov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Nichyporuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Szeto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Sepah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Raff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Madan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Voleti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">E</forename><surname>Kahou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Michalski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Serdyuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Arbel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Pal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varoquaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Vincent</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2103.03098</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2103.03098" />
+	</analytic>
+	<monogr>
+		<title level="j">MLSys</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Power failure: why small sample size undermines the reliability of neuroscience</title>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">S</forename><surname>Button</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">P A</forename><surname>Ioannidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Mokrysz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">A</forename><surname>Nosek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Flint</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">S J</forename><surname>Robinson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">R</forename><surname>Munafò</surname></persName>
+		</author>
+		<idno type="DOI">10.1038/nrn3475</idno>
+		<ptr target="https://doi.org/10.1038/nrn3475" />
+	</analytic>
+	<monogr>
+		<title level="j">Nature Reviews Neuroscience</title>
+		<imprint>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="365" to="376" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">G</forename><surname>Cormode</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Garofalakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">J</forename><surname>Haas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Jermaine</surname></persName>
+		</author>
+		<idno type="DOI">10.1561/1900000004</idno>
+		<ptr target="https://doi.org/10.1561/1900000004" />
+		<title level="m">Synopses for massive data: Samples, histograms, wavelets, sketches. Foundations and Trends in Databases</title>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page" from="1" to="294" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Weighted random sampling with a reservoir</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">S</forename><surname>Efraimidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">G</forename><surname>Spirakis</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.ipl.2005.11.003</idno>
+		<idno>11.003</idno>
+		<ptr target="https://doi.org/10.1016/j.ipl" />
+	</analytic>
+	<monogr>
+		<title level="j">Information Processing Letters</title>
+		<imprint>
+			<biblScope unit="volume">97</biblScope>
+			<biblScope unit="page" from="181" to="185" />
+			<date type="published" when="2005">2006. 2005</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Data distribution debugging in machine learning pipelines</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Grafberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Groth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Stoyanovich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Schelter</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/s00778-021-00726-w</idno>
+		<ptr target="https://doi.org/10.1007/s00778-021-00726-w" />
+	</analytic>
+	<monogr>
+		<title level="j">VLDB Journal</title>
+		<imprint>
+			<biblScope unit="volume">31</biblScope>
+			<biblScope unit="page" from="1103" to="1126" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Ripple joins for online aggregation</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">J</forename><surname>Haas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">M</forename><surname>Hellerstein</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/304181.304208</idno>
+		<ptr target="https://doi.org/10.1145/304181.304208" />
+		<imprint>
+			<date type="published" when="1999">1999</date>
+			<biblScope unit="page" from="287" to="298" />
+		</imprint>
+		<respStmt>
+			<orgName>SIGMOD</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Quantitative data cleaning for large databases</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">M</forename><surname>Hellerstein</surname></persName>
+		</author>
+		<ptr target="http://db.cs.berkeley.edu/jmh/papers/cleaning-unece.pdf" />
+	</analytic>
+	<monogr>
+		<title level="j">Europe</title>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+			<publisher>UNECE</publisher>
+		</imprint>
+	</monogr>
+	<note type="report_type">Tech. rep.</note>
+	<note>United Nations Economic Commission for</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Online aggregation</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">M</forename><surname>Hellerstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">J</forename><surname>Haas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">J</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/253262.253291</idno>
+		<ptr target="https://doi.org/10.1145/253262.253291" />
+		<imprint>
+			<date type="published" when="1997">1997</date>
+			<biblScope unit="page" from="171" to="182" />
+		</imprint>
+		<respStmt>
+			<orgName>SIGMOD</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">A generalization of sampling without replacement from a finite universe</title>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">G</forename><surname>Horvitz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">J</forename><surname>Thompson</surname></persName>
+		</author>
+		<idno type="DOI">10.1080/01621459.1952.10483446</idno>
+		<ptr target="https://doi.org/10.1080/01621459.1952.10483446" />
+	</analytic>
+	<monogr>
+		<title level="j">Journal of the American Statistical Association</title>
+		<imprint>
+			<biblScope unit="volume">47</biblScope>
+			<biblScope unit="issue">260</biblScope>
+			<biblScope unit="page" from="663" to="685" />
+			<date type="published" when="1952">1952</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Static versus dynamic sampling for data mining</title>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">H</forename><surname>John</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Langley</surname></persName>
+		</author>
+		<ptr target="https://cdn.aaai.org/KDD/1996/KDD96-069.pdf" />
+	</analytic>
+	<monogr>
+		<title level="j">KDD</title>
+		<imprint>
+			<biblScope unit="page" from="367" to="370" />
+			<date type="published" when="1996">1996</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<author>
+			<persName><surname>Kaggle</surname></persName>
+		</author>
+		<ptr target="https://www.kaggle.com/datasets/aiaiaidavid/the-big-dataset-of-ultra-marathon-running/data" />
+		<title level="m">The big dataset of ultra-marathon running</title>
+		<imprint>
+			<date type="published" when="2021-05">2021. May 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Dataperf: Benchmarks for datacentric AI development</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Mazumder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Banbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Karlaš</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">G</forename><surname>Rojas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Diamos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Diamos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Parrish</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">R</forename><surname>Kirk</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2207.10062</idno>
+		<ptr target="https://doi.org/10.48550/arXiv.2207.10062" />
+	</analytic>
+	<monogr>
+		<title level="m">Datasets and Benchmarks Track</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<title level="m" type="main">An Introduction to Duplicate Detection</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Naumann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Herschel</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/978-3-031-01835-0</idno>
+		<ptr target="https://doi.org/10.1007/978-3-031-01835-0" />
+		<imprint>
+			<date type="published" when="2010">2010</date>
+			<publisher>Morgan &amp; Claypool Publishers</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">On the two different aspects of the representative method: The method of stratified sampling and the method of purposive selection</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Neyman</surname></persName>
+		</author>
+		<idno type="DOI">10.2307/2342192</idno>
+		<ptr target="https://doi.org/10.2307/2342192" />
+	</analytic>
+	<monogr>
+		<title level="j">Journal of the Royal Statistical Society</title>
+		<imprint>
+			<biblScope unit="volume">97</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="558" to="625" />
+			<date type="published" when="1934">1934</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">VerdictDB: Universalizing approximate query processing</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mozafari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sorenson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3183713.3196905</idno>
+		<ptr target="https://doi.org/10.1145/3183713.3196905" />
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1461" to="1476" />
+		</imprint>
+		<respStmt>
+			<orgName>SIGMOD</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Advances in exploratory data analysis, visualisation and quality for data centric AI systems</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Guttula</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">S</forename><surname>Mittal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Manwani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Berti-Équille</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Manatkar</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3534678.3542604</idno>
+		<ptr target="https://doi.org/10.1145/3534678.3542604" />
+	</analytic>
+	<monogr>
+		<title level="j">KDD</title>
+		<imprint>
+			<biblScope unit="page" from="4814" to="4815" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Efficient progressive sampling</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Provost</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Jensen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Oates</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/312129.312188</idno>
+		<ptr target="https://doi.org/10.1145/312129.312188" />
+	</analytic>
+	<monogr>
+		<title level="j">KDD</title>
+		<imprint>
+			<biblScope unit="page" from="23" to="32" />
+			<date type="published" when="1999">1999</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Approximate lineage for probabilistic databases</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Suciu</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/1453856.1453943</idno>
+		<ptr target="https://doi.org/10.14778/1453856.1453943" />
+	</analytic>
+	<monogr>
+		<title level="j">PVLDB</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="797" to="808" />
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">HoloClean: Holistic data repairs with probabilistic inference</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Rekatsinas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">F</forename><surname>Ilyas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ré</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3137628.3137631</idno>
+		<ptr target="https://doi.org/10.14778/3137628.3137631" />
+	</analytic>
+	<monogr>
+		<title level="j">VLDB</title>
+		<imprint>
+			<biblScope unit="volume">10</biblScope>
+			<biblScope unit="page" from="1190" to="1201" />
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Automating large-scale data quality verification</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Schelter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Lange</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Schmidt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Celikel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Biessmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Grafberger</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3229863.3229867</idno>
+		<ptr target="https://doi.org/10.14778/3229863.3229867" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="page" from="1781" to="1794" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Adaptive cluster sampling</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">K</forename><surname>Thompson</surname></persName>
+		</author>
+		<idno type="DOI">10.1080/01621459.1990.10474975</idno>
+		<ptr target="https://doi.org/10.1080/01621459.1990.10474975" />
+	</analytic>
+	<monogr>
+		<title level="j">Journal of the American Statistical Association</title>
+		<imprint>
+			<biblScope unit="volume">85</biblScope>
+			<biblScope unit="issue">412</biblScope>
+			<biblScope unit="page" from="1050" to="1059" />
+			<date type="published" when="1990">1990</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">A macroscope in the redwoods</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Tolle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Polastre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Szewczyk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Culler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Turner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Tu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Burgess</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Dawson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Buonadonna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Gay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Hong</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/1098918.1098925</idno>
+		<ptr target="http://db.csail.mit.edu/labdata/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proc. 3rd ACM Conference on Embedded Networked Sensor Systems (SenSys)</title>
+		<meeting>3rd ACM Conference on Embedded Networked Sensor Systems (SenSys)</meeting>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+		</imprint>
+		<respStmt>
+			<orgName>Intel Berkeley Research Lab dataset</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Random sampling with a reservoir</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">S</forename><surname>Vitter</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3147.3165</idno>
+		<ptr target="https://doi.org/10.1145/3147.3165" />
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Mathematical Software</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="37" to="57" />
+			<date type="published" when="1985">1985</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Data collection and quality challenges in deep learning: A data-centric AI perspective</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">E</forename><surname>Whang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Roh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">G</forename><surname>Lee</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/s00778-022-00775-9</idno>
+		<ptr target="https://doi.org/10.1007/s00778-022-00775-9" />
+	</analytic>
+	<monogr>
+		<title level="j">VLDB Journal</title>
+		<imprint>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="791" to="813" />
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<title level="m" type="main">Statistics: An Introductory Analysis. Harper and Row</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yamane</surname></persName>
+		</author>
+		<ptr target="https://openlibrary.org/isbn/9780060473136" />
+		<imprint>
+			<date type="published" when="1967">1967</date>
+			<pubPlace>New York, 2nd edn</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Datacentric artificial intelligence: A survey</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><forename type="middle">P</forename><surname>Bhat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">H</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Hu</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3711118</idno>
+		<ptr target="https://doi.org/10.1145/3711118" />
+	</analytic>
+	<monogr>
+		<title level="j">ACM Computing Surveys</title>
+		<imprint>
+			<biblScope unit="volume">57</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Efficient approximate query processing with block sampling</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhu</surname></persName>
+		</author>
+		<ptr target="https://www.vldb.org/cidrdb/papers/2025/p3-zhu.pdf" />
+	</analytic>
+	<monogr>
+		<title level="m">Conference on Innovative Data Systems Research (CIDR) (2025)</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

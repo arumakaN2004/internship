@@ -1,0 +1,902 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Deep Learning Models in Speech Recognition: Measuring GPU Energy Consumption, Impact of Noise and Model Quantization for Edge Deployment</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><roleName>PhD</roleName><forename type="first">Aditya</forename><surname>Chakravarty</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Texas A&amp;M University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Deep Learning Models in Speech Recognition: Measuring GPU Energy Consumption, Impact of Noise and Model Quantization for Edge Deployment</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">3A84C438201D60DF4EDCA52AD24E07C3</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T10:35+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Recent transformer-based ASR models have achieved word-error rates (WER) below 4%, surpassing human annotator accuracy, yet they demand extensive server resources, contributing to significant carbon footprints. The traditional server-based architecture of ASR also presents privacy concerns, alongside reliability and latency issues due to network dependencies. In contrast, on-device (edge) ASR enhances privacy, boosts performance, and promotes sustainability by effectively balancing energy use and accuracy for specific applications. This study examines the effects of quantization, memory demands, and energy consumption on the performance of various ASR model inference on the NVIDIA Jetson Orin Nano. By analyzing WER and transcription speed across models using FP32, FP16, and INT8 quantization on clean and noisy datasets, we highlight the crucial trade-offs between accuracy, speeds, quantization, energy efficiency, and memory needs. We found that changing precision from fp32 to fp16 halves the energy consumption for audio transcription across different models, with minimal performance degradation. A larger model size and number of parameters neither guarantees better resilience to noise, nor predicts the energy consumption for a given transcription load. These, along with several other findings offer novel insights for optimizing ASR systems within energy-and memory-limited environments, crucial for the development of efficient on-device ASR solutions. The code and input data needed to reproduce the results in this article are open sourced are available on [<ref type="url" target="https://github.com/zzadiues3338/ASR-energy-jetson">https://github.com/zzadiues3338/ASR-energy-jetson</ref>].</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Introduction</head><p>Automatic Speech Recognition (ASR) transforms spoken language into written text. This technology has various applications such as dictation, accessibility features, hearable devices, voice-controlled assistants, and augmented/virtual reality environments. The field has seen significant advancements recently due to the adoption of deep learning methodologies for training and inferencing <ref type="bibr" target="#b12">[Hinton et al., 2012]</ref>. Typically, cutting-edge ASR models operate on cloud-based frameworks where audio data from users is transmitted to servers for processing, with the results then sent back to the user. This setup, however, raises concerns about privacy and security of sensitive audio data and suffers from potential issues related to network dependency, such as latency and reliability.</p><p>Generally, the focus in machine learning is on maximizing accuracy to achieve top results. However, research in GreenAI <ref type="bibr" target="#b18">[Schwartz et al., 2020]</ref> indicates that beyond a certain point, minor accuracy enhancements (measured in Word Error Rate, or WER) lead to a disproportionately high increase in energy consumption for training and inference. The environmental impact of these technologies could exacerbate the global energy crisis as the use of deep learning in AI applications becomes more widespread <ref type="bibr">[Cao et al., 2020</ref><ref type="bibr" target="#b19">and, Strubell et al., 2020]</ref>. For ASR specifically, a more balanced approach might involve selecting models based on their energy consumption, accuracy, and overall performance. For instance, in on-device dictation apps, occasional minor errors might be acceptable if the application allows users to correct them through a keyboard or other input methods. While a lower WER generally enhances user experience, prioritizing a slightly higher WER that conserves battery life could be a wiser choice, supplemented by other user interface solutions to meet application needs. This paper explores these trade-offs in energy and accuracy for ASR processing at the edge, where it inherently safeguards user privacy and improves reliability by eliminating the need for internet connectivity. On-device ASR not only enhances data security and performance but also proves more energy-efficient. Unlike cloud processing that requires streaming audio to a server, on-device processing saves the energy costs associated with Wi-Fi/LTE connections, data transmission <ref type="bibr">[Wu et al., 2019]</ref>, and server computations, which are more energy-intensive due to the infrastructure of data centers.</p><p>Previous research has explored on-device ASR capabilities using models like on other platforms like the Raspberry Pi <ref type="bibr" target="#b8">[Gondi et al., 2021]</ref> DeepSpeech <ref type="bibr" target="#b11">[Hannun et al., 2014]</ref>, and Wav2Letter <ref type="bibr" target="#b17">[Pratap et al., 2019]</ref>. The goal of this study is to quantify the trade-offs between accuracy, energy, and performance for ASR using a typical transformer-based model on edge devices. To the best of the author's knowledge, this is the first study to evaluate ASR inference on edge GPU devices in terms of efficiency and performance. The NVIDIA Jetson Orin Nano was chosen for this project because it features a dedicated graphics processing unit (GPU), which is essential for efficiently processing deep learning tasks directly on the device. The Orin Nano strikes an optimal balance between power and compactness, making it ideally suited for edge AI applications. Its lightweight design allows for seamless integration into smaller devices, while still providing the computational capabilities necessary to handle complex AI loads without reliance on cloud computing resources. This makes the Jetson Orin Nano an excellent choice for developing energy-efficient, high-performance AI applications at the edge. The main contributions of this paper are outlined as follows:</p><p>• Benchmarking ASR Models on GPU: We evaluate several leading ASR models by analyzing their Word Error Rate (WER) and power consumption on GPU-enabled devices.</p><p>• Impact of Noise on WER: An assessment is conducted to understand how ambient noise in the dataset influences the accuracy (WER) of these models.</p><p>• Comprehensive Performance Evaluation: A detailed analysis is provided that considers the effects of model size, quantization type, and the impact of noise and model type on key performance metrics such as processing time, WER, and power usage.</p><p>• Optimal Configurations for Edge Deployment: Our findings aim to identify the most efficient and effective configurations for deploying ASR technologies in environments where power consumption is a critical concern.</p><p>The rest of the paper is structured as follows: In the background section we discuss high-level working of ASR and the models used in this study. In the experimental setup, we go through the steps for preparing the model and experimental setting up for model inferencing and energy consumption measurements. In the results section we cover the impact of quantization, noise in audio signal, and their interplay with model performance. Finally, we conclude with a summary and outlook.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Automatic Speech Recognition</head><p>ASR, or Automatic Speech Recognition, involves transforming audio signals into text. Fundamentally, ASR employs an acoustic model, a pronunciation model, and a language model to transcribe raw audio into text. With the advent of deep learning (DL) systems components of ASR have been enhanced using architectures like CNNs <ref type="bibr" target="#b10">[Gu et al., 2018]</ref> and RNNs <ref type="bibr">[Graves, 2012]</ref>. This led to the development of end-to-end and sequence-to-sequence models that streamline both the training and deployment of ASR systems. The most effective end-to-end systems utilize techniques such as connectionist temporal classification (CTC) <ref type="bibr">[Graves et al., 2016]</ref>, recurrent neural network transducers, and attention-based encoder-decoder frameworks <ref type="bibr">[Bahdanau et al., 2017]</ref>. The transformer, initially developed for machine translation <ref type="bibr" target="#b20">[Vaswani, et al., 2017]</ref>, has been adapted for ASR to handle audio inputs rather than text <ref type="bibr" target="#b1">[Baevski et al., 2020]</ref>. Optimized Attention architectures have recently been shown to improve the power efficiency of ASR models <ref type="bibr" target="#b14">(Li et al., 2023)</ref>.</p><p>ASR is demanding in terms of CPU/GPU compute resources and memory usage. Key considerations for implementing ASR on edge devices include CPU/GPU capacity, memory, storage, energy/battery life, and thermal management, especially for mobile or wearable technology. Challenges include fewer model updates compared to cloud-based systems, which allow for continuous enhancements and quick fixes, a lack of real-time data for ongoing model refinement, and insufficient metadata for debugging <ref type="bibr" target="#b21">[Véstias et al. 2019]</ref>. Despite these issues, the advantages of on-device processing, such as enhanced privacy, reliability, and energy efficiency, outweigh these challenges and must be addressed by the edge AI community.</p><p>The tests performed for this study used the following models: whisperx <ref type="bibr" target="#b3">(Bain et al., 2023)</ref>, distilwhisper <ref type="bibr" target="#b6">(Gandhi et al., 2023)</ref>, speechT5 <ref type="bibr" target="#b0">(Ao et al., 2022)</ref>, wav2vec2 <ref type="bibr" target="#b1">(Baevski et al., 2020)</ref>, HuBERT <ref type="bibr" target="#b13">(Hsu et al., 2021)</ref>, WavLM <ref type="bibr">(Chen et al., 2023)</ref>. UniSpeech <ref type="bibr" target="#b22">(Wang et al., 2021)</ref> and SpeechLM <ref type="bibr" target="#b23">(Zhang et al., 2022)</ref>. Table <ref type="table" target="#tab_0">1</ref> provides a summary of the models used in this study. Data 70 audio tracks in .flac format from a subdirectory from the LibriSpeech <ref type="bibr" target="#b16">(Panayotov et al., 2015)</ref> open database (<ref type="url" target="https://openslr.org/">https://openslr.org/</ref>) were used as inputs for the text transcription. The audio frequency is 16 kHz, has very high signal quality i.e., high signal to noise ratio and audio duration varies between 3 seconds to 5 seconds.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Noise addition to clean audio data</head><p>In the experimental setup, each audio track was subjected to a noise corruption process to simulate real-world audio degradation. Gaussian white noise was synthetically generated with a zero mean (μ=0) and unit standard deviation (σ=1). The noise was sampled to match the discrete length of the audio track's sample array, ensuring synchronous additive noise overlay. After its generation, the noise amplitude was attenuated by 10 decibels to temper its influence on the underlying signal. The attenuated noise was then algebraically added to the original audio track to produce a noisy version (Figure <ref type="figure" target="#fig_0">2</ref>). This mixture was achieved using an overlay process that maintains the original audio track's temporal dynamics while introducing the stochastic characteristics of the white noise, thereby creating a composite signal that mirrors potential reallife audio signal corruption encountered in noisy environments. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>GPU Device and Experimental Setup</head><p>The GPU device is interfaced through wireless keyboard and mouse, and the graphical user interface is done through the JetPack 5.1 OS that is installed on the Orin Nano (Figure <ref type="figure" target="#fig_1">3</ref>). The deep learning code (Github link for the code provided) is run using Docker container due to overcome managing the complex library dependencies on the JetPack OS. Model inference is performed using a combination of the jetson-containers (<ref type="url" target="https://github.com/dusty-nv/jetson-containers">https://github.com/dusty-nv/jetson- containers</ref>) and the Huggingface framework. Detailed information about power consumption was extracted using the 'tegrastats' utility, which is inbuilt in the OS. Establishing baseline values for RAM and power consumption is imperative to determine the precise allocation of resources for deep learning tasks.</p><p>Baseline measurements of RAM and power were ascertained by running tegrastats for one minute during a period of inactivity on the Jetson device. This procedure resulted in baseline figures of 515 mW for CPU and GPU power combined, along with a RAM usage of 2273 MB. This baseline load originates from the Linux GUI and system idle processes. These baseline values were then subtracted from the total power and RAM consumption recorded during deep learning tasks to calculate the specific resources allocated to those processes. Each run of inference generated a log file detailing memory usage, model performance, and energy consumption, and the aggregation of these log files formed the basis of the raw data collected for subsequent evaluation.  The ASR model inference output is a .txt file, each corresponding to a single .flac audio input file. The output text and input text undergo a 'normalization' step wherein punctuation marks, special characters and any capitalization are removed. This step is done to ensure consistency between the characters in prediction and ground truth datasets. The metric used to evaluate transcription quality is word error rate. Word error rate (WER) is a metric that measures how accurately an automatic speech recognition (ASR) system performs. It's calculated by comparing the number of errors in the transcription text produced by an ASR system to a human transcription. The formula for calculating WER is:</p><formula xml:id="formula_0">WER = (S+D+N)/N</formula><p>where S: number of substitutions, D: number of deletions, N: number of insertions. The second metric that is calculated is to gauge the inference time of models and is termed Real time transcription factor (RTF) -defined as the time taken of inference divided by the duration of the audio. For both metrics, a lower value implies better performance. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Results and discussion</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Impact of noise audio on ASR Model Performance</head><p>The performance of various Automatic Speech Recognition (ASR) models in handling noise reveals a complex relationship between model architecture, memory usage, parameter count, and energy efficiency (Table <ref type="table" target="#tab_2">3</ref>). The Word Error Rate (WER) under noisy conditions acts as a pivotal indicator of model robustness, with its increase from clean to noisy conditions highlighting the susceptibility of each model to auditory interference. Larger models, such as whisperx-medium with 769 million parameters, and distil-whisper-large-v2 with 756 million parameters, demonstrate lower WERs in noisy environments (14.25 and 12.3, respectively), indicating that a higher number of parameters can potentially confer noise resilience (Figure <ref type="figure" target="#fig_2">4</ref>). However, this comes at the cost of increased memory usage and energy consumption, as seen with whisperx-medium which uses 5260 MB of RAM and 1471 J of energy, suggesting a trade-off between noise robustness and computational resources. In contrast, HuBERT-large, despite having a moderate parameter count of 315 million, exhibits exceptional noise resilience (WER increasing from 2.39 to 10.66) with a relatively lower energy requirement (47 J). This suggests that parameter count alone does not dictate noise resilience and that model architecture plays a significant role.</p><p>On the other end of the spectrum, models with fewer parameters such as Distil-whisper-small (166 million parameters) and wav2vec2-large (315 million parameters) show a notable increase in WER when dealing with noise, indicating less robustness to acoustic disturbances. The Distilwhisper-small model, for instance, has a WER increase from 3.37 to 17.08, and while it consumes less RAM (2933 MB) and energy (251 J), its effectiveness in a noisy environment is compromised (Figure <ref type="figure" target="#fig_2">4</ref>). It's noteworthy that memory usage does not consistently predict noise resilience, as wavLM-base with 3397 MB RAM usage underperforms in noisy conditions (WER of 63.87) compared to other models with similar or even higher memory demands.</p><p>In summary, the data reflects that while there is a tendency for models with larger parameter counts and higher energy consumption to maintain lower WERs in noisy conditions, this is not a universal rule. Models like HuBERT-large defy this trend by offering a balance between noise resilience, energy efficiency, and RAM usage. These insights underscore the necessity for a holistic approach to model selection for edge GPU deployment, considering not only the acoustic performance in diverse environments but also the operational constraints of power and memory.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Impact of model quantization on energy consumption</head><p>The influence of quantization on energy consumption in ASR models is markedly apparent when comparing the whisperx series across different data types (Figure <ref type="figure" target="#fig_3">5</ref>). Quantization refers to the process of constraining an input from a large set to output in a smaller set, typically in the context of reducing the precision of the model weights <ref type="bibr" target="#b7">[Gholami et al., 2021]</ref>. In the case of whisperx-tiny with 39 million parameters, quantizing from float32 to float16 reduced energy consumption by ~50 %, from 126 to 67 joules, a significant reduction that highlights the potential of lower-precision computations in energy savings. The whisperx medium model returned out of memory error in the fp32 precision mode. Further quantization to int8 only marginally increased energy use to 96 joules, still below that of the float32 implementation, suggesting a beneficial trade-off between energy efficiency and precision reduction. For whisperx-small and whisperx-base models with 244 and 74 million parameters respectively, we observe a similar pattern. The whisperx-small model saw a near halving in energy usage when quantized from float32 (1003 joules) to float16 (515 joules), with only a slight increase to 530 joules for the int8 version. Whisperx-base model's energy consumption also dropped from 336 joules in float32 to 155 joules in float16, and a minimal uptick to 169 joules for int8.</p><p>The whisperx-medium model, having the highest parameter count of 769 million, demonstrates the impact of quantization on larger models. With quantization from float16 to int8, energy consumption decreased from 1471 joules to 1420 joules. Although this reduction is less pronounced than in models with fewer parameters, it underscores the significance of quantization in optimizing energy efficiency across various model sizes. The consistent pattern across all models suggests that adopting lower precision data types through quantization can offer substantial energy savings, which is crucial for energy-constrained environments such as edge computing (Table <ref type="table" target="#tab_3">4</ref>). Notably, the reduction in energy consumption does not strictly correlate with a decrease in model size on disk, indicating that energy savings from quantization stem from reduced computational complexity rather than merely storage size. These findings are integral to the deployment strategies of ASR models, especially in applications where energy efficiency is paramount. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Assessing impact of model quantization on WER in clean and noisy audio</head><p>Quantization's impact on WER degradation as audio transitions from clean to noisy is nuanced across the models tested (Figure <ref type="figure" target="#fig_4">6</ref>). Notably, whisperx-tiny maintains identical WER in clean audio across float32 and float16 quantization but exhibits a slight increase with int8, hinting at a potential threshold in precision reduction that affects noise robustness. In larger models, such as whisperx-small and whisperx-base, the trend is less straightforward. For example, whisperx-small shows an unexpected dip in WER with int8 quantization in noisy audio, which may suggest a model-specific interaction between quantization and noise handling capabilities. The whisperx medium model returned out of memory error in the fp32 precision mode. Whisperx-medium presents a minimal increase in WER when moving from clean to noisy audio with int8 compared to float16, implying that the effect of quantization on noise performance may become less pronounced with increased model complexity. The slight uptick in WER with more aggressive quantization does not appear to be strictly tied to either disk size or memory usage, suggesting that the inherent noise processing ability of each model's architecture plays a more significant role in WER resilience amidst quantization levels. Considering the combined results of power consumption and WER, it's evident that using fp16 over fp32 precision leads to significant drop in energy consumption with negligible performance degradation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Impact of model quantization on model inference speed and memory usage</head><p>The Real-Time Factor (RTF) reflects the speed of ASR models during transcription, with quantization type emerging as a significant factor influencing this metric (Figure <ref type="figure" target="#fig_5">7</ref>, left). For whisperx-tiny, quantization from float32 to int8 results in a lower RTF, suggesting faster processing times and improved efficiency. This reduction in RTF is also observed in whisperxsmall when moving from float32 to float16, although the switch to int8 does not yield further RTF improvement, indicating a possible optimal point of computational balance between float16 and int8 for this model. The whisperx medium model returned out of memory error in the fp32 precision mode. The whisperx-base shows a minimal difference in RTF between float16 and int8, implying a negligible impact of aggressive quantization on real-time performance for this model size. Moreover, the whisperx-medium model maintains a relatively high RTF even after quantization, which might be attributed to its larger size and higher RAM usage. Quantization leads to a consistent reduction in memory requirements (Figure <ref type="figure" target="#fig_5">7</ref>, right). For the whisperx-tiny model, quantization to float16 and int8 decreases memory usage from 4273 MB to 4028 MB and 3944 MB, respectively, demonstrating how lower precision formats can conserve memory resources. This pattern is consistent across the models-these results illustrate that memory usage declines with model quantization without necessarily affecting the size on disk proportionally.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Summary and conclusion</head><p>The interplay between Word Error Rate (WER), energy consumption, inference time, and memory usage present a multidimensional perspective on the performance of speech recognition models (Figure <ref type="figure" target="#fig_6">8</ref>). Lower WER indicates better performance in clean audio, but this often correlates with higher energy usage and longer inference times, as seen with the whisperxmedium model. This model, while yielding a low WER of 3.7, consumes the most energy and has the longest inference time, emphasizing a trade-off between accuracy and efficiency.</p><p>Conversely, models like HuBERT-large achieve the lowest WER of 2.39 with much less energy and in a shorter time, showing that high efficiency and strong performance are achievable together. Memory usage does not show a direct correlation with WER, as models with both high and low memory footprints can achieve low WERs. The challenge lies in balancing these aspects; models must be optimized not just for accuracy but for operational efficiency, especially for applications where resources are constrained. This balance is crucial for the practical deployment of ASR models in real-world edge devices. The robustness of speech recognition models in the presence of noise significantly affects their practical utility, as indicated by the Noisy WER values (Figure <ref type="figure" target="#fig_7">9</ref>). The whisperx-medium model shows remarkable resilience with its WER increasing to 14.25 in noisy environments, yet it demands substantial energy and has a high inference time, which could be a limitation for real-time applications. On the other hand, models like HuBERT-large not only maintain a low WER in clean conditions but also exhibit strong noise resistance, with a WER of 10.66 and lower energy consumption, positioning it as an optimal choice for efficiency and reliability.</p><p>However, models such as wavLM-base and unispeech struggle with noise, showing a significant spike in WER, despite lower energy usage and quicker inference times. This suggests that while some models are energy and time efficient, their performance under noisy conditions might render them unsuitable for environments where noise is unavoidable. Memory usage, once again, does not predict noise resilience, as models with both higher and lower memory usage show varying levels of noise WER. Considering the combined results of power consumption and WER, it's evident that using fp16 over fp32 precision leads to significant drop in energy consumption with negligible performance degradation.</p><p>This comparative analysis underscores the delicate balance between accuracy, energy consumption, inference speed, and memory usage in the deployment of speech recognition models on edge GPUs, especially under noisy conditions. The observations show that no single model excels in all areas (although, the HuBERT-large model comes quite close). Thus, the choice of model for deployment will depend heavily on the specific constraints and requirements of the use case. The ideal model would offer a blend of low WER in noisy conditions, reasonable energy consumption, and fast inference times.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 :</head><label>2</label><figDesc>Figure2: Two examples of the input audio waveforms from the Librispeech audio corpus. Input to the models is a .flac file and output is txt file containing the transcripted text. In the examples shown, the clean audio sample (blue) is superimposed on the same audio with added Gaussian white noise (red). Duration of input files lie between 3 to 5 seconds.</figDesc><graphic coords="5,72.00,72.00,468.25,364.95" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: The NVIDIA Jetson Orin Nano board is housed inside a stainless-steel case. At the back are the power inlet, ethernet port, HDMI port and USB slots. The maximum power is 15 W, and the board is cooled by a fan assembly.</figDesc><graphic coords="6,150.73,223.85,310.55,249.49" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Impact of noisy audio input on the word error rate for tested models.</figDesc><graphic coords="8,72.00,72.00,461.60,256.50" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Impact of quantization on the energy consumption of whisperx models.</figDesc><graphic coords="9,162.45,367.72,287.08,198.90" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Impact of model quantization on word error rate (WER) for clean (left) and noisy audio (right) in whisperx models.</figDesc><graphic coords="11,72.00,72.00,492.06,167.60" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: Impact of quantization on real time transcription factor, RTF (left) and the RAM usage (right) for whisperx models.</figDesc><graphic coords="12,72.00,72.00,472.75,166.79" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 8 :</head><label>8</label><figDesc>Figure 8: Scatterplot of word error rate and energy consumption for clean audio.</figDesc><graphic coords="13,72.00,72.00,468.00,364.80" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 9 :</head><label>9</label><figDesc>Figure 9: Scatterplot of word error rate and energy consumption for noisy audio.</figDesc><graphic coords="14,72.00,72.00,468.00,369.65" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Summary of ASR models used in the study.</figDesc><table><row><cell>Model name</cell><cell cols="2">Params, M Size on disk, MB</cell><cell>Compute Type</cell></row><row><cell>whisperx-tiny</cell><cell>39</cell><cell>151</cell><cell>float32</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>NVIDIA Jetson Orin Nano technical specifications</figDesc><table><row><cell>GPU</cell><cell>NVIDIA Ampere architecture with 1024 CUDA cores and 32 tensor cores</cell></row><row><cell>CPU</cell><cell>6-core Arm® Cortex®-A78AE v8.2 64-bit CPU 1.5MB L2 + 4MB L3</cell></row><row><cell cols="2">Memory 8GB 128-bit LPDDR5 68GB/s</cell></row><row><cell>Power</cell><cell>7W -15W</cell></row><row><cell cols="2">Dimensions 100mm x 79mm x 21mm</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Energy use and inference time for fp16 precision, clean audio (duration: 328 seconds)</figDesc><table><row><cell>Model Name</cell><cell cols="6">Param, M Size, MB Time, s RAM, MB Energy, J WER</cell></row><row><cell>whisperx-tiny</cell><cell>39</cell><cell>151</cell><cell>64.3</cell><cell>4028</cell><cell>67</cell><cell>8.92</cell></row><row><cell>whisperx-small</cell><cell>244</cell><cell>967</cell><cell>151.7</cell><cell>4450</cell><cell>515</cell><cell>5.01</cell></row><row><cell>whisperx-base</cell><cell>74</cell><cell>290</cell><cell>78.0</cell><cell>4029</cell><cell>155</cell><cell>7.4</cell></row><row><cell>whisperx-med</cell><cell>769</cell><cell>1492</cell><cell>343.7</cell><cell>5260</cell><cell>1471</cell><cell>3.7</cell></row><row><cell>DW-large-v2</cell><cell>756</cell><cell>1510</cell><cell>154.4</cell><cell>4260</cell><cell>825</cell><cell>3.92</cell></row><row><cell>DW-medium</cell><cell>394</cell><cell>790</cell><cell>101.7</cell><cell>3417</cell><cell>468</cell><cell>4.03</cell></row><row><cell>DW-small</cell><cell>166</cell><cell>332</cell><cell>62.2</cell><cell>2933</cell><cell>251</cell><cell>3.37</cell></row><row><cell>Hubert-large</cell><cell>315</cell><cell>1260</cell><cell>30.5</cell><cell>4131</cell><cell>47</cell><cell>2.39</cell></row><row><cell>wavLM-base</cell><cell>94</cell><cell>378</cell><cell>21.9</cell><cell>3397</cell><cell>25</cell><cell>12.62</cell></row><row><cell>unispeech</cell><cell>315</cell><cell>1270</cell><cell>27.4</cell><cell>4123</cell><cell>45</cell><cell>35.8</cell></row><row><cell>speecht5_asr</cell><cell>154</cell><cell>606</cell><cell>124.9</cell><cell>3616</cell><cell>168</cell><cell>11.86</cell></row><row><cell>wav2vec2-lg</cell><cell>315</cell><cell>1270</cell><cell>26.0</cell><cell>3995</cell><cell>37</cell><cell>4.13</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 :</head><label>4</label><figDesc>WER, Energy consumption and RAM usage for whisperx quantized models</figDesc><table><row><cell>Model</cell><cell cols="3">Precision Time, s Mem MB</cell><cell>Energy J</cell><cell>WER</cell><cell>WER-noisy</cell></row><row><cell>whisperx-tiny</cell><cell>float32</cell><cell>72.3</cell><cell>4273</cell><cell>126</cell><cell>8.92</cell><cell>40.04</cell></row><row><cell>whisperx-tiny</cell><cell>float16</cell><cell>64.3</cell><cell>4028</cell><cell>67</cell><cell>8.92</cell><cell>40.04</cell></row><row><cell>whisperx-tiny</cell><cell>int8</cell><cell>60.5</cell><cell>3944</cell><cell>96</cell><cell>8.92</cell><cell>41.57</cell></row><row><cell>whisperx-small</cell><cell>float32</cell><cell>218.4</cell><cell>4892</cell><cell>1003</cell><cell>5.01</cell><cell>18.61</cell></row><row><cell>whisperx-small</cell><cell>float16</cell><cell>151.7</cell><cell>4450</cell><cell>515</cell><cell>5.01</cell><cell>18.82</cell></row><row><cell>whisperx-small</cell><cell>int8</cell><cell>155.3</cell><cell>4078</cell><cell>530</cell><cell>5.22</cell><cell>17.85</cell></row><row><cell>whisperx-base</cell><cell>float32</cell><cell>97.8</cell><cell>4296</cell><cell>336</cell><cell>7.4</cell><cell>28.94</cell></row><row><cell>whisperx-base</cell><cell>float16</cell><cell>78.0</cell><cell>4029</cell><cell>155</cell><cell>7.4</cell><cell>28.84</cell></row><row><cell>whisperx-base</cell><cell>int8</cell><cell>80.1</cell><cell>3908</cell><cell>169</cell><cell>7.83</cell><cell>30.69</cell></row><row><cell cols="2">whisperx-medium float16</cell><cell>343.7</cell><cell>5260</cell><cell>1471</cell><cell>3.7</cell><cell>14.25</cell></row><row><cell cols="2">whisperx-medium int8</cell><cell>339.0</cell><cell>4651</cell><cell>1420</cell><cell>3.92</cell><cell>13.82</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Ko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Wei</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2022.acl-long.393</idno>
+		<ptr target="https://doi.org/10.18653/v1/2022.acl-long.393" />
+		<title level="m">SpeechT5: Unified-Modal Encoder-Decoder Pre-Training for Spoken Language Processing. Proceedings of the Annual Meeting of the Association for Computational Linguistics</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="5723" to="5738" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">wav2vec 2.0: A framework for selfsupervised learning of speech representations</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Baevski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mohamed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Auli</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2020-12">2020. 2020-December (Figure 1</date>
+			<biblScope unit="page" from="1" to="19" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Neural Machine Translation by Jointly Learning to Align and Translate</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Bahdanau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bengio</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1409.0473</idno>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">WhisperX: Time-Accurate Speech Transcription of Long-Form Audio</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Huh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Zisserman</surname></persName>
+		</author>
+		<idno type="DOI">10.21437/Interspeech.2023-78</idno>
+		<ptr target="https://doi.org/10.21437/Interspeech.2023-78" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Annual Conference of the International Speech Communication Association, INTERSPEECH, 2023-August</title>
+		<meeting>the Annual Conference of the International Speech Communication Association, INTERSPEECH, 2023-August</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="4489" to="4493" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Interpretable Energy Prediction for Transformers</title>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">K</forename><surname>Lal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Trivedi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Balasubramanian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Balasubramanian</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Irene</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACL/IJCNLP, Virtual Event</title>
+		<meeting>the ACL/IJCNLP, Virtual Event</meeting>
+		<imprint>
+			<date type="published" when="2021-08">August 2021</date>
+			<biblScope unit="page" from="1" to="6" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">WavLM: Large-Scale Self-Supervised Pre-Training for Full Stack Speech Processing</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kanda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yoshioka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Wei</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/JSTSP.2022.3188113</idno>
+		<ptr target="https://doi.org/10.1109/JSTSP.2022.3188113" />
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Journal on Selected Topics in Signal Processing</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page" from="1505" to="1518" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Distil-Whisper: Robust Knowledge Distillation via Large-Scale Pseudo Labelling. 1-30</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gandhi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Von Platen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">M</forename><surname>Rush</surname></persName>
+		</author>
+		<ptr target="http://arxiv.org/abs/2311.00430" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gholami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">W</forename><surname>Mahoney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Keutzer</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2103.13630" />
+		<title level="m">A Survey of Quantization Methods for Efficient Neural Network Inference</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Performance and efficiency evaluation of ASR inference on the edge</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gondi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Pratap</surname></persName>
+		</author>
+		<idno type="DOI">10.3390/su132212392</idno>
+		<ptr target="https://doi.org/10.3390/su132212392" />
+	</analytic>
+	<monogr>
+		<title level="j">Sustainability</title>
+		<imprint>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="issue">22</biblScope>
+			<biblScope unit="page" from="1" to="15" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Graves</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1211.3711</idno>
+		<title level="m">Sequence Transduction with Recurrent Neural Networks. arXiv 2012</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Recent advances in convolutional neural networks</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kuen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Shahroudy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Shuai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Cai</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Pattern Recognit</title>
+		<imprint>
+			<biblScope unit="volume">77</biblScope>
+			<biblScope unit="page" from="354" to="377" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">Y</forename><surname>Hannun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Case</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Casper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Catanzaro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">F</forename><surname>Diamos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Elsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">J</forename><surname>Prenger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Satheesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sengupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Coates</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1412.5567</idno>
+		<title level="m">Deep Speech: Scaling up end-to-end speech recognition</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Deep Neural Networks for Acoustic Modeling in Speech Recognition: The Shared Views of Four Research Groups</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">E</forename><surname>Dahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">R</forename><surname>Mohamed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Jaitly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Senior</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Vanhoucke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">N</forename><surname>Sainath</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Signal Process. Mag</title>
+		<imprint>
+			<biblScope unit="volume">29</biblScope>
+			<biblScope unit="page" from="82" to="97" />
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">HuBERT: Self-Supervised Speech Representation Learning by Masked Prediction of Hidden Units</title>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">N</forename><surname>Hsu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Bolte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">H H</forename><surname>Tsai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lakhotia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Salakhutdinov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mohamed</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TASLP.2021.3122291</idno>
+		<ptr target="https://doi.org/10.1109/TASLP.2021.3122291" />
+	</analytic>
+	<monogr>
+		<title level="j">IEEE/ACM Transactions on Audio Speech and Language Processing</title>
+		<imprint>
+			<biblScope unit="volume">29</biblScope>
+			<biblScope unit="page" from="3451" to="3460" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shangguan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">N</forename><surname>Iandola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Chandra</surname></persName>
+		</author>
+		<ptr target="http://arxiv.org/abs/2309.07988" />
+		<title level="m">Folding Attention: Memory and Power Optimization for On-Device Transformer-based Streaming Speech Recognition</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shangguan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Chandra</surname></persName>
+		</author>
+		<ptr target="http://arxiv.org/abs/2402.13076" />
+		<title level="m">Not All Weights Are Created Equal: Enhancing Energy Efficiency in On-Device Streaming Speech Recognition</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Librispeech: An ASR corpus based on public domain audio books</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Panayotov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Povey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Khudanpur</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICASSP.2015.7178964</idno>
+		<ptr target="https://doi.org/10.1109/ICASSP.2015.7178964" />
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Conference on Acoustics, Speech and Signal Processing -Proceedings, 2015-August</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="5206" to="5210" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Wav2Letter++: A Fast Open-source Speech Recognition System</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Pratap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hannun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kahn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Synnaeve</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Liptchinsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Collobert</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ICASSP 2019-2019 IEEE International Conference on Acoustics, Speech and Signal Processing</title>
+		<meeting>the ICASSP 2019-2019 IEEE International Conference on Acoustics, Speech and Signal Processing<address><addrLine>Brighton, UK</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2019-05-17">12-17 May 2019</date>
+			<biblScope unit="page" from="6460" to="6464" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title/>
+		<author>
+			<persName><forename type="first">R</forename><surname>Schwartz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dodge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Etzioni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">I</forename><surname>Green</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Commun. ACM</title>
+		<imprint>
+			<biblScope unit="volume">63</biblScope>
+			<biblScope unit="page" from="54" to="63" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Energy and Policy Considerations for Modern Deep Learning Research</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Strubell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ganesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mccallum</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. AAAI Conf</title>
+		<meeting>AAAI Conf</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="13693" to="13696" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Attention is All you Need</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">U</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Polosukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Luxburg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><forename type="middle">V</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wallach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems; Guyon</title>
+		<editor>
+			<persName><forename type="first">R</forename><surname>Fergus</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">S</forename><surname>Vishwanathan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">R</forename><surname>Garnett</surname></persName>
+		</editor>
+		<meeting><address><addrLine>NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Curran Associates, Inc.: Red Hook</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">P</forename><surname>Véstias</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Survey of Convolutional Neural Networks on Edge with Reconfigurable Computing</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page">154</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">UniSpeech: Unified Speech Representation Learning with Labeled and Unlabeled Data</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kumatani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Huang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of Machine Learning Research</title>
+		<meeting>Machine Learning Research</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">139</biblScope>
+			<biblScope unit="page" from="10937" to="10947" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Gong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Wei</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TASLP.2024.3379877</idno>
+		<ptr target="https://doi.org/10.1109/TASLP.2024.3379877" />
+		<title level="m">SpeechLM: Enhanced Speech Pre-Training with Unpaired Textual Data</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

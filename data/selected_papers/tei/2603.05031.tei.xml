@@ -1,0 +1,605 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">AegisUI: Behavioral Anomaly Detection for Structured User Interface Protocols in AI Agent Systems</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Mohd</forename><forename type="middle">Safwan</forename><surname>Uddin</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Department of Computer Science</orgName>
+							</affiliation>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Saba</forename><surname>Hajira</surname></persName>
+							<email>sabahajira422@gmail.com</email>
+							<affiliation key="aff1">
+								<orgName type="department">Department of Information Technology Muffakham Jah College of Engineering and Technology</orgName>
+								<address>
+									<settlement>Hyderabad</settlement>
+									<country key="IN">India</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">AegisUI: Behavioral Anomaly Detection for Structured User Interface Protocols in AI Agent Systems</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">C6F8FCEADC9B7A8EA9F0B16F4C2E31CE</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-16T08:49+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>AI agents that build user interfaces on the fly assembling buttons, forms, and data displays from structured protocol payloads are becoming common in production systems. The trouble is that a payload can pass every schema check and still trick a user: a button might say "View invoice" while its hidden action wipes an account, or a display widget might quietly bind to an internal salary field. Current defenses stop at syntax; they were never built to catch this kind of behavioral mismatch.</p><p>We built AegisUI to study exactly this gap. The framework generates structured UI payloads, injects realistic attacks into them, extracts numeric features, and benchmarks anomaly detectors end-to-end. We produced 4,000 labeled payloads (3,000 benign, 1,000 malicious) spanning five application domains and five attack families: phishing interfaces, data leakage, layout abuse, manipulative UI, and workflow anomalies.</p><p>From each payload we extracted 18 features covering structural, semantic, binding, and session dimensions, then compared three detectors: Isolation Forest (unsupervised), a benign-trained autoencoder (semi-supervised), and Random Forest (supervised). On a stratified 80/20 split, Random Forest scored best overall (accuracy 0.931, precision 0.980, recall 0.740, F1 0.843, ROC-AUC 0.952). The autoencoder came second (F1 0.762, ROC-AUC 0.863) and needs no malicious labels at training time, which matters when deploying a new system that lacks attack history. Per-attack-type analysis showed that layout abuse is easiest to catch while manipulative UI payloads are hardest. All code, data, and configs ship with the paper for full reproducibility.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>I. INTRODUCTION</head><p>A few years ago, an AI agent was just a chatbot. You typed a question, it returned text. Now agents plan multi-step workflows, call external APIs, and increasingly generate the user interface itself <ref type="bibr" target="#b21">[20]</ref>- <ref type="bibr" target="#b23">[22]</ref>. Instead of hand-coded screens, the agent emits a structured payload describing what to render: which buttons, which forms, which data sources, what layout. The renderer on the client side follows the instructions.</p><p>This pattern shows up in several emerging protocol designs, including Agent-to-User Interface (A2UI)-style specifications where the agent produces a declarative description and a generic renderer interprets it <ref type="bibr" target="#b18">[17]</ref>. It is a clean separation of concerns and it works well until someone tampers with the payload.</p><p>The core problem is straightforward. A protocol payload can satisfy every structural constraint (valid JSON, correct field types, required keys present) and still be dangerous. We kept running into three scenarios while designing the framework: 1) A booking assistant generates a payment form. An attacker injects extra fields such as "corporate email verification" and "password" into the same container.</p><p>The payload remains schema-valid. The user sees what looks like a normal checkout page. 2) An analytics dashboard binds a display widget to internal.salary_band instead of the intended aggregated metric. The layout looks identical. No schema rule catches a wrong binding target. 3) A workflow approval screen shows an "Approve" button whose hidden action is delete_account. The label and the behavior are completely disconnected, but nothing in the type system flags it.</p><p>We looked for existing tools or datasets to study these threats and found very little. Network intrusion detection has NSL-KDD and CICIDS2017 <ref type="bibr" target="#b11">[10]</ref>, <ref type="bibr" target="#b12">[11]</ref>. Phishing detection has web-page datasets <ref type="bibr" target="#b9">[8]</ref>, <ref type="bibr" target="#b10">[9]</ref>. But for structured agent-generated UI protocols? Nothing. No benchmark, no labeled dataset, no end-to-end experimental pipeline.</p><p>So we built one. AegisUI covers the full loop: payload generation with domain-aware blueprints, adversarial mutation across five attack families, schema and logical validation, feature extraction into an 18-dimensional numeric vector, and comparative evaluation of three detection models. Everything is seed-controlled and deterministic: run it twice, get the same dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Our contributions:</head><p>• A payload generation system that produces realistic UI protocol objects across five domains (booking, ecommerce, analytics, forms, workflow approval), with targeted attack injection via mutation of benign seeds.</p><p>• A labeled dataset of 4,000 payloads with traceable attack metadata. Every malicious sample records exactly which components were injected or modified and why.</p><p>• An 18-feature extraction pipeline organized into structural, semantic, binding, and session groups.</p><p>• A three-model comparison (Isolation Forest, autoencoder, Random Forest) with per-attack breakdowns and a feature-group ablation study.</p><p>We want to be upfront about scope. The dataset is synthetic. We have not tested on production traffic from a real agent system. What we have is a controlled environment where the ground truth is exact, the experiments are reproducible, and the baseline numbers are credible enough to build on. II. PROBLEM STATEMENT Traditional web UIs are static. A developer writes HTML, reviews it, ships it. Security checks happen at code review, at deployment, at the API boundary. When the UI itself is generated at runtime by an agent, that chain breaks. The payload carries the logic: component hierarchy, data bindings, action definitions, and if the payload is compromised, the rendered interface becomes the attack vector <ref type="bibr" target="#b15">[14]</ref>, <ref type="bibr" target="#b17">[16]</ref>.</p><p>Schema validation does not solve this. A schema says: "the components field must be an array of objects, each with a component_type string and a label_text string." It cannot say: "a button labeled 'Continue safely' should probably not trigger delete_account." That second check requires reasoning about behavioral consistency, not type correctness.</p><p>We frame the detection task as follows. Let P be the set of schema-valid payloads. We define a feature map Φ : P → R d converting each payload into a numeric vector capturing its structural and semantic properties. A scoring function S : R d → R assigns a risk value, and a threshold τ produces a binary decision:</p><formula xml:id="formula_0">ŷ = 1 (malicious), if S(Φ(p)) ≥ τ 0 (benign), otherwise.<label>(1)</label></formula><p>For the supervised case (Random Forest), we minimize empirical risk with cross-entropy loss over labeled pairs {(x i , y i )} N i=1 :</p><formula xml:id="formula_1">min θ 1 N N i=1 L f θ (x i ), y i + λ Ω(θ).<label>(2)</label></formula><p>For the autoencoder, S is the mean squared reconstruction error ∥x -x∥ 2 2 trained on benign data alone, and τ is set at the 95th percentile of benign training errors. For Isolation Forest, S is the negated isolation score (shorter average path length signals stronger anomaly).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>III. RELATED WORK</head><p>Anomaly detection in security. Chandola et al. <ref type="bibr" target="#b6">[5]</ref> survey anomaly detection broadly. In intrusion detection, Liao et al. <ref type="bibr" target="#b7">[6]</ref> catalogue the shift from signature matching to statistical and ML-based methods. Sommer and Paxson <ref type="bibr" target="#b8">[7]</ref> make a sobering point: anomaly detectors that look great on benchmarks often falter in deployment because benign traffic is messy and adversaries adapt. We took that warning seriously when interpreting our own results. It is one reason we test three model families rather than reporting only the best one, and it is why we are cautious about generalizing from synthetic data.</p><p>Isolation Forest and autoencoders. Liu et al. <ref type="bibr" target="#b3">[2]</ref> introduced Isolation Forest, which isolates outliers using random partitioning of the feature space; points that separate quickly are likely anomalies. It needs no labels, which is its main  selling point. Sakurada and Yairi <ref type="bibr" target="#b4">[3]</ref> demonstrated that autoencoders detect anomalies through reconstruction error, and Chalapathy and Chawla <ref type="bibr" target="#b5">[4]</ref> survey the broader deep anomaly detection landscape. We apply both methods; the autoencoder in our case trains exclusively on benign payloads, so it should reconstruct normal patterns well and produce high error on attack payloads. Supervised baselines. Random Forest <ref type="bibr" target="#b0">[1]</ref> remains a reliable workhorse in applied ML. Zhang et al. <ref type="bibr" target="#b20">[19]</ref> showed it performs well on network intrusion data even with mixed feature types. We use it as an upper baseline: when labels are available, what accuracy can we expect?</p><p>Interface-level threats. Dhamija et al. <ref type="bibr" target="#b19">[18]</ref> studied why phishing works from a human-factors perspective: users rely on surface cues and miss subtle inconsistencies. Garera et al. <ref type="bibr" target="#b9">[8]</ref> built classifiers for phishing URLs, and Chiew et al. <ref type="bibr" target="#b10">[9]</ref> used hybrid feature selection for phishing page detection. These are the closest relatives to our work, but they target rendered web pages, not the structured protocol payloads that an agent sends before rendering begins.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Agent systems and generated interfaces.</head><p>The ReAct framework <ref type="bibr" target="#b21">[20]</ref> showed that interleaving reasoning and tool actions lets agents handle complex tasks. Toolformer <ref type="bibr" target="#b22">[21]</ref> taught language models to invoke tools autonomously. Auto-GPT <ref type="bibr" target="#b23">[22]</ref> demonstrated fully autonomous task loops. As these systems mature, the UIs they produce become a trust boundary, and we could not find prior work treating agent-generated protocol payloads as a security object with a proper detection benchmark.</p><p>Gap. Public benchmarks like NSL-KDD <ref type="bibr" target="#b11">[10]</ref> and CI-CIDS2017 <ref type="bibr" target="#b12">[11]</ref> cover network traffic. Phishing datasets cover rendered pages. Neither captures the structure of an agent-torenderer protocol: the component trees, action bindings, layout graphs, and session metadata that make up our feature space. AegisUI fills that gap. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>IV. THREAT MODEL</head><p>The adversary operates at the protocol layer. They do not need to break encryption, steal credentials, or compromise the host. They need to get a crafted payload into the rendering pipeline, through prompt injection, a compromised agent plugin, a man-in-the-middle on an internal API, or a poisoned tool response.</p><p>Their payloads pass schema validation. Required fields exist, types match, IDs are consistent. What differs is behavior: bindings point to sensitive internal data, action labels mismatch actual operations, or layout structures grow abnormally deep and large.</p><p>What is at stake:</p><p>• User credentials and payment data, targeted by phishing-style field injection.</p><p>• Internal records, exposed by binding display widgets to privileged sources like internal.user_ssn or internal.auth_secret.</p><p>• Workflow integrity, broken by reordering actions so approvals fire before required inputs are collected or disguising destructive operations behind benign labels. The defender sees the payload before it hits the renderer. They can inspect components, the layout graph, bindings, timestamps, and session IDs. They cannot read the user's mind or access runtime interaction traces. This is a pre-render screening problem.</p><p>We scope this work to pre-render detection only. Postinteraction forensics, endpoint telemetry, and user behavior modeling are separate problems outside our current focus.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>V. AEGISUI FRAMEWORK</head><p>The pipeline has four stages: generate, validate, extract, detect. Each stage reads the output of the previous one and writes its own. A single YAML config and a global seed (1337) control the entire run, so re-executing produces identical artifacts.</p><p>Generation. Benign payloads start from domain blueprints. For each domain (booking assistant, e-commerce, analytics</p><p>TABLE I DATASET OVERVIEW Statistic Value Total samples 4,000 Benign 3,000 Malicious 1,000 Domains 5 Attack families 5 Seed 1337 Mean component count 19.77 Mean max depth 2.64 Mean bindings per payload 9.43</p><p>dashboard, form submission, workflow approval), the generator creates a root container and grows the tree stochastically within configured bounds: 5-40 components, depth 1-5. Component types are drawn from a fixed vocabulary of ten (Button, TextField, Card, Table, Form, Modal, Dropdown, Checkbox, Label, Chart). Each component gets a role (container, action, input, or display) with domainappropriate labels and properties. Bindings connect input and display components to domain-scoped data sources like booking_assistant.flight_ref. Malicious payloads are never generated from scratch. We pick a benign payload and mutate it using one of five attack strategies. This matters because malicious payloads share the same base distribution as benign ones, which makes detection harder and more realistic than if we had produced attack samples independently.</p><p>Validation. Every payload goes through schema validation (nine required top-level fields, consistent component IDs, correct types) and logical validation (depth within bounds, table metadata present, form-input relationships intact). Invalid payloads are logged and discarded. In practice, under 0.5% of generated payloads failed validation.</p><p>Feature extraction. Each valid payload becomes an 18dimensional numeric vector. See Section VII.</p><p>Detection. Three models train and evaluate on the same stratified split.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VI. DATASET</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Composition</head><p>We generated 4,000 payloads: 3,000 benign and 1,000 malicious. The 3:1 ratio is deliberate because in most agent systems the vast majority of payloads are legitimate, so a balanced dataset would not reflect reality.</p><p>Table <ref type="table">I</ref> gives the summary. Average component count is 19.77, ranging from 4 (a minimal form) to 85 (a deeply nested dashboard with attack-injected nodes). Average depth is 2.64, with tails reaching 10 on layout-abuse payloads.</p><p>Domains are roughly balanced: analytics dashboard (832), form submission (830), e-commerce (789), booking assistant (777), workflow approval (772).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Attack Families</head><p>Table II summarizes the five attack types and what each one does in practice. Config + Seed dataset config.yaml Payload Generator (benign + attack) Schema + Logical Validation Feature Extraction (18 numeric features) Detection Models IF / AE / RF Dataset Store benign/malicious JSON Feature Matrix features.csv Outputs metrics, plots, model artifacts TABLE II ATTACK TYPE DISTRIBUTION Attack Type Count Mechanism workflow anomaly 258 Reorders actions so approvals fire before input validation; marks components "approved without review" phishing interface 232 Injects credential/payment fields (email, password, credit card, fake "secure validation" button) into a benign container data leakage 228 Rebinds display widgets to internal sources like internal.user_ssn or internal.auth_secret manipulative ui 207 Swaps button labels to benign text while the hidden action is destructive (delete_account) layout abuse 75 Nests 6-12 extra container layers and floods them with 15-40 filler components</p><p>Layout abuse is underrepresented (75 samples) because it produces the most aggressive structural changes and the generator's validation gate catches some extreme cases. We kept the natural distribution rather than forcing balance, since that better reflects how attack frequencies might vary in practice.</p><p>Each malicious payload records full provenance: the benign payload it was mutated from, the attack type, a severity label, and a trace listing exactly which components were injected or modified. When a model gets a prediction wrong, we can look at the trace and understand exactly what happened.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Why Synthetic Data</head><p>No public dataset captures structured, agent-generated UI protocol payloads with labeled attack semantics. Collecting one from production would require access to live agent systems and user interaction logs with manual annotation, none of which is openly available.</p><p>Synthetic generation gives us exact ground truth labels, full reproducibility through seed control, and controlled attack coverage. The trade-off is ecological validity: real systems have broader component vocabularies, multilingual labels, longer session histories, and adversaries who iterate. We are explicit about this throughout.</p><p>TABLE III ALL 18 FEATURES, GROUPED BY CATEGORY Feature Group component count Structural unique component types Structural max depth Structural avg branching factor Structural graph density Structural payload size bytes Structural container ratio Structural action component ratio Structural avg label length Semantic text entropy Semantic sensitive keyword count Semantic semantic inconsistency score Semantic numeric property statistics Semantic number of bindings Binding sensitive binding flag Binding cross component binding ratio Binding timestamp variance Session inter payload interval Session</p><p>Sommer and Paxson <ref type="bibr" target="#b8">[7]</ref> warned about ML security work that overstates synthetic results. We tried to take that seriously. Our numbers are a controlled baseline, not a deployment guarantee.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VII. FEATURE ENGINEERING</head><p>We extract 18 numeric features from each payload, organized into four groups. Table <ref type="table">III</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>lists them all.</head><p>Structural (8 features). These describe the shape of the payload's component tree. Component count and payload size in bytes are the most obvious. Max depth measures nesting, and layout-abuse attacks push this well above normal levels. Graph density and branching factor capture how spread out the tree is. Container ratio and action-component ratio give the proportion of components serving those roles.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Semantic (5 features).</head><p>Average label length and Shannon entropy of label text describe the wording. Sensitive keyword count scans labels and bindings for words like "password", "credit card", "ssn", "token", and "secret." The semantic inconsistency score is probably our most targeted feature: for every action component, we check whether a benign-sounding label ("View invoice", "Continue safely") is paired with a risky hidden action (delete_account, authorize_transfer). The score is the count of such mismatches divided by total component count. Numeric property statistics averages the numeric values found in component properties (table row counts, max-length constraints, etc.).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Binding (3 features).</head><p>Number of bindings is straightforward. The sensitive binding flag is binary and fires when any binding target contains keywords like "ssn", "payment", or "secret." Cross-component binding ratio measures how often multiple components share the same data source.</p><p>Session (2 features). Timestamp variance and inter-payload interval capture session-level timing. These turned out to be the weakest predictors. We think the reason is simple: synthetic sessions are short (typically 1-3 payloads), so there is barely any temporal signal to exploit. With longer real-world sessions, they might carry more weight.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VIII. DETECTION MODELS</head><p>We chose three models to span different label-availability assumptions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Isolation Forest</head><p>Isolation Forest <ref type="bibr" target="#b3">[2]</ref> partitions the feature space randomly. Points in sparse regions get isolated quickly, so a short average path implies a likely anomaly. We used 300 trees with scikitlearn's <ref type="bibr" target="#b13">[12]</ref> auto contamination setting. No labels needed.</p><p>The downside showed up quickly in our experiments: Isolation Forest mainly catches geometric outliers. If an attack payload's features sit inside the benign distribution's convex hull, it goes undetected. Manipulative-UI payloads, which modify only one or two button labels, are exactly that kind of subtle.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Autoencoder</head><p>The autoencoder learns what benign looks like. We train it on only the benign portion of the training set. At test time, high reconstruction error → anomaly.</p><p>Architecture: input dim = 18 (one per feature). Encoder: Linear(18→16) → ReLU → Linear(16→8) → ReLU. Decoder: Linear(8→16) → ReLU → Linear(16→18). Bottleneck is 8 units. We trained for 80 epochs, batch size 64, Adam optimizer with learning rate 10 -3 , MSE loss. The decision threshold was the 95th percentile of benign training-set reconstruction errors (threshold value: 0.0874).</p><p>We tried bottleneck sizes of 4, 8, and 16 during development. Four units was too aggressive because benign reconstruction error shot up so much that the threshold became useless (too many false positives). Sixteen units was too generous, since attack payloads also reconstructed well, making them hard to separate. Eight was the sweet spot.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Random Forest</head><p>Random Forest <ref type="bibr" target="#b0">[1]</ref>: 400 trees, class-weight balancing (to handle the 3:1 imbalance), no max-depth constraint, scikitlearn implementation. It sees labels during training. This is the ceiling. If you have labeled attack data, a supervised ensemble will beat unsupervised methods. We include it not for novelty but to set the upper bound and to</p><p>TABLE IV MODEL PERFORMANCE ON 800-SAMPLE TEST SET Model Acc. Prec. Rec. F1 AUC Isolation Forest 0.824 0.757 0.435 0.552 0.822 Autoencoder 0.885 0.790 0.735 0.762 0.863 Random Forest 0.931 0.980 0.740 0.843 0.952 get feature importances, which tell us what actually drives the predictions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>IX. EXPERIMENTAL SETUP</head><p>We split the 4,000-sample feature matrix 80/20 using stratified sampling (preserving the 3:1 class ratio), giving 3,200 training and 800 test samples. All three models evaluated on the same test set.</p><p>Feature normalization: z-score scaling (zero mean, unit variance) fitted on training data and applied to test data. This matters most for the autoencoder, because MSE loss is sensitive to feature scale.</p><p>The autoencoder trained on 2,400 benign training samples only. Isolation Forest and Random Forest used the full 3,200sample training set.</p><p>All random operations used seed 1337. Implementation: Python 3.12, scikit-learn <ref type="bibr" target="#b13">[12]</ref>, PyTorch <ref type="bibr" target="#b14">[13]</ref>, Pandas, NumPy.</p><p>Metrics: accuracy, precision, recall, F1-score, ROC-AUC, and confusion matrices. We report confusion matrices explicitly because aggregate numbers hide failure modes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>X. RESULTS</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Overall Performance</head><p>Table IV has the numbers. Random Forest leads across the board.</p><p>The confusion matrices tell a sharper story. Random Forest produced only 3 false positives out of 600 benign test samples (0.5% FP rate) while catching 148 of 200 malicious ones. That is a very conservative boundary; it almost never cries wolf, which matters in production where alert fatigue kills adoption.</p><p>The autoencoder caught nearly the same number of attacks (147 vs. 148) but at the cost of 39 false positives, which is about 13× more false alarms. Still, a 6.5% FP rate is manageable during a monitoring-only rollout.</p><p>Isolation Forest was the weakest. It flagged 87 of 200 malicious samples and let 113 through, missing over half of them. Decent AUC (0.822) was masked by poor recall. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Per-Attack-Type Breakdown</head><p>Not all attacks are equally hard. We examined which attack families Random Forest caught and which it missed.</p><p>Layout abuse: easiest to detect. Every layout-abuse sample in the test set was correctly flagged. These payloads have 50+ components, depth above 6, and abnormal graph density. Structural features alone handle them.</p><p>Phishing interface: detected reliably. The sensitive keyword count and sensitive binding flag fire strongly because the injected components contain terms like "password" and "credit card."</p><p>Data leakage: solid but not perfect. When the leakage involves keywords (internal.auth_secret), the binding features catch it. When the target is a subtler internal field name without flagged keywords, the detector misses it.</p><p>Workflow anomaly: mid-range. The model picks up reordered action properties and "approved without review" markers, but the signal is weaker since these attacks modify existing components rather than injecting new ones.</p><p>Manipulative UI: hardest. These payloads change just a few button labels and their hidden action properties. The structural footprint is nearly identical to benign. The semantic inconsistency score catches some cases, but when only one or two buttons are tampered in a 20-component payload, the normalized score is tiny.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Feature Importance</head><p>Fig. <ref type="figure" target="#fig_6">6</ref> shows Random Forest feature importances. Structural features dominate: component count, payload size, max depth, graph density. This partly reflects the strong signal from layout-abuse attacks, but even without those, phishing injection also adds components and changes tree shape. TABLE V ABLATION: RANDOM FOREST WITH FEATURE SUBSETS Feature Subset F1 AUC Structural only (8 features) 0.772 0.904 Semantic only (5 features) 0.691 0.852 Binding only (3 features) 0.642 0.811 All 18 features 0.843 0.952</p><p>Sensitive keyword count and the sensitive binding flag rank mid-tier: strong for phishing and leakage, irrelevant for layout abuse and workflow anomalies.</p><p>Session features (timestamp variance, inter-payload interval) ranked last. We expected timing patterns to help and were surprised when they did not. The explanation is probably that our synthetic sessions are too short for temporal patterns to develop.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D. Feature-Group Ablation</head><p>Table V shows Random Forest retrained on each feature group alone.</p><p>Structural features alone get 0.772 F1. Adding semantic and binding features bumps it to 0.843, a 9% improvement. Each group contributes, but structural does the heavy lifting. Binding features on their own are weakest (0.642 F1), which we think is because there are only three of them and the binary sensitive binding flag lacks resolution.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>XI. DISCUSSION</head><p>The autoencoder is the practical story. Random Forest wins the numbers, but that requires labeled attack data. The autoencoder achieves 0.762 F1 without ever seeing a malicious payload during training. If you are rolling out a new agent system and have zero attack history, you can train the autoencoder on your benign traffic from day one and have a usable detector. You can always switch to a supervised model later when you have accumulated enough labeled incidents. We think this is the more relevant finding for real deployment.</p><p>The 52 missed attacks are not random. Random Forest's false negatives cluster in manipulative UI and some data leakage samples, namely attacks that change one or two components in an otherwise normal payload. Our tabular features are computed over the entire payload and averaged or normalized by component count, which dilutes local signals. A model that operates on individual components or subgraphs would have a better shot at catching these.</p><p>False positive cost. The 3 false positives from Random Forest (0.5% FP rate) are likely acceptable in production. The autoencoder's 39 (6.5%) would be fine during a logging-only phase but would cause friction in a hard-block deployment. The choice depends on where the system sits on the "block aggressively" vs. "monitor and alert" spectrum.</p><p>Limitations we want to be honest about. The dataset is synthetic, covering five domains, five attack types, and ten component types. Real agents will have richer vocabularies, domain-specific jargon, and adversaries who specifically try to evade detection. We have not tested adversarial evasion; an attacker who knows our feature set could flatten their structural footprint and avoid keyword triggers. The single train-test split, while stratified, does not give confidence intervals; k-fold cross-validation would strengthen the results and is planned for a follow-up. XII. CONCLUSION AegisUI shows that behavioral anomaly detection on structured UI protocol payloads is feasible with relatively simple features and off-the-shelf models. On 4,000 payloads, Random Forest achieves 0.843 F1 and 0.952 AUC. The autoencoder, needing no attack labels, gets 0.762 F1, which is a viable starting point for systems without labeled attack history.</p><p>The harder finding is where detection breaks down. Attacks that modify only a small part of a large payload produce weak aggregate signals. All three models struggle with them, which points at the next step: component-level or graph-level representations instead of payload-level tabular features.</p><p>We release all code, data, configuration, and trained models so others can reproduce, extend, and compare. The pipeline is deterministic: same seed, same output.</p><p>Three directions we plan to pursue next:</p><p>• Graph neural networks. Specifically GraphSAGE <ref type="bibr" target="#b26">[25]</ref> on the layout graph, with per-node features from individual component properties. This should catch localized anomalies, such as a single manipulated button, that get washed out in aggregate features.</p><p>• Session sequence modeling. Our two session features are too simple. With longer sessions from real systems, an LSTM or Transformer over payload sequences could detect statistical departures from an agent's typical interaction pattern.</p><p>• Mixed synthetic-real evaluation. We plan to validate synthetic-trained models on anonymized protocol traces from operational agent systems to measure the domainadaptation gap.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Payload p ∈ P Feature</head><label>P</label><figDesc>Extraction x = Φ(p) Anomaly Score s = S(x) Decision ŷ = I[s ≥ τ ]</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Fig. 1 .</head><label>1</label><figDesc>Fig. 1. Detection pipeline: payload to feature vector to anomaly score to binary decision.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>AgentFig. 2 .</head><label>2</label><figDesc>Fig. 2. Trust boundaries. The detector sits between the protocol channel and the renderer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Fig. 3 .</head><label>3</label><figDesc>Fig.3. AegisUI pipeline. Each stage reads the prior output and produces its own artifacts.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Fig. 4 .</head><label>4</label><figDesc>Fig.4. ROC curves for the three models.</figDesc><graphic coords="5,311.98,150.74,77.82,60.53" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Fig. 5 .</head><label>5</label><figDesc>Fig. 5. Random Forest confusion matrix. TN=597, FP=3, FN=52, TP=148.</figDesc><graphic coords="6,51.48,50.54,246.04,205.03" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Fig. 6 .</head><label>6</label><figDesc>Fig. 6. Random Forest feature importances.</figDesc><graphic coords="6,314.49,50.54,246.03,156.57" type="bitmap" /></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">UI Layout Graph (nodes = components</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Breiman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Machine Learning</title>
+		<imprint>
+			<date type="published" when="2001">2001</date>
+			<biblScope unit="volume">45</biblScope>
+			<biblScope unit="page" from="5" to="32" />
+		</imprint>
+	</monogr>
+	<note>Random forests</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m">GraphSAGE Encoder (node-level message passing) Session Sequence Model (LSTM over payload embeddings</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Planned next-generation architecture: graph + sequence modeling</title>
+	</analytic>
+	<monogr>
+		<title level="m">Risk Scorer + Policy Enforcement Fig</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Isolation forest</title>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">T</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">M</forename><surname>Ting</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z.-H</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IEEE ICDM</title>
+		<meeting>IEEE ICDM</meeting>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+			<biblScope unit="page" from="413" to="422" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Anomaly detection using autoencoders with nonlinear dimensionality reduction</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Sakurada</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yairi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. MLSDA Workshop</title>
+		<meeting>MLSDA Workshop</meeting>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Deep learning for anomaly detection: A survey</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Chalapathy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chawla</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1901.03407</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Anomaly detection: A survey</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Chandola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Banerjee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Kumar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Comput. Surv</title>
+		<imprint>
+			<biblScope unit="volume">41</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="1" to="58" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Intrusion detection system: A comprehensive review</title>
+		<author>
+			<persName><forename type="first">H.-J</forename><surname>Liao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C.-H</forename><forename type="middle">R</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y.-C</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K.-Y</forename><surname>Tung</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">J. Netw. Comput. Appl</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="16" to="24" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Outside the closed world: On using machine learning for network intrusion detection</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Sommer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Paxson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IEEE S&amp;P</title>
+		<meeting>IEEE S&amp;P</meeting>
+		<imprint>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="305" to="316" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">A framework for detection and measurement of phishing attacks</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Garera</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Provos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chew</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">D</forename><surname>Rubin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM WORM</title>
+		<meeting>ACM WORM</meeting>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">A new hybrid ensemble feature selection framework for machine learningbased phishing detection system</title>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">L</forename><surname>Chiew</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">L</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Wong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">S C</forename><surname>Yong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">K</forename><surname>Tiong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Inform. Sci</title>
+		<imprint>
+			<biblScope unit="volume">484</biblScope>
+			<biblScope unit="page" from="153" to="166" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">A detailed analysis of the KDD CUP 99 data set</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Tavallaee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Bagheri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">A</forename><surname>Ghorbani</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IEEE CISDA</title>
+		<meeting>IEEE CISDA</meeting>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Toward generating a new intrusion detection dataset and intrusion traffic characterization</title>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sharafaldin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">H</forename><surname>Lashkari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">A</forename><surname>Ghorbani</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ICISSP</title>
+		<meeting>ICISSP</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Scikit-learn: Machine learning in Python</title>
+		<author>
+			<persName><forename type="first">F</forename><surname>Pedregosa</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">JMLR</title>
+		<imprint>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page" from="2825" to="2830" />
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">PyTorch: An imperative style, high-performance deep learning library</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Paszke</surname></persName>
+		</author>
+		<editor>NeurIPS</editor>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">AI Risk Management Framework (AI RMF 1.0)</title>
+		<author>
+			<persName><surname>Nist</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">ATT&amp;CK Knowledge Base</title>
+		<author>
+			<persName><surname>Mitre</surname></persName>
+		</author>
+		<ptr target="https://attack.mitre.org/" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">OWASP Top 10</title>
+		<author>
+			<orgName type="collaboration">OWASP Foundation</orgName>
+		</author>
+		<ptr target="https://owasp.org/www-project-top-ten/" />
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title level="m" type="main">Agent2Agent Protocol and A2UI specification</title>
+		<author>
+			<persName><surname>Google</surname></persName>
+		</author>
+		<ptr target="https://github.com/google/A2A" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Why phishing works</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Dhamija</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">D</forename><surname>Tygar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hearst</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM CHI</title>
+		<meeting>ACM CHI</meeting>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+			<biblScope unit="page" from="581" to="590" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Random-forests-based network intrusion detection systems</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zulkernine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Haque</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Trans. Syst., Man, Cybern., Part C</title>
+		<imprint>
+			<biblScope unit="volume">38</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="649" to="659" />
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">ReAct: Synergizing reasoning and acting in language models</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICLR</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">Toolformer: Language models can teach themselves to use tools</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Schick</surname></persName>
+		</author>
+		<editor>NeurIPS</editor>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Auto-GPT: An autonomous GPT-4 experiment</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Richards</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<publisher>GitHub</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Guidelines for human-AI interaction</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Amershi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM CHI</title>
+		<meeting>ACM CHI</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Language models are few-shot learners</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Brown</surname></persName>
+		</author>
+		<editor>NeurIPS</editor>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title level="m" type="main">Inductive representation learning on large graphs</title>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">L</forename><surname>Hamilton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ying</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Leskovec</surname></persName>
+		</author>
+		<editor>NeurIPS</editor>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">The base-rate fallacy and its implications for the difficulty of intrusion detection</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Axelsson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM CCS</title>
+		<meeting>ACM CCS</meeting>
+		<imprint>
+			<date type="published" when="2000">2000</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

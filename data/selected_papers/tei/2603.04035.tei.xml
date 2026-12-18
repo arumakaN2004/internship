@@ -1,0 +1,462 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">mlx-vis: GPU-Native Dimensionality Reduction on Apple Silicon</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Han</forename><surname>Xiao</surname></persName>
+							<email>han.xiao@elastic.co</email>
+						</author>
+						<title level="a" type="main">mlx-vis: GPU-Native Dimensionality Reduction on Apple Silicon</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">65044ED8545A0DB9B8E6B539714030CA</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T04:45+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Dimensionality reduction</term>
+					<term>Apple Silicon</term>
+					<term>MLX</term>
+					<term>Metal GPU</term>
+					<term>hardware-aware computation</term>
+					<term>scientific visualization I.3.6 [Computing methodologies]: Computer graphics-Graphics systems and interfaces; I.5.3 [Computing methodologies]: Pattern recognition-Clustering</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Dimensionality reduction is a foundational tool for visualizing highdimensional data, yet its reference implementations span a fragmented stack of CPU-bound Python packages that leaves the Metal GPU on Apple Silicon entirely unused. We present mlx-vis, a library that reimplements seven widely used dimensionality reduction methods and k-nearest neighbor graph construction in pure MLX, with every stage-from PCA preprocessing through embedding optimization to a circle-splatting renderer-executing on GPU. On Fashion-MNIST 70K, all seven methods embed in 2.1-4.6 s on an M3 Ultra, achieving 3-13× speedups over CPU baselines while reducing the entire dependency stack to MLX and NumPy. The same pipeline scales to ten million points on a single workstation. Code at <ref type="url" target="https://github.com/hanxiao/mlx-vis">https://github.com/hanxiao/mlx-vis</ref>.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Dimensionality reduction transforms high-dimensional data into two-dimensional representations that reveal cluster structure, continuity, and outliers. The field has produced a rich family of methods: t-SNE <ref type="bibr" target="#b14">[15]</ref> and UMAP <ref type="bibr" target="#b10">[11]</ref> preserve local neighborhoods through neighbor embedding, PaCMAP <ref type="bibr" target="#b16">[17]</ref> and TriMap <ref type="bibr" target="#b0">[1]</ref> use triplet-based objectives, LocalMAP <ref type="bibr" target="#b17">[18]</ref> extends PaCMAP with dynamic graph adjustment, DREAMS <ref type="bibr" target="#b6">[7]</ref> hybridizes t-SNE with PCA regularization, and CNE <ref type="bibr" target="#b3">[4]</ref> unifies neighbor embedding under contrastive learning.</p><p>The reference implementations are distributed across independent Python packages with heterogeneous dependencies: umap-learn <ref type="bibr" target="#b9">[10]</ref> relies on numba and pynndescent, openTSNE <ref type="bibr" target="#b12">[13]</ref> wraps C and Cython extensions, and pacmap and trimap each carry their own trees. All are CPU-bound, running gradient updates and neighbor searches on the CPU even when GPU hardware is available, leaving the Metal GPU and unified memory on Apple Silicon entirely untapped. GPU-accelerated alternatives exist for CUDA -notably cuML <ref type="bibr" target="#b13">[14]</ref> -but no equivalent targets Apple Silicon.</p><p>This paper presents mlx-vis, a library that addresses both the dependency fragmentation and the hardware utilization gap through a single design principle: reimplement everything in pure MLX <ref type="bibr" target="#b2">[3]</ref>. MLX is Apple's array framework for Metal GPU, exposing a NumPy-compatible interface with lazy evaluation, JIT compilation via @mx.compile, and unified memory access that eliminates CPU-GPU data transfers. The resulting library depends only on MLX and NumPy.</p><p>The contribution is twofold. First, hardware-adaptive reimplementation acts as dependency compression: a single GPU-native implementation replaces the fragmented CPU stack and is both faster and lighter. Second, GPU acceleration extends beyond embedding to visualization, through a circle-splatting renderer and hardware H.264 encoder producing animations without leaving the GPU. On Fashion-MNIST 70K on an M3 Ultra, the full pipeline -raw data to a rendered 800-frame 1000 × 1000 animation -completes in under 6 seconds.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">DESIGN AND IMPLEMENTATION</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Architecture</head><p>Figure <ref type="figure">2</ref> shows the mlx-vis pipeline. Each method is a selfcontained module sharing a common NNDescent implementation for k-NN graph construction, with GPU rendering in a separate module. The public API consists of nine algorithm classes and six visualization functions, all following the same convention: instantiate with hyperparameters, call fit transform(X) on an n × d array, and receive an n × 2 embedding. An epoch callback parameter receives the current embedding each iteration, enabling animation without modifying the optimization loop.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">GPU-Native k-NN via NNDescent</head><p>Approximate k-nearest neighbor search is the first stage of every method. We implement NNDescent <ref type="bibr" target="#b5">[6]</ref> entirely in MLX, with the entire neighbor graph kept on GPU so that no CPU-GPU transfer occurs before embedding optimization. The algorithm initializes each point with k random neighbors and iteratively refines the graph by exploring neighbors-of-neighbors. Distances are computed via GPU matrix multiplication, ∥a-b∥ 2 = ∥a∥ 2 +∥b∥ 2 -2a ⊤ b, and topk selection uses mx.argpartition to avoid full sorting, with early termination when the update rate falls below δ = 0.015. Reference implementations realize the same algorithm with numba-compiled Python or C extensions over CPU memory; that layer disappears here.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Method Implementations</head><p>All seven methods follow the standard two-phase pattern: construct a graph or sampling structure, then iteratively optimize a 2D embedding. Each implementation faithfully reproduces the published algorithm. Notable MLX-specific adaptations include the following. UMAP fits its output kernel parameters via Gauss-Newton optimization rather than scipy curve fitting. t-SNE provides an FFTaccelerated O(n log n) repulsive force variant following FIt-SNE <ref type="bibr" target="#b7">[8]</ref>. LocalMAP's dynamic local pair resampling uses pure MLX GPU operations with mx.argsort-based candidate selection instead of the original per-row Python loop. CNE extracts each contrastive loss into a compiled static method for operator fusion.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">GPU Rendering Pipeline</head><p>A distinctive aspect of mlx-vis is that GPU acceleration extends beyond computation to visualization. Rather than delegating to matplotlib -which transfers data to CPU and rasterizes in softwarethe library implements a circle-splatting renderer entirely in MLX.</p><p>For each point, pixel offsets within radius R get linear falloff weights w = max(0, 1r/R); premultiplied color contributions are accumulated into a framebuffer via <ref type="url" target="https://arxiv.org/abs/2603.04035v4">arXiv:2603.04035v4 [cs.LG] 19 Jun 2026</ref>  Metal GPU (Apple Silicon Unified Memory) X ∈ R n×d NNDescent UMAP t-SNE PaCMAP LocalMAP TriMap DREAMS CNE MMAE Y ∈ R n×2 GPU Renderer PNG / MP4 Figure 2: The mlx-vis pipeline. All stages inside the shaded region execute on Metal GPU through MLX.</p><p>mx.array.at <ref type="bibr">[idx]</ref>.add(vals), an atomic scatter-add on GPU, then a normalization pass divides color by alpha and composites over the background. For animation, hold frames reuse a single buffer, mx.async eval() overlaps rendering of frame n+1 with I/O of frame n, and frames are piped to ffmpeg with h264 videotoolbox hardware encoding, keeping the path from embedding to encoded video on Apple Silicon accelerators.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.5">Hardware-Specific Optimizations</head><p>Two properties of MLX and Apple Silicon are central to the performance gains. Lazy evaluation and operator fusion. MLX dispatches work to the GPU only upon mx.eval(); placing evaluation gates at the end of each epoch lets the framework fuse operations into fewer GPU dispatches. The @mx.compile decorator JIT-compiles pure functions into fused kernels, which we apply to UMAP's SGD step, t-SNE's repulsive kernel, PaCMAP's per-phase update, and CNE's per-loss gradient.</p><p>Unified memory and zero-copy access. Apple Silicon's unified memory lets CPU and GPU access the same physical memory without explicit transfers. In mlx-vis, data is allocated once and accessed by GPU kernels throughout the pipeline-from PCA preprocessing through neighbor search, embedding optimization, and rendering-eliminating the transfer overhead that plagues heterogeneous CPU-GPU systems.</p><p>Table 1: Embedding performance on Fashion-MNIST (70K points, 784 dimensions), M3 Ultra. Mean ± std over 5 runs. Method Time (s) Mem (GB) Power (W) UMAP 2.60 ± 0.03 2.5 58 t-SNE 4.59 ± 0.00 3.2 74 PaCMAP 3.97 ± 0.03 3.0 70 LocalMAP 4.18 ± 0.02 3.0 68 TriMap 2.11 ± 0.03 2.6 67 DREAMS 4.63 ± 0.01 3.2 73 CNE 2.97 ± 0.02 2.3 61</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">BENCHMARKS</head><p>All benchmarks use Fashion-MNIST <ref type="bibr" target="#b18">[19]</ref>: 70,000 images of 28 × 28 pixels flattened to 784 dimensions, with z-score normalization per feature. The hardware is an Apple M3 Ultra with 512 GB unified memory. All timings are mean ± standard deviation over 5 runs, with peak GPU power sampled at 100 ms intervals via macmon. Table <ref type="table">1</ref> reports embedding time, peak GPU memory, and peak GPU power for each method.</p><p>Iteration counts follow each method's published default (500 epochs for UMAP/t-SNE/TriMap/DREAMS/CNE; the canonical (100, 100, 300) phase schedule for PaCMAP/LocalMAP). Compared to multi-threaded CPU baselines on the same Mac Studio (all CPU cores; package versions in the Reproducibility paragraph below), mlx-vis achieves speedups of 3.4× over umap-learn, 12.6× over openTSNE, 1.7× over pacmap, and 7.2× over trimap, with all hyperparameters held to each method's defaults. The GPU rendering pipeline adds 1.43 ± 0.21 s for an 800-frame animation at 1000 × 1000; rendering the same frames with a standard matplotlib scatter pass takes ∼124 s (∼87× slower), as it rasterizes in software on CPU. We report this single point only and do not claim superiority over GPU pipelines such as datashader or WebGL tools, which we leave to future work. All seven methods complete in 2.1-4.6 seconds. The resource profile is notable. At the Fashion-MNIST 70K scale, peak GPU memory ranges from 2.3 to 3.2 GB, well within the capacity of any Apple Silicon device -including the base M1 with 8 GB unified memory -and peak power stays between 58 and 74 W. We measured power on Apple Silicon only and make no direct comparison to CUDA hardware, for which we report no measurements. The combination of low memory footprint, low power draw, and single-digit-second latency makes mlx-vis suitable for interactive exploration on consumer Apple Silicon at this scale; the large-scale regime of Section 3.4 has a substantially larger memory envelope, discussed there.</p><p>Is the gain from MLX or from the GPU? To separate the contribution of MLX from that of Metal GPU execution in general, we reimplement the UMAP embedding optimizer in PyTorch using the Metal Performance Shaders (MPS) backend, holding the fuzzy-simplicial-set graph, spectral initialization, epoch count, negative-sample rate, and gradient expression identical, and timing only the 500-epoch optimization loop on Fashion-MNIST 70K. Table <ref type="table" target="#tab_0">2</ref> shows that moving to the GPU is the dominant factor -both MLX and PyTorch/MPS are far faster than the CPU baselines of Table <ref type="table">1</ref> -but MLX retains a measurable edge: 2.6× over eager Py-Torch/MPS and 1.17× over torch.compile, attributable to MLX's lazy-evaluation kernel fusion and lower dispatch overhead on Apple Silicon.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Reproducibility.</head><p>All mlx-vis timings use mlx-vis 0.7.0 with MLX on macOS, seeds 0-9 for Table <ref type="table">1</ref> and 0-4 for Table <ref type="table" target="#tab_0">2</ref>. CPU baselines run umap-learn 0.5.11, openTSNE 1.0.4, pacmap 0.9.1, and trimap 1.1.5 under Python 3.12 / NumPy 2.4 with the default Accelerate BLAS and n jobs=-1 (all CPU cores). Reported embedding time is the end-to-end fit transform wall clock -including PCA preprocessing, NNDescent graph construction, and embedding optimization -measured after one warmup run so that @mx.compile JIT compilation is excluded; the optimization loop alone accounts for 0.42 s of UMAP's 2.60 s, with the remainder dominated by k-NN graph construction. Memory and power are sampled via macmon at 100 ms intervals.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Dependency Elimination as Resource Reduction</head><p>The reference stack requires six compiled or JIT-compiled packages (numba, scipy, sklearn, pynndescent, Cython extensions, matplotlib) totaling hundreds of megabytes; mlx-vis replaces it with MLX and NumPy. Each eliminated dependency tracks back to a CPU-era assumption: numba's JIT is replaced by @mx.compile on GPU, scipy's curve fitting and sparse linear algebra by direct MLX expressions, and matplotlib by the GPU circle-splatting pipeline, making these dependencies structurally unnecessary rather than just practically avoidable.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Embedding Quality</head><p>Beyond speed, we evaluate whether the GPU-native implementations preserve embedding quality. Table <ref type="table" target="#tab_1">4</ref> reports three standard metrics on Fashion-MNIST 70K for all seven methods: k-NN preservation (fraction of k=10 high-dimensional neighbors preserved in the 2D embedding) and trustworthiness/continuity <ref type="bibr" target="#b15">[16]</ref>. Trustworthiness penalizes 2D neighbors that are distant in the original space;</p><p>Table 3: Embedding quality vs. reference implementations on Fashion-MNIST 10K (k=15, matched hyperparameters and seed). Trust: trustworthiness; Cont: continuity. mlx (this work) vs. ref (CPU package).</p><p>Trust Cont Method mlx ref mlx ref UMAP 0.979 0.979 0.982 0.986 t-SNE 0.990 0.989 0.985 0.985 PaCMAP 0.973 0.972 0.984 0.984 TriMap 0.974 0.865 0.987 0.900 All seven methods achieve trustworthiness and continuity above 0.997, indicating that the 2D neighborhoods are overwhelmingly faithful to the high-dimensional structure. Under the more discriminating k-NN preservation metric, t-SNE attains the highest score at 0.143, followed by LocalMAP (0.122), UMAP (0.118), TriMap (0.084), PaCMAP (0.081), CNE (0.065), and DREAMS (0.049).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>The ranking matches the qualitative observation that t-SNE and LocalMAP produce the tightest local clusters on Fashion-MNIST.</head><p>To verify that the MLX reimplementations match their reference counterparts rather than merely falling in a plausible range, Table <ref type="table">3</ref> reports a like-for-like comparison of trustworthiness and continuity (k=15) against the reference CPU packages on a common Fashion-MNIST 10K subset under matched hyperparameters and seed. mlx-vis is within ±0.004 of the reference on UMAP, t-SNE, and PaCMAP for both metrics, and substantially exceeds the trimap reference (0.974 vs. 0.865 trustworthiness). This confirms that the GPU-native reimplementation does not sacrifice quality for speed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Scaling Behavior</head><p>To characterize how the GPU-native pipeline scales beyond Fashion-MNIST, we benchmark all methods on GloVe-Twitter 200-d <ref type="bibr" target="#b11">[12]</ref> subsampled at seven sizes from 7×10 4 up to 10 7 points. Each cell is the mean of 3 runs at default iteration counts on a single M3 Ultra. Figure <ref type="figure" target="#fig_1">3</ref> reports both wall-clock time and peak GPU memory.</p><p>All seven methods complete on 10 7 points within a single M3 Ultra session, with no out-of-memory failures across the 56 cells of the sweep. UMAP embeds 10 million points in 173.6 s; the slowest, DREAMS, takes 1110 s (∼18.5 minutes). Wall-clock time scales close to log-linearly in n, consistent with NNDescent's O(n 1.14 ) empirical complexity <ref type="bibr" target="#b5">[6]</ref> dominating at large n while GPU dispatch overhead amortizes at small n. Triplet-based methods (TriMap, PaCMAP, LocalMAP) take ∼2-3× less time than the FFT repulsiveforce methods (t-SNE, DREAMS) at every scale. Peak GPU memory grows roughly linearly for the triplet methods (TriMap: 45.6 GB at 10 7 points) and super-linearly for the repulsive-force methods (t-SNE, DREAMS: ∼196 GB), which dominates the envelope at the largest scale. A single unified-memory workstation thus absorbs a 140× growth in dataset size relative to Section 3 while running every method end-to-end on GPU, where CPU-bound implementations would require out-of-core or distributed setups. The ∼196 GB peak is, however, a property of a 512 GB workstation, not a consumer laptop. Because MLX uses unified memory, an oversized run terminates with an out-of-memory error rather than silently spilling to disk. mlx-vis exposes two knobs to trade memory for time before that point: a pca dim preprocessing dimension bounding the input working set, and chunked pairwise-distance evaluation scaling the transient k-NN footprint. The practical ceiling on a given device thus degrades gracefully with these settings rather than failing abruptly.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Cross-Domain Generalization</head><p>To confirm the per-iteration cost is not domain-specific, Table <ref type="table" target="#tab_2">5</ref> reports timing and peak GPU memory at fixed scale (n ≈ 50-70K) across three modalities -greyscale digits (MNIST, 784-d), natural images (CIFAR-10, 3072-d), and word vectors (GloVe-Twitter, 200d) -for three representative methods at the Table <ref type="table">1</ref> settings. All cells complete in under 6 seconds with peak memory below 4 GB. Input dimensionality has small but consistent impact (200-d UMAP runs ∼30% faster than 784-d), and methods retain their relative ordering across all domains, indicating per-iteration cost is set by the optimizer and k-NN graph, not the input's domain structure. The broader theme-that reimplementing algorithms for specific hardware can simultaneously improve performance and reduce complexity-connects to the visualization community's interest in hardware-accelerated rendering. While GPU acceleration in visualization has historically focused on rasterization and raytracing, we show the same principle applies upstream to the embedding computation, bringing sub-second interactive DR within reach on consumer Apple Silicon.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Neural Engine Applicability</head><p>Apple Silicon chips also include a Neural Engine (ANE), a fixed-function accelerator for low-power inference, recently programmable outside CoreML <ref type="bibr" target="#b4">[5,</ref><ref type="bibr">9]</ref>. We target the Metal GPU rather than the ANE because of three architectural mismatches: the dominant operations here are scatter-add updates on randomly sampled edges and pointer-chasing neighbor lookups, neither of which the ANE expresses; the n × 2 embedding output uses less than 1% of the ANE's 256-1024-channel SRAM tiling; and the ∼0.5 ms percall IOSurface dispatch overhead [9] is comparable to an entire UMAP SGD step. Metal GPU avoids all three: native scatter-add, no channel-width constraint, and zero-copy unified-memory access without kernel transitions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">CONCLUSION</head><p>mlx-vis is a systems and tools contribution: rather than a new DR algorithm or visual encoding, it shows that hardware-adaptive reimplementation is a viable strategy for resource-efficient visualization infrastructure. Through pure MLX on Apple Silicon's Metal GPU and unified memory, it delivers 3-13× speedups over CPU baselines, eliminates six heavyweight dependencies, matches reference implementations on quality metrics, and extends GPU acceleration through to rendering. The architecture is built for extension: each method shares the common NNDescent graph and GPU renderer under one fit transform / epoch callback contract, so a new method is one optimizer against existing primitives. Available via pip.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :Figure 2 :</head><label>12</label><figDesc>Figure 1: Fashion-MNIST 70K embeddings produced by mlx-vis (MMAE shown for completeness; quantitative results in Sections 3-3.3 cover the seven validated methods).</figDesc><graphic coords="2,66.31,186.79,110.87,110.87" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: Scaling behavior on GloVe-Twitter (n from 70K to 10M points, 200-d) on a single M3 Ultra Mac Studio with 512 GB unified memory<ref type="bibr" target="#b1">[2]</ref>. Top: wall-clock embedding time. Bottom: peak GPU memory. Error bars (mean ± std over 3 runs) are smaller than the markers.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 2 :</head><label>2</label><figDesc>MLX vs. PyTorch/MPS on the identical UMAP optimization loop (Fashion-MNIST 70K, 500 epochs, M3 Ultra, mean ± std over 5 runs). Same graph, init, and gradient; only the array framework differs.</figDesc><table><row><cell>Backend</cell><cell cols="2">Time (s) vs. MLX</cell></row><row><cell>MLX (@mx.compile)</cell><cell>0.42 ± 0.01</cell><cell>1.0×</cell></row><row><cell>PyTorch/MPS (eager)</cell><cell>1.07 ± 0.04</cell><cell>2.6×</cell></row><row><cell cols="2">PyTorch/MPS (torch.compile) 0.49 ± 0.03</cell><cell>1.17×</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 4 :</head><label>4</label><figDesc>Embedding quality on Fashion-MNIST 70K (k=10).All ranks computed from exact pairwise Euclidean distances on GPU. kNN-P: k-NN preservation; Trust: trustworthiness; Cont: continuity.</figDesc><table><row><cell>Method</cell><cell cols="2">kNN-P Trust</cell><cell>Cont</cell></row><row><cell>UMAP</cell><cell>0.118</cell><cell cols="2">0.998 0.999</cell></row><row><cell>t-SNE</cell><cell>0.143</cell><cell cols="2">0.998 0.999</cell></row><row><cell>PaCMAP</cell><cell>0.082</cell><cell cols="2">0.998 0.998</cell></row><row><cell>LocalMAP</cell><cell>0.122</cell><cell cols="2">0.998 0.999</cell></row><row><cell>TriMap</cell><cell>0.084</cell><cell cols="2">0.998 0.998</cell></row><row><cell>DREAMS</cell><cell>0.049</cell><cell cols="2">0.998 0.998</cell></row><row><cell>CNE</cell><cell>0.065</cell><cell cols="2">0.998 0.998</cell></row></table><note><p>continuity is its dual, penalizing high-dimensional neighbors that are lost in the 2D embedding. To match the standard definitions and avoid biases from approximate neighbor search, all rankings used by these metrics are computed from exact pairwise Euclidean distances on GPU (chunked matrix multiplication on the high-dimensional input and brute-force on the 2D embedding).</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 5 :</head><label>5</label><figDesc>Cross-domain performance at fixed scale (mean ± std over 3 runs, M3 Ultra). Domains span images (MNIST, CIFAR-10) and pretrained word vectors (GloVe-Twitter).SNE on NVIDIA GPUs with substantial speedups, but targets discrete GPUs with dedicated VRAM and requires the CUDA toolkit, making it inaccessible on Apple Silicon. The MLX ecosystem<ref type="bibr" target="#b2">[3]</ref> has produced libraries for language models, diffusion, and speech, but to our knowledge none target dimensionality reduction. mlx-vis fills this gap, applying the same hardware-adaptive approach that powers on-device LLM inference to classical ML workloads.</figDesc><table><row><cell>Dataset</cell><cell>Method</cell><cell cols="2">Time (s) Mem (GB)</cell></row><row><cell>MNIST</cell><cell>UMAP</cell><cell>2.42 ± 0.04</cell><cell>2.4</cell></row><row><cell>60K</cell><cell>t-SNE</cell><cell>4.07 ± 0.01</cell><cell>3.1</cell></row><row><cell>784-d</cell><cell cols="2">PaCMAP 3.28 ± 0.02</cell><cell>3.0</cell></row><row><cell>CIFAR-10</cell><cell>UMAP</cell><cell>2.54 ± 0.03</cell><cell>3.0</cell></row><row><cell>50K</cell><cell>t-SNE</cell><cell>5.69 ± 0.02</cell><cell>3.9</cell></row><row><cell>3072-d</cell><cell cols="2">PaCMAP 3.73 ± 0.02</cell><cell>3.0</cell></row><row><cell cols="2">GloVe-Twitter UMAP</cell><cell>1.77 ± 0.04</cell><cell>2.4</cell></row><row><cell>70K</cell><cell>t-SNE</cell><cell>5.05 ± 0.02</cell><cell>2.9</cell></row><row><cell>200-d</cell><cell cols="2">PaCMAP 3.92 ± 0.04</cell><cell>3.0</cell></row><row><cell>4 RELATED WORK</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="4">GPU-accelerated dimensionality reduction has been explored pri-</cell></row><row><cell cols="4">marily in the CUDA ecosystem: RAPIDS cuML [14] provides</cell></row><row><cell>UMAP and t-</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">E</forename><surname>Amid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">K</forename><surname>Warmuth</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1910.00204</idno>
+		<title level="m">TriMap: Large-scale dimensionality reduction using triplets</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Mac Studio with M3 Ultra (specifications, up to 512 GB unified memory</title>
+		<ptr target="https://www.apple.com/shop/buy-mac/mac-studio,2025.M3" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<publisher>Apple Inc</publisher>
+		</imprint>
+	</monogr>
+	<note>Ultra Mac Studio configurable up to 512 GB unified memory released March 12</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">MLX: An array framework for apple silicon</title>
+		<ptr target="https://github.com/ml-explore/mlx" />
+	</analytic>
+	<monogr>
+		<title level="j">Apple Machine Learning Research</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">From t-SNE to UMAP with contrastive learning</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Damrich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">N</forename><surname>Böhm</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">A</forename><surname>Hamprecht</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kobak</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICLR</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">ANEgpt: Transformer training on apple neural engine</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Divyanshu</surname></persName>
+		</author>
+		<ptr target="https://github.com/vipuldivyanshu92/ANEgpt" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Efficient k-nearest neighbor graph construction for generic similarity measures</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Charikar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">WWW</title>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="page" from="577" to="586" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">DREAMS: Preserving both local and global structure in dimensionality reduction</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kobak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Damrich</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2508.13747</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Transactions on Machine Learning Research</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Fast interpolation-based t-SNE for improved visualization of single-cell RNA-seq data</title>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">C</forename><surname>Linderman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Rachh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">G</forename><surname>Hoskins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Steinerberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Kluger</surname></persName>
+		</author>
+		<idno type="DOI">10.1038/s41592-018-0308-4</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Nature Methods</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="page" from="243" to="245" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<ptr target="https://github.com/maderix/ANE" />
+		<title level="m">Training neural networks on apple neural engine</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">L</forename><surname>Mcinnes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Healy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Melville</surname></persName>
+		</author>
+		<ptr target="https://github.com/lmcinnes/umap" />
+		<title level="m">umap-learn: UMAP</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">UMAP: Uniform manifold approximation and projection for dimension reduction</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Mcinnes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Healy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Melville</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1802.03426</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">GloVe: Global vectors for word representation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Pennington</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">EMNLP</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="1532" to="1543" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">openTSNE: A modular python library for t-SNE dimensionality reduction and embedding</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">G</forename><surname>Poličar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Stražar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zupan</surname></persName>
+		</author>
+		<idno type="DOI">10.18637/jss.v109.i03</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Statistical Software</title>
+		<imprint>
+			<biblScope unit="volume">109</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="1" to="30" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<ptr target="https://github.com/rapidsai/cuml" />
+		<title level="m">RAPIDS Development Team. RAPIDS cuML: Gpu machine learning algorithms</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Visualizing data using t-SNE</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Der Maaten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="page" from="2579" to="2605" />
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">Local multidimensional scaling. Neural Networks</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Venna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kaski</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.neunet.2006.05.014</idno>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+			<biblScope unit="volume">19</biblScope>
+			<biblScope unit="page" from="889" to="899" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Understanding how dimension reduction tools work: An empirical approach to deciphering t-SNE, UMAP, TriMap, and PaCMAP for data visualization</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Rudin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shaposhnik</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">201</biblScope>
+			<biblScope unit="page" from="1" to="73" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Dimension reduction with locally adjusted graphs</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Rudin</surname></persName>
+		</author>
+		<idno type="DOI">10.1609/aaai.v39i20.35436</idno>
+	</analytic>
+	<monogr>
+		<title level="m">AAAI</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">39</biblScope>
+			<biblScope unit="page" from="21357" to="21365" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Rasul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Vollgraf</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1708.07747</idno>
+		<title level="m">Fashion-MNIST: A novel image dataset for benchmarking machine learning algorithms</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,1265 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">SR-Fraud: An Outcome-Supervised Reflective LLM Agent Framework for Non-Stationary Payment Fraud Detection</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-09-30">30 Sep 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Xuwei</forename><surname>Tan</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Coinbase, Inc. The Ohio State University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Yao</forename><surname>Ma</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">Coinbase, Inc</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Xueru</forename><surname>Zhang</surname></persName>
+							<affiliation key="aff2">
+								<orgName type="institution">The Ohio State University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">SR-Fraud: An Outcome-Supervised Reflective LLM Agent Framework for Non-Stationary Payment Fraud Detection</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-09-30">30 Sep 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">42E933E6CF6C63CB35BE94CF63EA6958</idno>
+					<idno type="arXiv">arXiv:2609.27287v2[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:56+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Real-time payment fraud detection is a nonstationary streaming prediction problem: adversaries adapt before supervised labels mature, and localized burst attacks can cause losses before retraining. Production systems typically rely on tabular classifiers and rules, which can struggle to capture these emerging sequential patterns before periodic retraining occurs. We present SR-Fraud, an outcomesupervised reflective LLM framework that decouples request-time decisions from offline adaptation. A frozen, stateless agent scores each transaction from a Hybrid Episodic Window to track behavioral shifts, while an offline reflection agent proposes boundary hypotheses from matured errors. A deterministic verifier then admits only supported hypotheses into an executable knowledge state. On a production payment-fraud benchmark, SR-Fraud improves all detection metrics over its frozen decision agent, obtains higher point estimates than static and periodically retrained CatBoost, and detects an emerging fraud burst.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Payment fraud in financial platforms is an inherently non-stationary streaming problem <ref type="bibr" target="#b20">(Lu et al., 2018;</ref><ref type="bibr" target="#b8">Dal Pozzolo et al., 2015)</ref>. As adversaries continuously adapt to bypass active defenses, fraud patterns learned in static training data quickly decay. This non-stationarity is particularly challenging during localized burst attacks, where adversaries execute high-value operations in a short window before a model can adapt to the new pattern.</p><p>Production pipelines typically rely on tabular classifiers like Gradient Boosted Decision Trees (GBDTs) <ref type="bibr" target="#b6">(Chen and Guestrin, 2016;</ref><ref type="bibr" target="#b24">Prokhorenkova et al., 2018)</ref> and rule engines <ref type="bibr" target="#b29">(Soui et al., 2019)</ref>. However, they face two limitations. First, fraudulent transactions are often individually plausible, becoming recognizable only when evaluated against historical user behavior. Standard GBDTs score rows independently unless temporal behavior is explicitly encoded through engineered aggregate features <ref type="bibr" target="#b1">(Bahnsen et al., 2016)</ref>. Second, responding to distribution shifts requires periodic retraining and newly engineered features.</p><p>Large Language Models (LLMs) offer a complementary paradigm for non-stationary risk streams. Utilizing pre-trained world knowledge, LLMs naturally comprehend complex, high-cardinality metadata zero-shot (e.g., recognizing disposable email domains as potential risk signals), without manual feature engineering or model training. In addition, by comparing current transactions against a user's recent behavioral history via in-context learning <ref type="bibr" target="#b3">(Brown et al., 2020)</ref>, LLMs intuitively uncover subtle anomalies and effectively handle transient fraud spikes. Finally, the explicit natural-language insights and rules synthesized by the LLM can be transferred across diverse product lines.</p><p>Despite these benefits, directly integrating generic LLM agents into inline fraud pipelines remains non-trivial due to two core bottlenecks. On one hand, real-time payment systems are governed by strict latency budgets. Advanced inference-time deliberation <ref type="bibr" target="#b28">(Shinn et al., 2023;</ref><ref type="bibr" target="#b21">Madaan et al., 2023;</ref><ref type="bibr">Yao et al., 2023a)</ref>, while effective, induces unacceptable latency overhead, leading to a prominent reasoning-budget gap. On the other hand, deployed LLMs are frozen, meaning their general knowledge cannot natively adjust to dynamic data patterns, highly institution-specific fraud definitions, or operational policies. This causes a adaptation gap between pre-trained general capabilities and the need for fine-grained domain alignment.</p><p>To bridge these gaps, we introduce SR-Fraud, an outcome-supervised reflective LLM agent framework that decouples real-time inference from asynchronous offline learning. At request time, a stateless decision agent scores each transaction in a single pass over a Hybrid Episodic Window, combining recent user sequences with localized velocity signals. This ensures the model reasons over behavioral changes rather than isolated events, while staying within latency budgets. Offline, an Outcome-Supervised Reflection Agent analyzes matured errors 1 to propose new rule-based hypotheses. Rather than relying on LLM self-critique, a deterministic harness verifies these proposals against historical labels. Verified rules accumulate into an Evolving Expert Knowledge State, a compact and human-readable set of rules that adjusts the decision agent's boundary cases. Our key contributions are summarized as follows:</p><p>• We introduce SR-Fraud, an architecture that keeps offline reflection off the request path and requires only one decision-model invocation per reviewed transaction, bridging the reasoningbudget gap in production pipelines.</p><p>• We propose an outcome-supervised reflection mechanism that forms a compact symbolic knowledge state through propose-and-verify hypotheses on the decision agent's outcomes, closing the adaptation gap.</p><p>• We benchmark existing LLM-based methods and SR-Fraud on data from our production stream, demonstrating the behavior of different LLMs and the benefits of SR-Fraud relative to traditional tabular classifiers.</p><p>• We further explore fraud-domain LLM posttraining and analyze deployment trade-offs between token-priced commercial APIs and selfhosted open-source models.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Methodology</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">System Overview</head><p>In production deployments, risk systems process transactions through a standard machine learning model (e.g., GBDTs) with rule engines performing broad, low-latency screening, while SR-Fraud is selectively invoked on those high-risk or ambiguous edge cases requiring complex contextual reasoning. This modular design balances latency and compute costs while preserving the high-throughput guarantees of the primary risk pipeline. In this work, we focus specifically on the LLM agent side and omit the upstream model contents. Architec-1 Maturation refers to the delay before true transaction labels are confirmed, typically via user-filed chargebacks.</p><p>turally, SR-Fraud enforces a separation between request-time inference and asynchronous offline learning. A frozen, stateless decision agent assigns each transaction one of five bounded risk levels from a Hybrid Episodic Window. The resulting boundary scores are then adjusted by an Evolving Expert Knowledge State, a compact symbolic store of verified corrections maintained by the reflection agent. Figure <ref type="figure" target="#fig_2">1</ref> shows the framework.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Transaction-Grounded Decision Agent</head><p>At request time, SR-Fraud acts on a payment-risk stream. Given an incoming transaction x t from user u, the decision agent must assign a risk level before the payment settles. A transaction that appears plausible in isolation may nevertheless depart sharply from the user's established behavior. We therefore cast scoring as contextual anomaly detection rather than single-record classification.</p><p>Let R u (t) = (x t 1 , . . . , x tm ) be a bounded, timeordered window of user u's m transactions preceding time t. SR-Fraud formats this event stream as a Hybrid Episodic Window,</p><formula xml:id="formula_0">W u (t) = R u (t), V u (t) ,<label>(1)</label></formula><p>where V u (t) is a burst-and-velocity summary computed from R u (t). The decision context is</p><formula xml:id="formula_1">c t = Φ x t , W u (t) ,<label>(2)</label></formula><p>where Φ serializes the evidence as structured text. The LLM maps this context to a bounded risk level r(x t ) ∈ {1, . . . , 5}. We take r(x t ) ≥ 4 as a block. The Hybrid Episodic Window makes temporal comparison the agent's core reasoning primitive. The sequence R u (t) retains operational attributes such as payment rail, amount, and destination while excluding personally identifiable information. The summary V u (t) complements the raw sequence with retry, timing, amount, and channel-velocity signals. Presenting both views preserves eventlevel context while making short bursts explicit.</p><p>The score is then further corrected by an Evolving Expert Knowledge State K, which is maintained and updated by the reflection agent ( §2.3). After the agent emits r(x t ), K edits only the boundary cases: escalating an under-blocked r=3 transaction to a block, or releasing an over-blocked r=4 transaction to an allow. All adaptation therefore occurs through a deterministic boundary layer, leaving the decision agent stateless and single-pass.</p><p>Incoming Transaction amount: $248.50 payment: credit timestamp: 2026-06-15 10:24:17 … Hybrid Episodic Window Recent user sequence Ru(t) 1. 06-15 09:12 $12.00 credit 2. 06-15 09:55 $20.00 credit 3. 06-15 10:03 $15.00 credit 4. 06-15 10:20 $40.00 credit Structured decision context • Institution-specific instruction • User behaviors • Transaction features • Velocity indicators ... deploy Online Decision Agent (Request-time) Offline outcome-supervised reflection (Asynchronous) Fast, deterministic decision Scheduled evidence-driven adaptation Frozen Stateless Decision Agent 1 2 3 4 5 Low risk High risk Risk Level Evolving Expert Knowledge State Kj =(S, Erel) Deterministic boundary editor escalate: r = 3 and signature in S → block release: r = 4 and Erel(x) → allow default: r ≥ 4 → block Block / Allow Logging Velocity summary Vu(t) retry count: 4 (↑) timing burst: high amount burst: high Missed fraud fraudulent transactions that were allowed Estimated overblocks (rejection inference) likely legitimate transactions that were blocked Analyze errors and patterns from outcomes to suggest new or updated rules. Outcome-Supervised Reflection Agent Propose candidate rules Deterministic verification harness verify with matured labels and bounded evidence replay on historical data check precision /recall trade-offs filter spurious rules ensure safety constraints Updated knowledge state Kj+1 escalation signatures S (patterns for r=3 to block) release predicate Erel (conditions for r = 4 to allow)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Matured Outcomes</head><p>Decision: r 1.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>2.</head><p>3.</p><p>Figure 1: Overview of SR-Fraud. At request time, a fast stateless agent assigns a bounded risk level from the current transaction and Hybrid Episodic Window, after which the expert knowledge state deterministically adjusts boundary decisions. Offline reflection uses matured missed fraud and estimated overblocks to update K for the next cycle.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Outcome-Supervised Reflection</head><p>Outcome-supervised reflection converts matured payment outcomes into actionable updates for the Evolving Expert Knowledge State. Fraud labels become reliable only after real-world outcomes, such as chargebacks or investigations, mature. Once per weekly cycle, the reflection agent analyzes the available resolved errors and proposes candidate rules. A deterministic harness verifies these candidates against matured data. Thus, the LLM directs where to search, while evidence determines what enters the active policy. We use t for transaction time and j for the weekly deployment cycle. Within cycle j, the state K j is fixed for all requesttime decisions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Boundary-Editing Expert Knowledge State:</head><p>Reflection avoids rewriting the underlying LLM policy, mitigating the risk of overturning highconfidence decisions. Given the frozen agent's score r(x) ∈ {1, . . . , 5} where r(x) ≥ 4 defaults to a block, the state K edits only boundary cases: escalating suspicious r(x) = 3 transactions and releasing over-blocked r(x) = 4 transactions.</p><p>Suppressing the cycle index, write the active state as K = (S, E rel ), where S is a set of conjunctive escalation signatures and E rel is a Boolean release predicate. We write K ∅ = (∅, ⊥) for the empty state, where ⊥ is the always-false release predicate. The final deterministic decision policy is below, where [•] denotes an Iverson indicator:</p><formula xml:id="formula_2">esc(x) = [r(x)=3] ∧ s∈S s(x), rel(x) = [r(x)=4] ∧ E rel (x), block(x) = [r(x)≥4] ∨ esc(x) ∧ ¬ rel(x).</formula><p>(3) Assuming a fixed-size release predicate, the boundary layer executes in O(|S|) time, and K = K ∅ exactly reproduces the decision agent. Every s ∈ S is a conjunction over the leaf-feature vocabulary, as is the release predicate E rel . The set S is grown and pruned across cycles, whereas E rel is a single release condition.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Reflection Cycle and Selective Labels.</head><p>To dynamically update this state K, the reflection agent analyzes the online policy's matured errors at each deployment cycle j. However, acquiring these errors faces a selective-labels asymmetry: missed fraud is easily observable from settled transactions, but false blocks censor their own counterfactual outcomes. Consequently, we compile two matured pools entirely from observable, allowed transactions from previous cycles: the missed-fraud pool (F j ) to drive escalation mining, and the observable r=3 bank (B 3,j ) to ground release safety via rejection inference. A legitimate-dense band in settled B 3,j traffic proxies the censored r=4 traffic, estimating the true positives a release would surrender without relying on unobserved block labels; we validate this proxy against an oracle in Appendix D.7.</p><p>The harness renders this evidence into a tex-tual digest. The offline LLM proposes G j = (A j , Q j , L j ), where A j contains amount atoms, Q j contains qualifier atoms, and L j contains candidate release bands. The deterministic harness enumerates the escalation language H j = {a ∧ q 1 [∧q 2 ] : a ∈ A j , q 1 , q 2 ∈ Q j }, where [∧q 2 ] denotes an optional second qualifier. It then verifies the candidates and updates K. Thus, the LLM defines the search space, while the harness controls validation (Algorithm 1).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Memory Evolution.</head><p>Because deployed rules block matching transactions, their counterfactual outcomes are no longer observed. We therefore reevaluate all signatures each cycle. To avoid pruning a pre-test-verified rule on a thin matured window, we retire it only when its marginal-precision Wilson upper bound is below the operating threshold and it also fails the original train-validation gate.</p><p>Candidates that clear the gate are ranked by their Wilson lower bound and admitted up to a fixed percycle cap. The knowledge state is updated once per cycle from matured evidence; its initialization and replay trajectory are detailed in Appendix B.</p><p>Verification by Bounded Evidence. To mitigate the winner's curse when evaluating many candidates on short time windows, the harness uses onesided Wilson confidence bounds. Suppressing the cycle index j, let p op be the decision agent's operating precision, p marg (h) the precision of transactions newly blocked by escalation h, and p free (b) the fraud rate among transactions released by band b. We require:</p><formula xml:id="formula_3">LCB Wil (p marg (h)) &gt; γ p op , UCB Wil (p free (b)) &lt; p op .<label>(4)</label></formula><p>Together with structural pre-tests, these bounds constrain boundary updates.</p><p>3 Experiments</p><p>3.1 Data and Replay Protocol Dataset. We evaluate a fixed cohort of 16,140 transactions from nine weeks of a production payment-risk stream with an overall 5.04% fraud rate (Table 1); it is a case-control sample (all matured fraud, subsampled legitimate traffic), and every system is scored on all 16,140 transactions. Training and validation each cover two preceding months. 2 Appendix C.1 provides construction de-2 Company policy limits disclosure of the broader stream's distribution and sampling statistics. tails. Statistic Benchmark Transactions 16,140 Fraud transactions 813 Fraud rate 5.04% Entities (P / N) 7,293 (353 / 6,940) Fraud per week 48/86/73/38/73/67/90/235/103 Table 1: Evaluation benchmark. P/N denotes entities with/without confirmed fraud; per-week fraud counts reveal a burst in week 8.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Replay protocol.</head><p>We use time-ordered splits and out-of-time evaluation rather than random partitions. The validation period is used for model selection, and the final period is replayed in timestamp order. Earlier training and validation events may appear as prior transaction history, but their labels are never exposed to the decision agent.</p><p>Metrics. We evaluate precision, recall, F1, and dollar-weighted recall, defined as the ratio of the total amount value of correctly blocked fraudulent transactions to the total value of all actual fraud.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Implementation Details</head><p>We replay the test stream in weekly cycles with a fixed two-cycle maturation lag: the policy for cycle j may use outcomes only through cycle j -2. This maturation wall is enforced by the replay harness, and every cycle is scored once and then frozen, without retrospective re-scoring under a later knowledge state. Before test replay, the same propose-verify pipeline is applied to the preceding train-validation period; subsequent updates use only outcomes exposed by the maturation wall. Full implementation details are provided in Appendix B.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Comparison Systems and Baselines</head><p>We compare systems that isolate tabular learning, the LLM prior, behavioral history, and outcomesupervised adaptation.</p><p>• CatBoost. It is trained on the full training period, with hyperparameter optimization using Optuna.</p><p>We also evaluate CatBoost-periodical, the same model periodically retrained over the stream.</p><p>• Seq-GRU. A supervised GRU over the last-k transaction sequence as the decision agent <ref type="bibr" target="#b17">(Jurgovsky et al., 2018)</ref>.</p><p>• Direct LLM. The LLM scores only the current transaction <ref type="bibr" target="#b14">(Hegselmann et al., 2023)</ref>. • Decision Agent-only. The SR-Fraud decision agent without reflection or an evolving knowledge state.</p><p>• Reflexion. A weekly verbal-memory baseline adapted from <ref type="bibr" target="#b28">Shinn et al. (2023)</ref>.</p><p>• SR-Fraud. The decision agent augmented with our outcome-supervised reflection mechanism. Full feature, training, and adaptation details for all baselines are provided in Appendix C.2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Results and Analysis</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4.1">Overall Detection Performance</head><p>Table 2 yields three main findings.</p><p>Fraud is hard to discover from a single transaction, yet LLMs are strong at reasoning over behavior. Relative to static CatBoost, the direct Sonnet 4.6 reviewer has deltas of -8.0 precision, -21.6 recall, -17.5 F1, and -35.7 dollarweighted recall. Adding recent history changes these gaps to -0.9, +5.0, +1.8, and -7.6, respectively. Opus and GPT-5.4 show the same direction, indicating that behavioral comparison supplies the main signal.</p><p>Reflection improves precision, recall, and dollar-weighted recall together. Relative to the Sonnet 4.6 decision agent, full SR-Fraud improves precision by +5.4, recall by +7.3, F1 by +6.2, and dollar-weighted recall by +19.3 points, at essentially the same block rate (5.97% → 6.08%). All four paired bootstrap intervals exclude zero, including +6.2 F1 [3.6, 9.0] and +19.3 Recall $ [14.3, 24.5]. Against CatBoost-periodical at its 5% point, the deltas are +0.3 precision, +8.1 recall, +3.8 F1, and +7.8 dollar recall; recall and dollar recall exclude zero, while precision and F1 do not. On cohorts with at least one prior transaction, the recall, F1, and dollar-recall advantages over CatBoost-periodical are significant; relative to the decision agent, the dollar-recall gain remains significant in the ≥ 1 and ≥ 2 cohorts (Appendix D.1).</p><p>The larger dollar-recall gain is consistent with feedback asymmetry: missed fraud provides direct labels for escalation, whereas releases rely on a conservative proxy for censored blocks. This favors recovery of value-skewed missed fraud.</p><p>Free-text reflection can destabilize the operating point. Reflexion results show that purely verbal reflection, which summarizes past outcomes in a free-text memory, can accumulate overly broad or aggressive patterns and cause the LLM to block more legitimate transactions. SR-Fraud instead converts reflection into structured candidate rules and verifies each rule against matured evidence before admission. This shows that unverified free-text reflection can be unstable at the required operating point. history depth. Although CatBoost includes rolling history aggregates, these fixed summaries may encode a broad prior that entities with longer histories are safer, while the LLM instead compares the current event directly with the raw episodic sequence. The widening gap motivates further routing historyrich traffic to the contextual LLM layer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4.2">Behavioral Context Drives LLM</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4.3">Detection of an Emerging Fraud Burst</head><p>We isolate the largest test-stream burst, a coordinated low-value fraud attack comprising 206 of the 235 confirmed frauds in week 8, and separately examine a predefined high-value fraud subset (55 frauds) where prevented loss is concentrated (Table <ref type="table">4</ref>). The subset definition was fixed before evaluating model performance; its numerical cutoff is withheld under internal disclosure policy.</p><p>The base LLM detects the unseen burst zeroshot. Both CatBoost and CatBoost-periodical miss much of the burst because their latest models predate the emerging pattern. At their native operating points, the LLM identifies the burst from recent transaction context without first observing labeled examples of the attack; Appendix D.5 confirms the comparison at an exact 6% budget.</p><p>Reflection complements burst detection with high-value coverage. On the burst, SR-Fraud exceeds static CatBoost at its native 5% point by +41.7 recall points and +46.4 dollar-recall points, compared with +38.4 and +34.8 for the decision agent. On the high-value subset, SR-Fraud's deltas are +10.9 and +10.4, whereas the decision agent's are negative. Under the two-cycle maturation wall, week-8 outcomes become available only after the replay ends, so reflection cannot have learned from this burst itself. The two components therefore play distinct roles: the base LLM detects the new volume burst from behavioral context, while previously verified boundary rules found on earlier matured cycles improve high-value coverage.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4.4">Post-Training the Decision Agent</head><p>While the central contribution of this work is the reflection framework, we additionally explore posttraining the decision agent itself. We include this study because its performance, cost, and latency implications are of interest to industry practitioners deploying LLM risk agents at scale; concretely, we compare a commercial API backbone against a self-hosted, domain-adapted model along these three axes. On cost and latency, commercial APIs reduce infrastructure work but introduce per-token pricing, variable network latency, and limited control over model upgrades; and on performance, newer Opus, Sonnet, and GPT releases in fact regress on this benchmark (Table <ref type="table" target="#tab_0">20</ref>). At sustained traffic volume, self-hosting instead trades per-request charges for predictable GPU capacity while enabling domain-specific training and tighter data control. We therefore post-train a selfhosted Qwen3.5-9B decision agent (Qwen Team, 2026) using outcome-supervised rewards with the SkyRL framework <ref type="bibr" target="#b11">(Griggs et al., 2025)</ref>. Despite its smaller size and lack of a symbolic knowledge state, SR-Fraud-PT attains similar detection performance while reducing request latency and, at Table 5: Commercial and self-hosted systems as percentage-point differences from static CatBoost. Latency remains absolute. sufficient sustained volume, modeled serving cost. Table 5 reports the result; Appendix D.12 gives the training recipe and latency measurement. 4 Conclusion We presented SR-Fraud, which combines a stateless contextual LLM with outcome-supervised symbolic reflection for non-stationary payment fraud detection. A deterministic verifier admits and retires boundary rules from matured evidence, preserving one request-time LLM call and an auditable knowledge state. Chronological replay shows that behavioral context and verified reflection improve fraud capture over static and periodically retrained tree baselines; an exact block-count comparison preserves the advantage while holding customer friction fixed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>Confidence bounds. The verifier uses a heuristic one-sided Wilson bound without a formal multipletesting correction. Re-verifying the persisted mainrun candidates across the tested confidence settings yields a stable operating point (Appendix D.8); this sensitivity check does not, however, constitute formal control of adaptive multiple comparisons.</p><p>Hosted-model stochasticity. Performance is stable across the evaluated reflection/decisionbackbone configurations. Repeated full-stream decision replays were not conducted because of their API and computational cost. The entity bootstrap quantifies sampling uncertainty.</p><p>Proprietary evaluation and generality. The study uses one non-releasable production stream. Public fraud benchmarks are typically synthetic or highly anonymized and do not preserve the metadata, entity histories, and delayed-label dynamics required here. The production-derived cohort improves realism but limits independent replication and cross-platform generalization. Company policy also precludes disclosure of the legitimate sampling rate, upstream routing logic, represented traffic share, and production prevalence; we therefore make no end-to-end production-rate claim. Metrics are reported as percentage-point differences relative to the corresponding CatBoost reference.</p><p>Fixed maturation lag. The two-cycle delay approximates the dominant label-maturation pattern summarized from the historical production stream. The replay uses this fixed wall rather than transaction-specific availability times, providing a reproducible approximation while abstracting away proprietary timing details.</p><p>Hosted-provider latency. The reported hosted percentiles are point-in-time, request-level measurements through model providers for this benchmark, rather than production SLO guarantees or full application latency. Provider-side load, request routing, service changes, and network conditions can change these values.</p><p>Off-policy replay. The replay applies SR-Fraud's decisions without altering the stream, so a transaction the policy would have blocked still appears in later histories. Confirmed fraud usually triggers entity denylisting, making subsequent same-entity fraud rare after confirmation. This reduces the issue: pre-confirmation attempts and legitimate counterfactual blocks could still reshape histories. Policy-consistent or shadow evaluation is left to future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Ethics Statement</head><p>The production system operates on payment transaction data. Direct identifiers and designated PII fields are excluded from model prompts. Our reported experiments run the reflection loop fully automatically; in production deployment, disputes are reviewed by a human analyst as part of normal operations and the reflection-loop knowledge update passes an optional human-review checkpoint before deployment. Only a vetted subset of transaction attributes enters the prompt, and content is serialized as data rather than instructions. These controls reduce, but do not eliminate, metadata, re-identification, or prompt-injection risk.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Related Work</head><p>Payment fraud detection. Payment fraud detection operates on heterogeneous transaction data under evolving behavior and delayed supervision. Prior work compares data-mining classifiers <ref type="bibr" target="#b2">(Bhattacharyya et al., 2011)</ref>, studies temporal feature engineering <ref type="bibr" target="#b1">(Bahnsen et al., 2016)</ref>, and analyzes concept-drift adaptation generally <ref type="bibr" target="#b9">(Gama et al., 2014)</ref> and with delayed fraud labels specifically <ref type="bibr" target="#b8">(Dal Pozzolo et al., 2015)</ref>. Sequence-based models directly exploit ordered card activity <ref type="bibr" target="#b17">(Jurgovsky et al., 2018)</ref>, while SCARFF studies scalable streaming credit-card fraud detection <ref type="bibr" target="#b5">(Carcillo et al., 2018)</ref>. TitAnt presents an online, real-time transaction-fraud system at Ant Financial <ref type="bibr" target="#b4">(Cao et al., 2019)</ref>. Scalable tree learners such as XG-Boost, LightGBM, and CatBoost provide efficient tabular baselines <ref type="bibr" target="#b6">(Chen and Guestrin, 2016;</ref><ref type="bibr" target="#b18">Ke et al., 2017;</ref><ref type="bibr" target="#b24">Prokhorenkova et al., 2018)</ref>. SR-Fraud is complementary to this literature: it retains the tabular first pass but adds contextual LLM reasoning and a verified symbolic adaptation layer.</p><p>LLMs and foundation models for financial and tabular data. TabLLM studies few-shot classification by representing tabular examples as text <ref type="bibr" target="#b14">(Hegselmann et al., 2023)</ref>, while UniPredict investigates LLMs as general tabular classifiers <ref type="bibr" target="#b31">(Wang et al., 2023)</ref>. More recently, TLRD <ref type="bibr" target="#b19">(Liang et al., 2026)</ref> distills instance-, dataset-, and comparisonlevel rationales into compact LLMs for tabular prediction and explanation. TabPFN provides a complementary foundation-model approach specialized for small tabular classification problems <ref type="bibr" target="#b15">(Hollmann et al., 2023)</ref>. In finance, FinBERT targets financial text <ref type="bibr" target="#b33">(Yang et al., 2020)</ref>, and BloombergGPT studies domain-specific language-model pretraining for finance <ref type="bibr" target="#b32">(Wu et al., 2023)</ref>. In fraud-specific settings, <ref type="formula">Tan et al. (2026)</ref> Reflective and self-improving agents. Prior agents improve behavior through verbal memory or iterative feedback: Reflexion stores task-derived reflections <ref type="bibr" target="#b28">(Shinn et al., 2023)</ref>, Self-Refine revises outputs using self-feedback <ref type="bibr" target="#b21">(Madaan et al., 2023)</ref>, and Tree of Thoughts searches intermediate rea-soning states <ref type="bibr">(Yao et al., 2023a)</ref>. Related systems interleave reasoning and actions <ref type="bibr">(Yao et al., 2023b)</ref>, combine persistent memory with reflection <ref type="bibr" target="#b23">(Park et al., 2023)</ref>, use external-tool feedback <ref type="bibr" target="#b10">(Gou et al., 2024)</ref>, or request targeted human guidance to update a knowledge repository <ref type="bibr" target="#b13">(He et al., 2025)</ref>. SR-Fraud instead proposes hypotheses from weekly error batches and admits a boundary rule only after deterministic verification against matured labels; its replay requires no human guidance. An escalation requires at least 8 marginal rows and 2 new true positives. For per-cycle corroboration, a cycle votes after 2 matched boundary rows, and a candidate needs at least 2 voting cycles. Retirement requires at least 8 marginal rows, a marginal Wilson upper bound below the operating floor, and failure of the original train-validation gate. A release band requires 20 settled boundary rows, permits at most one dissenting cycle, and must be exercised by settled data to at least half its proposed ceiling. Up to five escalation signatures that clear the gate may be admitted per cycle, ordered by their one-sided Wilson lower bound on marginal precision.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B SR-Fraud Implementation Details</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Temporal protocol.</head><p>Cycles are weekly with a two-cycle maturation lag. To model production label delay conservatively and reproducibly, the replay does not reveal a cycle's outcomes until two later cycles, even though the offline benchmark physically contains every matured label. Reflection runs once per cycle as an offline agentic workflow and may use multiple model calls, none of which lies on the request path. The policy for cycle j is formed only from cycles at most j-2. Each cycle is scored once and frozen; aggregate results never rescore an earlier cycle under a later K. The empty state K ∅ exactly reproduces the frozen decision agent. Although the backtest records physically contain settled labels for every cycle, the digest builder exposes only outcomes permitted by the Algorithm 1 Automated reflection and deployment for cycle j.</p><p>Require: Matured data D ≤j-2 ; prior state Kj-1 = (Sj-1, E rel,j-1 ) 1: dj ← DIGEST(D ≤j-2 , Kj-1) 2: Gj ← REFLECTAGENT(dj), where Gj = (Aj, Qj, Lj) 3: Hj ← ENUMERATE(Aj, Qj) 4:</p><formula xml:id="formula_4">(V esc j , V rel j ) ← VERIFY(Hj, Lj, D ≤j-2 , Kj-1) 5: E rel,j ← SELECTRELEASE(V rel j , E rel,j-1 ) 6: Sj ← RETIRE(Sj-1, D ≤j-2 , E rel,j ) 7: Sj ← ADMITBEST( Sj, V esc j ) 8: Kj ← (Sj, E rel,j ) 9: DECIDECYCLE(j, Kj)</formula><p>Ensure: Updated state Kj maturation wall; this restriction is enforced by the harness rather than by agent behavior.</p><p>Pre-replay construction. Before test replay, SR-Fraud constructs an initial knowledge state by applying the same propose-verify procedure to the training and validation splits. The anonymized atom vocabulary is generated at this point. During replay, the weekly loop updates the deployed state using only matured test-stream outcomes. The complete replay trajectory is retained in the internal audit artifacts.</p><p>Algorithm 1 summarizes the automated update applied before cycle j ( §2.3). Our experiments deploy K j directly; in production, an optional humanreview checkpoint may gate its deployment ( §E).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.2 Velocity Summary Computation</head><p>The velocity block is computed over the recent transaction history as follows. Timestamps are parsed to UTC datetimes; inter-arrival intervals are computed between consecutive transactions and summarised as minimum and median (in minutes). Counts in tail windows (last 10 and 30 minutes before the current transaction) are computed by scanning the sorted timestamp list. Unique-set diversities of multiple important fields are computed from the respective raw fields after stripping null/-NaN values. Historical amounts are extracted and summarized.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.3 Decision Agent Prompt</head><p>Decision Agent System Prompt (abridged; platform and proprietary feature identifiers anonymized) Role. You are a fraud-detection assistant at <ref type="bibr">[Platform]</ref>, reviewing a transaction. The user has m prior successful transactions, but recency does not guarantee trust. A compromised account or a card-testing burst can produce a deceptively consistent history. Decide ALLOW or BLOCK; "fraud" means the user is likely to dispute the transaction (financial loss). Risk scale. 5 Critical (block); 4 High (block/verify); 3 Medium (add friction); 2 Low (allow+monitor); 1 Very Low (allow). Data sources. transaction/checkout fields; [provider's signals]; [provider's signals] (feature names anonymized).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>History.</head><p>up to 15 most recent transactions (oldest→newest, each annotated with elapsed time) plus a computed burst/velocity block; treated as context, not automatic evidence of legitimacy.</p><p>Output. exactly one line: RISK_LEVEL: &lt;1-5&gt;, with no analysis or explanation.</p><p>The parser takes the first RISK_LEVEL:\s*([1-5]) match; a response with no match is treated as allow (never a block), so a malformed generation cannot silently raise the block rate. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.4 Reflection Agent Prompt Reflection Agent Instructions</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Experimental Setup and Baseline Details</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.1 Benchmark Construction</head><p>The production payment-risk stream is proprietary and cannot be released. We characterize the fixed evaluation cohort used for all reported results 6. It contains 16,140 upstream-allowed transactions with matured outcomes, including 813 confirmed fraud cases (5.04% of the benchmark). Company policy prevents disclosure of the broader-stream distribution and sampling statistics. Direct identifiers and label-leaking fields are removed before serialization, and point-in-time prior history is preserved for every retained transaction.</p><p>The cohort is a case-control sample: all matured fraud is retained and legitimate traffic is subsampled, so 5.04% is not the production prevalence. All systems score the same 16,140 transactions. Recall is invariant to this negative subsampling, whereas precision, F1, and block rate describe the benchmark operating point. Production prevalence, routing criteria, and traffic coverage remain proprietary. We therefore interpret results conditionally on this cohort rather than as end-to-end production precision or block rates.</p><p>For chronological replay the benchmark is ordered by timestamp and partitioned into nine weekly cycles ( §3.2). Model training and operatingpoint selection for all systems use earlier, disjoint periods of the same stream that are not part of the evaluation cohort. All splits are disjoint at the transaction level, with no row-level overlap by transaction ID or by the pair of entity hash and timestamp; recurring entities may appear across periods, as expected in a streaming payment setting, and are used only to construct prior-history features from events preceding the current transaction.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Data availability. Legal and compliance restrictions prevent release of transaction-level records.</head><p>To support scrutiny without exposing customer data, we report aggregate cohort statistics and provide the replay protocol, prompts, model settings, and verification procedure in the paper and appendix.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2 Baseline Implementations</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2.1 Supervised CatBoost</head><p>We train CatBoost on an earlier period using more than 100 features, including rolling user-history aggregates. Identifiers and post-outcome fields are</p><p>Prior history Transactions Fraud Fraud rate ≥ 0 (all) 16,140 813 5.04% ≥ 1 prior 10,263 516 5.03% ≥ 2 prior 7,391 346 4.68% ≥ 3 prior 5,650 223 3.95%</p><p>Table 6: Evaluation-cohort composition by available prior-history depth.</p><p>excluded, while categorical variables are consumed natively. We use a positive-class weight and early stopping on the subsequent validation period. We run 50 hyperparameter-optimization trials with Optuna. The search space covers the principal CatBoost capacity, step-size, sampling, and regularization parameters, including tree depth, learning rate, L2 leaf regularization, random strength, bagging temperature, and feature subsampling. We select the trial with the highest validation PR-AUC. For the operating-point comparison, we evaluate the continuous CatBoost score at a 5.0% block-rate operating point. Table <ref type="table" target="#tab_0">2</ref> reports this operating point alongside the realized block rates of the discrete LLM actions.</p><p>To reflect production adaptation, CatBoostperiodical retrains the same model monthly over the evaluation stream. Retraining respects the same two-cycle maturation lag as SR-Fraud, and the validation split is used only for early stopping. C.2.2 Supervised Sequence Model (Seq-GRU) Seq-GRU is a matched-input supervised baseline that controls whether the gain comes from access to episodic history or from reasoning over it. It receives the current transaction and up to k=10 strictly earlier events from the same history index, using the CatBoost feature set with rolling aggregates disabled. A per-event ReLU-dropout projection feeds a three-layer GRU (hidden size 128, packed variable-length sequences) and binary classification head. We train with class-weighted binary cross-entropy and Adam, selecting hyperparameters and early-stopping on validation average precision. Seq-GRU emits a continuous score, so as with CatBoost we evaluate it at a 5.0% block-rate operating point on the evaluation cohort.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2.3 LLM Comparison Systems</head><p>The Direct LLM receives only the current transaction serialized as text <ref type="bibr" target="#b14">(Hegselmann et al., 2023)</ref>; it is the no-history control for the model's singletransaction prior. The Decision Agent-only uses the same online decision procedure but addition-ally receives the Hybrid Episodic Window W u (t), enabling comparison against the entity's recent behavior. Its knowledge state is K ∅ , so it performs no outcome-supervised adaptation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2.4 Reflexion</head><p>Fraud decisions cannot literally reproduce Reflexion's attempt-feedback-retry loop because each transaction is scored only once. We therefore map an episode to one week: the agent scores that week's transactions, waits for their outcomes to mature, writes a verbal reflection on its mistakes, and carries the resulting memory into subsequent weeks. This preserves the attempt-feedbackreflection structure across successive non-retriable batches.</p><p>The baseline uses the same weekly cadence and mechanically enforced maturation wall as SR-Fraud: decisions in cycle j use knowledge derived only from cycles matured by j -2. Its reflection receives the same evidence as SR-Fraud: confirmed false negatives, the observable risk-3 boundary traffic used for rejection inference, and the week's highest-dollar confirmed fraud. At decision time, the memory is static context in the system prompt, and each transaction requires one LLM call; memory writing occurs offline once per week and adds no iterative calls to the live path.</p><p>The deliberate contrast variable is verification. Reflexion maintains a single running free-text knowledge document, which the model rewrites weekly to merge new patterns and remove stale ones. Whatever the model concludes is placed directly into the following week's prompt. Unlike SR-Fraud, candidate rules receive no legitimate-traffic rarity screen, fraud-enrichment test, or promotion gate conditioned on matured precision. We use the least-guarded reflection prompt, without instructions that approximate these checks, so the comparison isolates unverified verbal reflection rather than a partially self-verified variant.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.3 Model Configuration</head><p>We use claude-opus-4-5 <ref type="bibr" target="#b0">(Anthropic, 2025)</ref>, claude-sonnet-4-6 (Anthropic, 2026), and gpt-5.4 (OpenAI, 2026) through an OpenAIcompatible gateway. Single-pass scoring uses no extended thinking, temperature 0.3 where supported, and default top-p. We extract the first RISK_LEVEL: &lt;1-5&gt; match; an unparseable response is treated as allow.</p><p>Prec. Rec. F1 Recall $ ≥ 0 prior (all) ∆ vs Dec. agent +5.4 [2.8,8.1] +7.3 [4.0,10.7] +6.2 [3.6,9.0] +19.3 [14.3,24.5] ∆ vs CatB. period. +0.3 [-4.7,5.1] +8.1 [1.7,14.4] +3.8 [-1.5,8.8] +7.8 [0.6,15.2] ≥ 1 prior ∆ vs Dec. agent +2.0 [-1.7,5.4] +3.5 [-0.2,7.4] +2.7 [-0.6,5.9] +12.4 [7.0,18.3] ∆ vs CatB. period. +3.7 [-3.0,10.3] +16.9 [9.0,24.7] +10.4 [3.3,17.2] +14.4 [5.1,24.1] ≥ 2 prior ∆ vs Dec. agent 0.0 [-4.4,4.2] +0.6 [-3.8,5.2] +0.2 [-3.7,4.1] +7.9 [0.3,15.3] ∆ vs CatB. period. +6.4 [-2.1,15.5] +24.0 [13.9,34.6] +15.7 [7.1,25.1] +23.6 [11.7,36.0] ≥ 3 prior ∆ vs Dec. agent +0.6 [-5.1,6.4] +1.8 [-4.0,7.3] +1.1 [-4.0,6.0] +10.4 [-0.4,20.8] ∆ vs CatB. period. +9.9 [-1.2,20.9] +26.5 [14.6,38.4] +18.9 [8.6,29.3] +29.9 [14.5,44.8]</p><p>Table 7: Paired SR-Fraud-minus-baseline differences with entity-clustered bootstrap 95% confidence intervals. Bold entries exclude zero.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Additional Experiments</head><p>The supplementary experiments are organized into mechanism checks, verifier robustness analyses, and deployment-efficiency comparisons.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.1 Statistical Reliability</head><p>We quantify the reliability of SR-Fraud's improvements with an entity-clustered bootstrap (B=2000). Entities are resampled with replacement, and the same resampled entities are used for both systems so that each paired difference accounts for the shared sample. Table <ref type="table">7</ref> reports the SR-Fraud-minus-baseline differences and their 95% CIs by prior-history cohort; bold entries denote intervals that exclude zero. The reflection gain over the decision agent is reliable on the full benchmark: all four differences are positive with CIs above zero, including +6.2 F1 [3.6, 9.0] and +19.3 Recall $ [14.3, 24.5]. Within smaller history cohorts, the precision/recall/F1 intervals include zero. The dollar-recall gain excludes zero for ≥ 1 (+12.4 [7.0, 18.3]) and ≥ 2 (+7.9 [0.3, 15.3]), while the ≥ 3 interval includes zero (+10.4 [-0.4, 20.8]).</p><p>The comparison with CatBoost-periodical follows a different pattern. The methods have indistinguishable precision and F1 on the full benchmark, while SR-Fraud's recall and dollar recall are significantly higher. From the ≥ 1 cohort onward, recall, F1, and dollar-recall intervals exclude zero and widen with history depth, reaching +29.9 Recall $ [14.5, 44.8] at ≥ 3 prior transactions. Thus, reflection provides a robust overall gain over the frozen decision agent, while the LLM's advantage over the tabular model concentrates where behavioral history is deepest ( §3.4.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.2 History-Content Utilization</head><p>Section 3.4.2 shows that history presence helps. We further test whether the decision agent uses the content of the Hybrid Episodic Window, or whether any plausible-looking history would do. On the ≥ 3-prior-history cohort (5,650 transactions, 223 fraud, 1,771 entities), we score the identical frozen agent (Sonnet 4.6, block at risk ≥ 4) on the identical current transactions under three history conditions: correct (the transaction's real window), shuffled (the recent history of a different, randomly chosen entity, with the current-transaction fields left unchanged; verified 0 self-donors), and nohistory (current transaction only). Only the history block changes.</p><formula xml:id="formula_5">History ∆P ∆R ∆F1 ∆R $ Block CatB.-period. (ref.) 0.0 0.0 0.0 0.0 N/A Correct</formula><p>+9.3 +24.7 +17.8 +19.5 4.50% Shuffled -24.9 +53.8 -14.7 +51.6 60.6% No-history -9.1 -9.8 -10.3 -11.8 1.89%</p><p>Table 8: History-content ablation as percentage-point differences from CatBoost-periodical on the ≥ 3 history cohort.</p><p>The history-content result is also visible relative to CatBoost-periodical. Correct history improves precision, recall, F1, and dollar-weighted recall by +9.3, +24.7, +17.8, and +19.5 points. Wrong-entity history produces a large negative precision delta and a 60.6% block rate, whereas removing history yields negative recall and dollarrecall deltas. The same pattern holds across three donor seeds and with amount-matched donors, confirming that the agent uses entity-specific behavior rather than a generic history indicator.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.3 Proposer Ablation</head><p>We ask whether a classical rule-discovery algorithm can replace the LLM in the weekly proposal stage. All runs use the same decision agent (Sonnet 4.6), maturation wall, verifier, admission budget, and rejection-inference release. Each rule miner independently constructs its pre-replay state and weekly updates; none is initialized from LLMauthored rules or state.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Brute-force search is infeasible on raw features.</head><p>Direct search over the raw feature space faces two practical obstacles (Table <ref type="table">9</ref>). First, discretization produces 527 atoms, making an arity-3 enumeration 2.4 × 10 7 candidates per cycle, nearly 3,000× the 8,473 candidates in the distilled grammar. Every candidate would also need weekly re-verification on matured evidence. Second, a tractable beam approximation over-specializes: greedily extending the highest-precision conjunctions produces extremely narrow rules. The beam policy attains high marginal precision on the transactions it blocks, but covers under 0.1% of benchmark traffic and correspondingly loses 31.0 F1 points and 48.2 dollar-recall points relative to static CatBoost. Greedy precision maximization therefore converges on rules that are pure but operationally inert. The resulting policy fires on just 15 transactions, yielding high purity but near-zero coverage.</p><p>Comparison with established rule miners. We next evaluate three established non-LLM miners as drop-in proposers: FP-Growth <ref type="bibr" target="#b12">(Han et al., 2000)</ref>, which mines frequent itemsets among fraud examples and ranks them by lift; RIPPER (Cohen, 1995), an imbalance-aware sequential-covering method; and WRAcc subgroup discovery <ref type="bibr" target="#b12">(Han et al., 2000)</ref>, which performs beam search using weighted relative accuracy. Each method constructs its own initial state from the training and validation splits and proposes weekly updates through the shared harness. We evaluate each miner on both the reflection agent's selected feature subset and the full raw feature set. Two simple controls provide lower bounds: a random-vocabulary initialization built on the training and validation splits and then held fixed during replay, and CART induction, which finds no fraud-enriched leaf under the 0.6% training prevalence even at depth 8. Table <ref type="table">10</ref> reports the resulting policies.</p><p>Two patterns emerge. First, SR-Fraud yields the strongest F1 and dollar-recall point estimates among the evaluated proposers. It reaches an F1 delta of +8.0 and a dollar-recall delta of +11.7 points, versus at most +5.4 and +9.6 points, respectively, across the six classical-miner configurations. The simple controls provide little additional evidence: the frozen random initialization changes F1 by only 0.2 points relative to no reflection, and Distilled Raw grammar features Atom pool size 37 527 Arity-3 candidates / cycle 8,473 2.4×10 <ref type="table">7</ref> Table <ref type="table">9</ref>: The raw feature space a deterministic proposer faces without the LLM. Exhaustive enumeration over the raw atoms is intractable (2.4 × 10 7 candidates/cycle).</p><p>Proposer (full loop, Sonnet dec.) ∆P ∆R ∆F1 ∆R $ Block CatBoost (reference) 0.0 0.0 0.0 0.0 5.00% No reflection (K∅) -0.9 +5.0 +1.8 -7.6 5.97%</p><p>Random vocabulary (frozen) -2.3 +7.9 +2.0 -1.5 6.75% Decision-tree induction no fraud-enriched leaf found n/a</p><p>Rule miners over the reflection agent's features FP-Growth +1.9 +8.2 +4.8 +4.3 5.94% RIPPER +1.1 +8.1 +4.3 +2.1 6.06% WRAcc subgroup +0.8 +11.4 +5.4 +9.6 6.64%</p><p>Rule miners over raw features FP-Growth +1.9 +5.4 +3.6 -2.3 5.52% RIPPER +0.8 +7.2 +3.8 +0.9 5.99% WRAcc subgroup +4.8 +0.9 +2.7 -11.1 4.47% SR-Fraud (LLM proposer) +4.5 +12.3 +8.0 +11.7 6.08%</p><p>Table <ref type="table">10</ref>: Proposer comparison as percentage-point differences from static CatBoost. Each rule miner constructs its own initial state and weekly proposals; the decision agent, maturation wall, verifier, admission budget, and release mechanism are shared. The independently built random-vocabulary control is held fixed during replay. Each miner is evaluated on the agent-selected and raw feature sets. Operating points are not friction-matched.</p><p>CART finds no usable leaf. Second, the reflection agent's selected feature subset improves both F1 and dollar recall for every classical miner. For FP-Growth, RIPPER, and WRAcc, respectively, the selected/raw F1 deltas are +4.8/+3.6, +4.3/+3.8, and +5.4/+2.7 points; the corresponding dollar-recall deltas are +4.3/-2.3, +2.1/+0.9, and +9.6/-11.1 points. The rawfeature WRAcc run is especially weak on dollar recall because its broad subgroups fail the shared evidence gates. Thus, adding raw features does not close the gap. Together, these results support two complementary roles for the LLM: discovering a compact feature subset and proposing transferable rules within it.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.4 Reflexion Operating-Point Sensitivity</head><p>Because the decision agent emits a discrete risk level in {1, . . . , 5} rather than a continuous score, the Reflexion baseline cannot be thresholded to an exact 5% block budget; only two natural cut points exist: risk ≥ 4 (SR-Fraud's block rule) and the most conservative risk ≥ 5. Table <ref type="table">11</ref> reports both, for all three backbones, under the identical weekly loop and maturation wall of §C.2.4 (each backbone serves as both the decision agent and the reflection author).</p><p>At risk ≥ 4, every Reflexion backbone exceeds the target block budget, with realized block rates ranging from 14.8% to 41.4%. Raising the threshold to risk ≥ 5 does not provide a consistent remedy: Sonnet moves near budget, Opus becomes overly conservative, and GPT-5.4 still blocks well above budget. The free-text memory therefore inherits each backbone's raw escalation tendency. SR-Fraud instead bounds policy changes through matured-evidence admission and a fixed per-cycle cap. Full SR-Fraud is evaluated with Sonnet 4.6 only, so the cross-backbone comparison is used to diagnose Reflexion rather than to claim measured SR-Fraud performance on every backbone.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.5 CatBoost at SR-Fraud's Block Budget</head><p>The ordinal LLM policy does not provide a principled within-tier ranking for forcing it to an arbitrary 5% budget. We therefore leave SR-Fraud completely unchanged and instead evaluate the continuous CatBoost scores at SR-Fraud's native operating point 12. Full SR-Fraud blocks 982 of 16,140 transactions (6.0843%, reported as 6.08%). For each CatBoost variant, we rank transactions by its continuous score and block exactly the top 982;</p><p>Backbone Cut ∆Prec. ∆Rec. ∆F1 ∆Recall $ Block CatBoost (reference) 5% 0.0 0.0 0.0 0.0 5.00% Sonnet 4.6 ≥ 4 -13.3 +23.5 -3.9 +26.1 14.80% Sonnet 4.6 ≥ 5 +7.0 +1.8 +4.2 -6.6 4.34% Opus 4.5 ≥ 4 -22.2 +31.7 -14.8 +19.5 32.24% Opus 4.5 ≥ 5 -10.7 -15.8 -13.6 -30.0 3.79% GPT-5.4 ≥ 4 -25.1 +25.4 -19.6 +10.8 41.44% GPT-5.4 ≥ 5 -22.7 -9.5 -18.8 -21.3 12.06% SR-Fraud (Sonnet 4.6) ≥ 4 +4.5 +12.3 +8.0 +11.7 6.08%</p><p>Table 11: Reflexion operating points as percentage-point differences from static CatBoost.</p><p>labels are used only after selection to compute metrics. No SR-Fraud decision or evaluation row is removed.</p><formula xml:id="formula_6">Method ∆P ∆R ∆F1 ∆R $ Block</formula><p>CatBoost (reference) 0.0 0.0 0.0 0.0 6.08% CatBoost-periodical +3.8 +4.6 +4.1 +5.4 6.08% SR-Fraud +6.8 +8.2 +7.5 +7.3 6.08% Table <ref type="table" target="#tab_1">13</ref> shows the same point-estimate ordering on the burst and high-value subsets under the exact matched budget.</p><p>At the common block count, SR-Fraud has higher point estimates than both tree baselines on all four metrics. An entity-clustered paired bootstrap (B = 2000) gives SR-Fraud-minus-static-CatBoost differences of +6.8 precision Thus, after exact block-count matching, SR-Fraud's precision, recall, and F1 advantages over static CatBoost are significant (dollar recall is positive but its interval includes zero), while none of its differences from CatBoost-periodical is statistically significant.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.6 Reflection-and Decision-Backbone Combinations</head><p>The main results pair each decision agent with its own model as the reflection agent (the diagonal, R = D). Here we vary the two roles independently: the reflection agent R (which proposes boundary hypotheses each cycle) and the decision agent D (which produces the frozen risk scores). All cells use the same deterministic verifier, rejection-inference release, and per-cycle admission cap.</p><p>Reflect. R Decision D ∆P ∆R ∆F1 ∆R $ Sonnet 4.6 Sonnet 4.6 +4.5 +12.3 +8.0 +11.7 Opus 4.5 +6.4 +6.0 +6.2 +1.2 GPT-5.4 -1.0 +6.3 +2.3 +1.4 Opus 4.5 Sonnet 4.6 +5.3 +12.7 +8.7 +13.2 Opus 4.5 +6.2 +3.0 +4.6 -2.2 GPT-5.4 -1.3 +3.4 +0.9 -3.8 GPT-5.4 Sonnet 4.6 +4.9 +11.8 +8.1 +8.7 Opus 4.5 +5.9 +5.2 +5.5 +0.8 GPT-5.4 -1.2 +7.6 +2.7 +2.8 Table 14: Reflection (R) × decision (D) backbone matrix as percentage-point differences from static Cat-Boost. Each cell runs the same propose-verify loop and rejection-inference release. The main table reports the diagonal (R = D).</p><p>Two patterns emerge. The decision agent sets the operating point (columns): D = Sonnet yields the strongest F1/dollar-recall for every reflector, because it routes the most fraud into the reachable r=3 band, whereas D = Opus and D = GPT leave a larger share at r ≤ 2 (out of reflection's reach) and are correspondingly capped. The reflection agent matters much less within a column: with D = Sonnet, the F1 deltas are +8.0/+8.7/+8.1 points for R ∈ {Sonnet, Opus, GPT}, indicating that the propose-verify-refine loop is robust to the proposer backbone.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.7 Rejection-Inference Validation</head><p>Across all replay cycles, the rejection-inference proxy and oracle labels select the same anonymized release family, with the proxy choosing a slightly broader band than the oracle. Relative to static Cat-Boost, the proxy configuration has recall and dollarrecall deltas of +12.3 and +11.7 points; with oracle labels, they become +15.0 and +14.2 points. The block rate changes from 6.08% to 6.55%, and the selected release family never changes. Because release is restricted to the matching risk-4 slice, the resulting policy difference remains localized. This agreement supports the risk-3 bank as a practical proxy, while not implying that it identifies the unobserved counterfactual labels of individual blocked transactions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.8 Verification Confidence Sensitivity</head><p>The admission and release bounds use a one-sided Wilson z = 1.0. We re-verify the persisted mainrun candidates under z ∈ {1.64, 1.96, 2.58} while holding the remaining pipeline fixed; z=1.0 is the reported run. The additional values are common standard-normal critical values spanning approximately 95% to 99.5% one-sided coverage; they serve as sensitivity settings rather than family-wise confidence guarantees. Table <ref type="table">15</ref> shows that the operating point remains stable across these settings.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Setting</head><p>Final rules ∆P ∆R ∆F1 ∆R $ Block CatB. (ref.</p><p>) -0.0 0.0 0.0 0.0 5.00% z = 1.0 11 +4.5 +12.3 +8.0 +11.7 6.08% z = 1.64 6 +3.8 +10.9 +7.1 +8.0 6.00% z = 1.96 6 +3.8 +10.9 +7.1 +8.0 6.00% z = 2.58 6 +4.2 +9.7 +6.8 +6.6 5.76%</p><p>Table 15: Wilson-bound sensitivity as percentage-point differences from static CatBoost. Candidates are reverified with only z changed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.9 Candidate Admissions and Multiplicity</head><p>Table 16 reports the proposal-verification funnel for the headline Sonnet configuration. The persisted atom counts are the unions across iterative proposal rounds. Candidate checks count verifier evaluations across rounds and therefore need not be unique rules. A verified candidate clears the evidence gate; cap-excluded candidates clear that gate but fall outside the fixed per-cycle admission budget.</p><p>Table <ref type="table" target="#tab_4">17</ref> traces the active-signature count per cycle for each self-reflection configuration (R = D), together with the total admissions and retirements. Because r=3 evidence only matures after the twoweek wall, no signature can be corroborated before cycle 4; Opus and GPT first grow at cycle 4, whereas Sonnet first admits new signatures at cycle 5. Each admits its verified families over the following cycles. The three backbones differ sharply in admission behavior: GPT admits the maximum 5 signatures at every growth cycle (20 total, capbound), Opus admits 11 without ever retiring, and Sonnet is the most conservative (8 admissions) and the only configuration to retire (-2 at cycle 6, so its count dips from 10 to 8 before regrowing to 11). Per-cycle corroboration and the fixed cap limit growth but are not a formal multiple-testing correction. The aggregate effect of these online admissions is quantified in Table <ref type="table" target="#tab_5">18</ref>: relative to the evolved system, holding the pre-replay state fixed reduces F1 by 0.4/2.4/1.7 points and dollar-recall by 4.3/11.2/5.9 points for Sonnet/Opus/GPT.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.10 Online Reflection vs. a Static State</head><p>To isolate the contribution of online reflection, we compare each evolved configuration against a control that holds fixed the pre-replay knowledge state constructed from the training and validation splits. The decision agent, initialization procedure, verifier, and rejection-inference release are otherwise unchanged. Table <ref type="table" target="#tab_5">18</ref> reports both. Online reflection improves dollar-recall for every backbone, especially where the static state is weakest relative to the decision agent's reachable pool, confirming that the per-cycle propose-verify updates-rather than a one-time offline construction-drive the gains.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.11 Request-Time Latency Analysis</head><p>SR-Fraud keeps reflection off the request path. Each decision uses one stateless LLM call, after which the knowledge state K is applied deterministically. Table <ref type="table">19</ref> compares this single-pass design with Reflexion and an inference-time reasoning agent, using Sonnet 4.6 and the same Hybrid Episodic Window. Single-pass SR-Fraud and Reflexion remain near 1.3 s at p 50 , whereas chainof-thought raises latency to 47.3 s and greatly increases output length. SR-Fraud instead amortizes reasoning into the offline reflection cycle, improving the policy without adding request-time reasoning calls; its distinction from Reflexion is verification quality rather than latency. Table 19: Request-time latency and output length for single-pass, prompt-memory, and chain-of-thought decision agents.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.12 Post-Training and Deployment Analysis</head><p>Newer closed models do not guarantee better fraud detection. Across three model families, the newer closed release fails to improve fraud detection (Table <ref type="table" target="#tab_0">20</ref>). Opus 5 and Sonnet 5 regress on all four metrics versus Opus 4.5 and Sonnet 4.6; the newer GPT-5.6 (sol) variant raises precision only by becoming far more conservative, leaving its F1 and dollar-recall well below GPT-5.4. In every family the newer model lowers recall, F1, and dollar-recall. This non-monotonic behavior motivates adapting a self-hosted model whose training and deployment are under system control.</p><p>Decision-agent ∆P ∆R ∆F1 ∆R $ CatBoost (reference) 0.0 0.0 0.0 0.0 Opus 4.5 -2.1 -1.5 -1.8 -15.3 Opus 5 -10.8 -2.3 -7.3 -17.2 Sonnet 4.6 -0.9 +5.0 +1.8 -7.6 Sonnet 5 -11.9 -17.2 -15.0 -30.5 GPT-5.4 -11.8 +2.8 -6.4 -11.0 GPT-5.6 (sol) -0.3 -17.9 -12.5 -32. <ref type="table">8</ref> Table <ref type="table" target="#tab_0">20</ref>: Successive closed-model generations as percentage-point differences from static CatBoost.</p><p>Training data and reward. We post-train Qwen/Qwen3.5-9B (Qwen Team, 2026) on prompts rendered in the same transaction format as evaluation. The training split retains all fraud cases and samples three non-fraud transactions per fraud case, yielding roughly 4,000 prompts. The reported SR-Fraud-PT row is this post-trained model evaluated as a single-pass decision agent at the same r ≥ 4 operating point, with no symbolic knowledge state applied; it thus isolates weight-encoded adaptation and is complementary to, not combined with, the reflection layer. Post-training is essential: the untrained base 9B scores far below every other system (Table <ref type="table">5</ref>), so the gain reflects the domain adaptation rather than the backbone's zero-shot ability. The reward maps risk levels 1-5 to signed fraud confidence (-1, -0.5, 0, 0.5, 1) and applies class weights 3 for fraud and 1 for non-fraud, so constant policies have zero expected class-balanced reward.</p><p>Optimization. We trained Qwen3.5-9B using Group Relative Policy Optimization (GRPO; <ref type="bibr" target="#b10">Shao et al., 2024)</ref> with the SkyRL framework <ref type="bibr" target="#b11">(Griggs et al., 2025)</ref> (L40S reserved), $54/day (L40S on-demand), or $81/day (RTX Pro 6000 on-demand), amortized over the day's volume. The measured throughput of 12.96 req/s at concurrency 10 corresponds to approximately 1.1M calls/day under continuous utilization, so all volumes considered here fit on one GPU. Table <ref type="table" target="#tab_6">21</ref> reports the resulting per-call cost as a fraction of the Sonnet and Opus API prices: reserved self-hosting already undercuts Sonnet at 2,500 calls/day, and by 10,000 calls/day every option costs well under a third of the Sonnet price and under a fifth of Opus. Beyond cost, self-hosting avoids sending transaction prompts to an external model API and reduces provider-drift risk.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E Additional Discussion</head><p>Why additive rather than end-to-end LLM? Two considerations argued against replacing the tabular classifier. Latency: the upstream classifier responds in tens of milliseconds; an LLM round-trip is slower. Cost: at sufficiently high traffic volumes, per-request LLM calls can dominate compute spend.</p><p>Why retain human review? The reported replay is fully automated. In production, an optional human checkpoint can review each knowledgestate changelog before deployment. Because updates are weekly and review occurs offline, this control does not affect request-time latency.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>System∆P ∆R ∆F1 ∆R $ p90 (s)CatBoost (reference) 0.0 0.0 0.0 0.0 &lt;0.1 Decision Agent -0.9 +5.0 +1.8 -7.6 2.02 SR-Fraud +4.5 +12.3 +8.0 +11.7 2.03Base 9B (no post-train) -18.8 -9.1 -15.2 -25.0 0.94 SR-Fraud-PT (9B) +5.4 +10.5 +7.8 +20.1 0.94</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><figDesc>present a case study of LLMs on structured financial data, and<ref type="bibr" target="#b25">Qu et al. (2025)</ref> study LLM-enhanced self-evolving reinforcement learning for multi-step e-commerce fraud detection. SR-Fraud instead focuses on a frozen request-time scorer and outcome-supervised symbolic updates, without online parameter optimization.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>B. 1</head><label>1</label><figDesc>Verification and Replay ConfigurationReflection Configuration. All reflection constants are fixed across cycles. The pre-test rarity ceiling is ρ = 0.020 of legitimate traffic. Its conditional-precision floor is 0.30 on trainvalidation, with at least 10 matched frauds. Hyperparameters are chosen based on the validation phase. Both one-sided Wilson bounds use z = 1.0, and the escalation admission margin is γ = 1.15.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><figDesc>(abridged schema; leaf-feature values anonymized) Role. During each offline cycle, construct a structured hypothesis space indicating where to look for boundary errors. The agent may refine its proposal over multiple model calls, but only the deterministic verifier can admit or retire a rule. Evidence digest (input). matured per-cycle operating statistics; the composition of the risk-3 bank; confirmed fraud that remains allowed under the current knowledge state; and fraud-vs-legitimate profiles for eligible features. Final output (strict JSON). {"amount_grid":[. . . ], "qualifiers":[. . . ], "release_grid":[. . . ], "rationale":". . . "}. The rationale is retained for audit but never executed. amount_grid: permitted numeric atoms; qualifiers: up to ∼30 single leaf-feature atoms; release_grid: a few conjunctive release bands. Atom grammar. Single atoms are numeric FIELD OP VALUE (≥, ≤, &gt;, &lt;, =), categorical equalities over the closed leaf-feature set, or named Boolean flags. Only release_grid may join permitted atoms with &amp;; the harness constructs escalation conjunctions from amount_grid and qualifiers. Any atom outside the fixed vocabulary is dropped. Constraints. Propose candidate feature families and ranges, not deployable decisions; prefer general leaflevel qualifiers; and do not bind proposals to the decision agent's emitted risk level.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><figDesc>[2.1, 11.5], +8.2 recall [1.3, 14.6], +7.5 F1 [2.1, 12.7], and +7.3 dollar recall [-1.1, 15.2]. Against CatBoostperiodical, the differences are +3.1 precision [-1.8, 7.6], +3.7 recall [-2.8, 10.4], +3.3 F1 [-1.8, 8.4], and +1.9 dollar recall [-5.4, 9.1].</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 2 :</head><label>2</label><figDesc>Overall performance as percentage-point differences from static CatBoost. Block rates and latency remain absolute.</figDesc><table><row><cell>Method</cell><cell cols="4">∆Prec. ∆Recall ∆F1 ∆Recall $</cell><cell>Block</cell><cell cols="2">p90 (s) Mean (s)</cell></row><row><cell>CatB. (ref.)</cell><cell>0.0</cell><cell>0.0</cell><cell>0.0</cell><cell>0.0</cell><cell>5.00%</cell><cell>&lt;0.1</cell><cell>&lt;0.1</cell></row><row><cell>CatBoost-periodical</cell><cell>+4.2</cell><cell>+4.1</cell><cell>+4.2</cell><cell>+3.9</cell><cell>5.00%</cell><cell>&lt;0.1</cell><cell>&lt;0.1</cell></row><row><cell>Seq-GRU</cell><cell>-2.5</cell><cell>+6.5</cell><cell>+1.4</cell><cell>+4.0</cell><cell>5.00%</cell><cell>&lt;0.1</cell><cell>&lt;0.1</cell></row><row><cell cols="2">Direct LLM (current transaction only)</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>GPT-5.4</cell><cell>-18.5</cell><cell>-4.0</cell><cell>-13.7</cell><cell>-15.5</cell><cell>10.32%</cell><cell>1.06</cell><cell>0.81</cell></row><row><cell>Opus 4.5</cell><cell>-19.2</cell><cell>-7.1</cell><cell>-15.0</cell><cell>-18.0</cell><cell>9.68%</cell><cell>2.01</cell><cell>1.35</cell></row><row><cell>Sonnet 4.6</cell><cell>-8.0</cell><cell>-21.6</cell><cell>-17.5</cell><cell>-35.7</cell><cell>2.16%</cell><cell>1.71</cell><cell>1.21</cell></row><row><cell cols="4">Decision Agent-only: SR-Fraud online agent, no reflection</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>GPT-5.4</cell><cell>-11.8</cell><cell>+2.8</cell><cell>-6.4</cell><cell>-11.0</cell><cell>8.60%</cell><cell>1.70</cell><cell>1.27</cell></row><row><cell>Opus 4.5</cell><cell>-2.1</cell><cell>-1.5</cell><cell>-1.8</cell><cell>-15.3</cell><cell>5.10%</cell><cell>1.97</cell><cell>1.28</cell></row><row><cell>Sonnet 4.6</cell><cell>-0.9</cell><cell>+5.0</cell><cell>+1.8</cell><cell>-7.6</cell><cell>5.97%</cell><cell>2.02</cell><cell>1.44</cell></row><row><cell cols="2">Reflexion: verbal reflection (risk ≥ 4)</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>GPT-5.4</cell><cell>-25.1</cell><cell>+25.4</cell><cell>-19.6</cell><cell>+10.8</cell><cell>41.44%</cell><cell>2.48</cell><cell>2.22</cell></row><row><cell>Opus 4.5</cell><cell>-22.2</cell><cell>+31.7</cell><cell>-14.8</cell><cell>+19.5</cell><cell>32.24%</cell><cell>2.81</cell><cell>2.00</cell></row><row><cell>Sonnet 4.6</cell><cell>-13.3</cell><cell>+23.5</cell><cell>-3.9</cell><cell>+26.1</cell><cell>14.80%</cell><cell>2.85</cell><cell>1.70</cell></row><row><cell>SR-Fraud (full system)</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>GPT-5.4</cell><cell>-1.2</cell><cell>+7.6</cell><cell>+2.7</cell><cell>+2.8</cell><cell>6.44%</cell><cell>1.71</cell><cell>1.28</cell></row><row><cell>Opus 4.5</cell><cell>+6.2</cell><cell>+3.0</cell><cell>+4.6</cell><cell>-2.2</cell><cell>4.59%</cell><cell>1.97</cell><cell>1.28</cell></row><row><cell>Sonnet 4.6</cell><cell>+4.5</cell><cell>+12.3</cell><cell>+8.0</cell><cell>+11.7</cell><cell>6.08%</cell><cell>2.03</cell><cell>1.45</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 3 :</head><label>3</label><figDesc>Table3evaluates fixed models across cumulative history cohorts. As history deepens, the LLM advantage over both CatBoost variants widens with Performance by prior-history depth as percentage-point differences from static CatBoost within each cohort.</figDesc><table><row><cell></cell><cell></cell><cell></cell><cell cols="2">∆Precision</cell><cell></cell><cell></cell><cell cols="3">∆Dollar-recall</cell></row><row><cell>Prior history</cell><cell cols="2">n CatB.</cell><cell>CatB. period.</cell><cell>Dec. agent</cell><cell cols="2">SR-Fraud CatB.</cell><cell>CatB. period.</cell><cell>Dec. agent</cell><cell>SR-Fraud</cell></row><row><cell>≥ 0 (all)</cell><cell>16,140</cell><cell>0.0</cell><cell>+4.2</cell><cell>-0.9</cell><cell>+4.5</cell><cell>0.0</cell><cell>+3.9</cell><cell>-7.6</cell><cell>+11.7</cell></row><row><cell>≥ 1 prior</cell><cell>10,263</cell><cell>0.0</cell><cell cols="2">+5.8 +7.5</cell><cell>+9.5</cell><cell>0.0</cell><cell cols="2">+7.9 +9.9</cell><cell>+22.3</cell></row><row><cell>≥ 2 prior</cell><cell>7,391</cell><cell>0.0</cell><cell cols="2">+8.6 +15.0</cell><cell>+15.0</cell><cell cols="3">0.0 +11.4 +27.1</cell><cell>+35.0</cell></row><row><cell>≥ 3 prior</cell><cell>5,650</cell><cell cols="3">0.0 +11.9 +21.2</cell><cell>+21.8</cell><cell cols="3">0.0 +13.6 +33.1</cell><cell>+43.5</cell></row><row><cell>Detector</cell><cell cols="3">∆Recall ∆Recall $</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>Week-8 burst (n = 206)</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>CatBoost (reference)</cell><cell>0.0</cell><cell></cell><cell>0.0</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>CatBoost-periodical</cell><cell cols="2">+9.2</cell><cell>+6.6</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="3">Decision agent (Sonnet 4.6) +38.4</cell><cell>+34.8</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>SR-Fraud</cell><cell cols="2">+41.7</cell><cell>+46.4</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">Emerging high-value vector (n = 55)</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>CatBoost (reference)</cell><cell>0.0</cell><cell></cell><cell>0.0</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>CatBoost-periodical</cell><cell cols="2">-3.7</cell><cell>-1.9</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="3">Decision agent (Sonnet 4.6) -16.4</cell><cell>-15.3</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>SR-Fraud</cell><cell cols="2">+10.9</cell><cell>+10.4</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table><note><p>Table 4: Burst and high-value performance as percentage-point differences from static CatBoost within each subset. Other systems retain their native operating points.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 12 :</head><label>12</label><figDesc>Performance at a common block count as percentage-point differences from the budget-matched CatBoost reference.</figDesc><table><row><cell>Method</cell><cell cols="4">Week-8 burst High-value vector</cell></row><row><cell></cell><cell cols="3">∆R ∆R $ ∆R</cell><cell>∆R $</cell></row><row><cell cols="2">CatBoost (reference) 0.0</cell><cell>0.0</cell><cell>0.0</cell><cell>0.0</cell></row><row><cell cols="4">CatBoost-periodical +10.2 +6.3 -1.8</cell><cell>-0.2</cell></row><row><cell>SR-Fraud</cell><cell cols="3">+34.5 +35.3 +9.1</cell><cell>+8.7</cell></row><row><cell cols="5">Table 13: Subset performance at the common 6.08%</cell></row><row><cell cols="5">block count as percentage-point differences from Cat-</cell></row><row><cell>Boost.</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 16 :</head><label>16</label><figDesc>Headline proposal-verification funnel by replay cycle. A/Q/R denotes amount atoms, qualifier atoms, and release bands. Checks are verifier evaluations across iterative rounds, not deduplicated candidate rules.</figDesc><table><row><cell cols="7">Cycle Atoms A/Q/R Checks Verified Cap-excl. Admitted Retired</cell></row><row><cell>3</cell><cell>8/33/3</cell><cell>1,092</cell><cell>0</cell><cell>0</cell><cell>0</cell><cell>0</cell></row><row><cell>4</cell><cell>10/34/5</cell><cell>1,449</cell><cell>0</cell><cell>0</cell><cell>0</cell><cell>0</cell></row><row><cell>5</cell><cell>10/34/5</cell><cell>1,612</cell><cell>7</cell><cell>2</cell><cell>5</cell><cell>0</cell></row><row><cell>6</cell><cell>10/36/5</cell><cell>1,378</cell><cell>0</cell><cell>0</cell><cell>0</cell><cell>2</cell></row><row><cell>7</cell><cell>11/36/5</cell><cell>1,467</cell><cell>1</cell><cell>0</cell><cell>1</cell><cell>0</cell></row><row><cell>8</cell><cell>11/37/4</cell><cell>1,440</cell><cell>0</cell><cell>0</cell><cell>0</cell><cell>0</cell></row><row><cell>9</cell><cell>11/37/5</cell><cell>1,351</cell><cell>2</cell><cell>0</cell><cell>2</cell><cell>0</cell></row><row><cell>Total</cell><cell>-</cell><cell>9,789</cell><cell>10</cell><cell>2</cell><cell>8</cell><cell>2</cell></row><row><cell cols="5">Active sigs. after cycle 1 3 4 5 6 7 9</cell><cell></cell><cell cols="2">Σadm. Σret.</cell></row><row><cell cols="2">Sonnet×Sonnet</cell><cell cols="4">5 5 5 10 8 9 11</cell><cell>8</cell><cell>2</cell></row><row><cell>Opus×Opus</cell><cell></cell><cell cols="4">9 9 14 19 19 19 20</cell><cell>11</cell><cell>0</cell></row><row><cell>GPT×GPT</cell><cell></cell><cell cols="4">5 5 10 10 15 20 25</cell><cell>20</cell><cell>0</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 17 :</head><label>17</label><figDesc>Active escalation-signature count per reflection cycle for each self-reflection (R = D) configuration, from the state deployed at the start of replay through the state after the final cycle, with total admissions (Σadm.) and retirements (Σret.). Growth is gated by per-cycle corroboration on matured evidence and a fixed admission cap of 5 per cycle. GPT saturates that cap at every growth cycle (+5 each), indicating it proposes more corroborated candidates than the cap admits; Sonnet is the most selective and the only configuration to retire rules (-2 at cycle 6 on later evidence).</figDesc><table><row><cell cols="2">Config (R = D) State</cell><cell>∆P ∆R ∆F1 ∆R $</cell></row><row><cell>Sonnet 4.6</cell><cell cols="2">Static state (reference) Evolved state (SR-Fraud) +0.4 +0.5 +0.4 +4.3 0.0 0.0 0.0 0.0</cell></row><row><cell>Opus 4.5</cell><cell cols="2">Static state (reference) Evolved state (SR-Fraud) 0.0 +4.2 +2.4 +11.2 0.0 0.0 0.0 0.0</cell></row><row><cell>GPT-5.4</cell><cell cols="2">Static state (reference) Evolved state (SR-Fraud) +1.4 +2.1 +1.7 +5.9 0.0 0.0 0.0 0.0</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 18 :</head><label>18</label><figDesc>Online reflection relative to a static-state control for each self-reflection configuration. Values are within-backbone percentage-point differences; the decision agent, initialization procedure, verifier, and release mechanism are matched.</figDesc><table><row><cell>Configuration</cell><cell cols="3">p50 (s) p95 (s) Out tok</cell></row><row><cell>Single-pass / SR-Fraud</cell><cell>1.31</cell><cell>2.41</cell><cell>11</cell></row><row><cell cols="2">Reflexion (prompt memory) 1.38</cell><cell>3.91</cell><cell>11</cell></row><row><cell>Reasoning/CoT agent</cell><cell>47.3</cell><cell>61.5</cell><cell>2,484</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 21 :</head><label>21</label><figDesc>, using eight completions per prompt and Low-Rank Adaptation (LoRA;<ref type="bibr" target="#b16">Hu et al., 2022)</ref> on all linear layers (rank 32, α = 64, Kaiming initialization). The run uses three epochs, train batch size 64, learning rate 5 × 10 -5 , and KL coefficient 10 -3 . It is then evaluated with vLLM 0.20.2 in bfloat16.Detection and adaptability. Post-training allows the smaller self-hosted model to reach a detection profile similar to the commercial SR-Fraud configuration and supports local GPU serving. Its knowledge, however, is encoded in model weights: tracking new fraud patterns requires another training and deployment cycle. In contrast, SR-Fraud can incorporate verified symbolic rules between model refreshes. The two mechanisms are therefore complementary: post-training provides a strong base policy, while reflection supplies an auditable adaptation channel between retraining cycles.Serving and latency measurement. We serve the post-trained 9B decision agent locally with vLLM 0.20.2 in bfloat16 on a single NVIDIA L40S GPU, exposing an OpenAI-compatible endpoint. We measure request-time latency on 200 held-out prompts at concurrency 10, timing each call from submission to the first-line risk verdict. On this setup the self-hosted agent has a median request latency of 0.74 s and a p 90 of 0.94 s (Table5), below the corresponding p 90 of the hosted Sonnet 4.6 decision agent and full SR-Fraud (2.02 s) reported in Table2, which are billed per token and served through a hosted API. A self-hosted model therefore trades per-token cost for provisioned GPU capacity while keeping the single request-time LLM call well within the authorization-path latency budget.Cost trade-off. The two serving modes have opposite cost structures: a hosted API charges a flat per-token amount per call, whereas a self-hosted GPU is a fixed daily cost amortized over the day's calls. At 6,000 input and 11 output tokens per call, a call costs 1.82 cents on Sonnet ($3/$15 per 1M in/out tokens) and 3.03 cents on Opus ($5/$25). Serving the 9B agent on one GPU costs $34/day .45 0.37 / 0.22 0.25 / 0.15 0.19 / 0.11 L40S (on-demand) 1.19 / 0.71 0.59 / 0.36 0.40 / 0.24 0.30 / 0.18 Pro 6000 (on-demand) 1.78 / 1.07 0.89 / 0.53 0.59 / 0.36 0.44 / 0.27 Self-hosted 9B per-call cost relative to the Sonnet and Opus API price (6,000 input / 11 output tokens; Sonnet 1.82 cents, Opus 3.03 cents per call), as a multiple of each API's cost. Self-hosted cost is the fixed GPU $/day divided by daily volume on a single node; values below 1× mean self-hosting is cheaper.</figDesc><table><row><cell>Self-hosted 9B</cell><cell></cell><cell cols="2">Calls / day</cell><cell></cell></row><row><cell>(× Sonnet / Opus)</cell><cell>2,500</cell><cell>5,000</cell><cell>7,500</cell><cell>10,000</cell></row><row><cell>L40S (reserved)</cell><cell>0.75 / 0</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Anthropic</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note>Introducing Claude Opus 4.5. Anthropic. 2026. Claude Sonnet 4.6 System Card</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Feature engineering strategies for credit card fraud detection</title>
+		<author>
+			<persName><forename type="first">Alejandro</forename><surname>Correa Bahnsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Djamila</forename><surname>Aouada</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Expert Systems with Applications</title>
+		<imprint>
+			<biblScope unit="volume">51</biblScope>
+			<biblScope unit="page" from="134" to="142" />
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+	<note>Aleksandar Stojanovic, and Björn Ottersten</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Data mining for credit card fraud: A comparative study</title>
+		<author>
+			<persName><forename type="first">Siddhartha</forename><surname>Bhattacharyya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjeev</forename><surname>Jha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kurian</forename><surname>Tharakunnel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Christopher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Westland</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Decision support systems</title>
+		<imprint>
+			<biblScope unit="volume">50</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="602" to="613" />
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Language models are few-shot learners</title>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Brown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Mann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nick</forename><surname>Ryder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Melanie</forename><surname>Subbiah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jared</forename><forename type="middle">D</forename><surname>Kaplan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prafulla</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arvind</forename><surname>Neelakantan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pranav</forename><surname>Shyam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Girish</forename><surname>Sastry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanda</forename><surname>Askell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sandhini</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ariel</forename><surname>Herbert-Voss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gretchen</forename><surname>Krueger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Henighan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rewon</forename><surname>Child</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><surname>Ramesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Ziegler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Clemens</forename><surname>Winter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="1877" to="1901" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Titant: online real-time transaction fraud detection in ant financial</title>
+		<author>
+			<persName><forename type="first">Shaosheng</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinxing</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cen</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaolong</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Qi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page" from="2082" to="2093" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Scarff: a scalable framework for streaming credit card fraud detection with spark</title>
+		<author>
+			<persName><forename type="first">Fabrizio</forename><surname>Carcillo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Dal Pozzolo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yann-Aël</forename><surname>Le Borgne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olivier</forename><surname>Caelen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yannis</forename><surname>Mazzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gianluca</forename><surname>Bontempi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Information fusion</title>
+		<imprint>
+			<biblScope unit="volume">41</biblScope>
+			<biblScope unit="page" from="182" to="194" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Xgboost: A scalable tree boosting system</title>
+		<author>
+			<persName><forename type="first">Tianqi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlos</forename><surname>Guestrin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 22nd acm sigkdd international conference on knowledge discovery and data mining</title>
+		<meeting>the 22nd acm sigkdd international conference on knowledge discovery and data mining</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="785" to="794" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Fast effective rule induction</title>
+		<author>
+			<persName><surname>William W Cohen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Machine learning proceedings</title>
+		<imprint>
+			<publisher>Elsevier</publisher>
+			<date type="published" when="1995">1995. 1995</date>
+			<biblScope unit="page" from="115" to="123" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Credit card fraud detection and concept-drift adaptation with delayed supervised information</title>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Dal Pozzolo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Giacomo</forename><surname>Boracchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olivier</forename><surname>Caelen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cesare</forename><surname>Alippi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gianluca</forename><surname>Bontempi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2015 international joint conference on Neural networks (IJCNN)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="1" to="8" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">A survey on concept drift adaptation</title>
+		<author>
+			<persName><forename type="first">João</forename><surname>Gama</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Indrė</forename><surname>Žliobaitė</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Albert</forename><surname>Bifet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mykola</forename><surname>Pechenizkiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abdelhamid</forename><surname>Bouchachia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM computing surveys (CSUR)</title>
+		<imprint>
+			<biblScope unit="volume">46</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="1" to="37" />
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Critic: Large language models can self-correct with toolinteractive critiquing</title>
+		<author>
+			<persName><forename type="first">Zhibin</forename><surname>Gou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhihong</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yeyun</forename><surname>Gong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yujiu</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Duan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">2024</biblScope>
+			<biblScope unit="page" from="57734" to="57811" />
+		</imprint>
+	</monogr>
+	<note>Weizhu Chen, and 1 others</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Evolving skyrl into a highly-modular rl framework</title>
+		<author>
+			<persName><forename type="first">Tyler</forename><surname>Griggs</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sumanth</forename><surname>Hegde</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiyi</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dacheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charlie</forename><surname>Ruan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Philipp</forename><surname>Moritz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kourosh</forename><surname>Hakhamaneshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Liaw</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akshay</forename><surname>Malik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matei</forename><surname>Zaharia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note>Notion Blog</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Mining frequent patterns without candidate generation</title>
+		<author>
+			<persName><forename type="first">Jiawei</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Pei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiwen</forename><surname>Yin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM sigmod record</title>
+		<imprint>
+			<biblScope unit="volume">29</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="1" to="12" />
+			<date type="published" when="2000">2000</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Enabling selfimproving agents to learn at test time with humanin-the-loop guidance</title>
+		<author>
+			<persName><forename type="first">Yufei</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruoyu</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yulin</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Sui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cheng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luca</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bryan</forename><surname>Hooi</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.emnlp-industry.115</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing: Industry Track</title>
+		<meeting>the 2025 Conference on Empirical Methods in Natural Language Processing: Industry Track<address><addrLine>Suzhou (China</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="1625" to="1653" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">TabLLM: Few-shot classification of tabular data with large language models</title>
+		<author>
+			<persName><forename type="first">Stefan</forename><surname>Hegselmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alejandro</forename><surname>Buendia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hunter</forename><surname>Lang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Monica</forename><surname>Agrawal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoyi</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Sontag</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 26th International Conference on Artificial Intelligence and Statistics</title>
+		<meeting>the 26th International Conference on Artificial Intelligence and Statistics</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="5549" to="5581" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">TabPFN: A transformer that solves small tabular classification problems in a second</title>
+		<author>
+			<persName><forename type="first">Noah</forename><surname>Hollmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Katharina</forename><surname>Eggensperger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Hutter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Eleventh International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Edward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Sequence classification for credit-card fraud detection. Expert systems with applications</title>
+		<author>
+			<persName><forename type="first">Johannes</forename><surname>Jurgovsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Granitzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Konstantin</forename><surname>Ziegler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sylvie</forename><surname>Calabretto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pierre-Edouard</forename><surname>Portier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liyun</forename><surname>He-Guelton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olivier</forename><surname>Caelen</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">100</biblScope>
+			<biblScope unit="page" from="234" to="245" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Lightgbm: A highly efficient gradient boosting decision tree</title>
+		<author>
+			<persName><forename type="first">Guolin</forename><surname>Ke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Finley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taifeng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weidong</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiwei</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tie-Yan</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">Tianyuan</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuwei</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junsheng</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyu</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tian</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiqun</forename><surname>Zuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaodong</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xueru</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.08295</idno>
+		<title level="m">Tlrd: Teaching llms to reason over tabular data with tri-level rationale distillation</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Learning under concept drift: A review</title>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anjin</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feng</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joao</forename><surname>Gama</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangquan</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on knowledge and data engineering</title>
+		<imprint>
+			<biblScope unit="volume">31</biblScope>
+			<biblScope unit="issue">12</biblScope>
+			<biblScope unit="page" from="2346" to="2363" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Self-refine: Iterative refinement with self-feedback</title>
+		<author>
+			<persName><forename type="first">Aman</forename><surname>Madaan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niket</forename><surname>Tandon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prakhar</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Skyler</forename><surname>Hallinan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luyu</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sarah</forename><surname>Wiegreffe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Uri</forename><surname>Alon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nouha</forename><surname>Dziri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shrimai</forename><surname>Prabhumoye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiming</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shashank</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bodhisattwa</forename><surname>Prasad Majumder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Katherine</forename><surname>Hermann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sean</forename><surname>Welleck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Yazdanbakhsh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Clark</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="46534" to="46594" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title/>
+		<author>
+			<persName><surname>Openai</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">GPT-5.4 Thinking System Card</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Generative agents: Interactive simulacra of human behavior</title>
+		<author>
+			<persName><forename type="first">Sung</forename><surname>Joon</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O'</forename><surname>Joseph</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carrie</forename><forename type="middle">Jun</forename><surname>Brien</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meredith</forename><forename type="middle">Ringel</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Percy</forename><surname>Morris</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><forename type="middle">S</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bernstein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 36th annual acm symposium on user interface software and technology</title>
+		<meeting>the 36th annual acm symposium on user interface software and technology</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="1" to="22" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Aleksandr Vorobev, Anna Veronika Dorogush, and Andrey Gulin</title>
+		<author>
+			<persName><forename type="first">Liudmila</forename><surname>Prokhorenkova</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gleb</forename><surname>Gusev</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page">31</biblScope>
+		</imprint>
+	</monogr>
+	<note>Catboost: unbiased boosting with categorical features</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Llmenhanced self-evolving reinforcement learning for multi-step e-commerce payment fraud risk detection</title>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Qu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhurong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daisuke</forename><surname>Yagi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zach</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yinan</forename><surname>Shan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Zahradnik</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 63rd Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="page" from="92" to="103" />
+		</imprint>
+	</monogr>
+	<note>Industry Track)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title level="m" type="main">Qwen3.5: Towards native multimodal agents</title>
+		<author>
+			<persName><forename type="first">Qwen</forename><surname>Team</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<author>
+			<persName><forename type="first">Zhihong</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peiyi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qihao</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Runxin</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junxiao</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiao</forename><surname>Bi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haowei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingchuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">K</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2402.03300</idno>
+		<title level="m">Yang Wu, and 1 others. 2024. Deepseekmath: Pushing the limits of mathematical reasoning in open language models</title>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Reflexion: language agents with verbal reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Noah</forename><surname>Shinn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Federico</forename><surname>Cassano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashwin</forename><surname>Gopinath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karthik</forename><surname>Narasimhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shunyu</forename><surname>Yao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">Rule-based credit risk assessment model using multi-objective evolutionary algorithms. Expert systems with applications</title>
+		<author>
+			<persName><forename type="first">Makram</forename><surname>Soui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ines</forename><surname>Gasmi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Salima</forename><surname>Smiti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Khaled</forename><surname>Ghédira</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">126</biblScope>
+			<biblScope unit="page" from="144" to="157" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Understanding structured financial data with llms: A case study on fraud detection</title>
+		<author>
+			<persName><forename type="first">Xuwei</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yao</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xueru</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 64th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Long Papers</publisher>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="23375" to="23390" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<title level="m" type="main">Unipredict: Large language models are universal tabular classifiers</title>
+		<author>
+			<persName><forename type="first">Ruiyu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zifeng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jimeng</forename><surname>Sun</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2310.03266</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<author>
+			<persName><forename type="first">Shijie</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ozan</forename><surname>Irsoy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steven</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vadim</forename><surname>Dabravolski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Dredze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Gehrmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prabhanjan</forename><surname>Kambadur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Rosenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gideon</forename><surname>Mann</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2303.17564</idno>
+		<title level="m">Bloomberggpt: A large language model for finance</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Christopher Siy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Allen</forename><surname>Uy</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Huang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2006.08097</idno>
+		<title level="m">Finbert: A pretrained language model for financial communications</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">2023a. Tree of thoughts: Deliberate problem solving with large language models</title>
+		<author>
+			<persName><forename type="first">Shunyu</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dian</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Izhak</forename><surname>Shafran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Griffiths</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karthik</forename><surname>Narasimhan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in neural information processing systems</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="11809" to="11822" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">2023b. React: Synergizing reasoning and acting in language models</title>
+		<author>
+			<persName><forename type="first">Shunyu</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dian</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Izhak</forename><surname>Shafran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Karthik R Narasimhan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Cao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Eleventh International Conference on Learning Representations</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

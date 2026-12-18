@@ -1,0 +1,656 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Decomposing Docker Container Startup Performance: A Three-Tier Measurement Study on Heterogeneous Infrastructure</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-02">February 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Shamsher</forename><surname>Khan</surname></persName>
+							<email>shamsher.khan.research@gmail.com</email>
+							<affiliation key="aff0">
+								<orgName type="laboratory">Senior DevOps Engineer GlobalLogic (Hitachi Group</orgName>
+								<orgName type="institution">IEEE Senior Member</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Decomposing Docker Container Startup Performance: A Three-Tier Measurement Study on Heterogeneous Infrastructure</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-02">February 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">F94E755D48E7302832C7E083C2224F40</idno>
+					<idno type="arXiv">arXiv:2602.15214v1[cs.PF]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-14T18:44+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>container performance</term>
+					<term>Docker</term>
+					<term>Over-layFS</term>
+					<term>startup latency</term>
+					<term>benchmarking</term>
+					<term>cloud infrastructure</term>
+					<term>virtualization overhead</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Container startup latency is a critical performance metric for CI/CD pipelines, serverless computing, and auto-scaling systems, yet practitioners lack empirical guidance on how infrastructure choices affect this latency. We present a systematic measurement study that decomposes Docker container startup into constituent operations across three heterogeneous infrastructure tiers: Azure Premium SSD (cloud SSD), Azure Standard HDD (cloud HDD), and macOS Docker Desktop (developer workstation with hypervisor-based virtualization). Using a reproducible benchmark suite that executes 50 iterations per test across 10 performance dimensions, we quantify previously unmeasured relationships between infrastructure configuration and container runtime behavior. Our key findings include: (1) container startup is dominated by runtime overhead rather than image size, with only 2.5% startup variation across images ranging from 5 MB to 155 MB on SSD; (2) storage tier selection imposes a 2.04× startup penalty (HDD 1157 ms vs. SSD 568 ms);</p><p>(3) Docker Desktop's hypervisor layer introduces a 2.69× startup penalty and 9.5× higher CPU throttling variance compared to native Linux; (4) Over-layFS write performance collapses by up to two orders of magnitude compared to volume mounts on SSD-backed storage; and (5) Linux namespace creation contributes only 8-10 ms (&lt; 1.5%) of total startup time. All measurement scripts, raw data, and analysis tools are publicly available.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Linux containers have become the dominant deployment unit for native cloud applications, with Docker serving as the de facto standard runtime for development and CI/CD environments <ref type="bibr" target="#b2">[3,</ref><ref type="bibr" target="#b22">23]</ref>. The performance characteristics of containers, particularly the startup latency, directly impact developer productivity, CI/CD pipeline throughput, and auto-scaling responsiveness <ref type="bibr" target="#b20">[21,</ref><ref type="bibr" target="#b21">22]</ref>.</p><p>Despite widespread adoption, there is a persistent gap between development-environment performance and production behavior. Practitioners commonly observe that containers behave differently across infrastructure tiers, yet empirical measurements quantifying these differences are largely absent from the literature. Existing research has focused primarily on comparing containers with virtual machines <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b1">2,</ref><ref type="bibr" target="#b4">5]</ref> or optimizing container startup for serverless workloads <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b6">7,</ref><ref type="bibr" target="#b7">8]</ref>, treating the container runtime as a monolithic unit rather than decomposing it into individually measurable components.</p><p>This paper addresses three research questions: RQ1 (Decomposition): How does container startup time decompose into constituent operations, and which operations are infrastructure-dependent versus architecture-invariant? RQ2 (Invariants): Which container runtime prim-itives exhibit platform-invariant behavior, and what is the practical significance of this invariance for infrastructure planning? RQ3 (Storage Tier Impact): Under what conditions does storage tier selection materially impact container performance, and what are the quantifiable trade-offs?</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.1">Contributions</head><p>This paper makes the following contributions:</p><p>(1) A systematic decomposition of container startup latency into kernel-level primitives (namespace creation, cgroup configuration) and infrastructure-dependent operations (OverlayFS mount, storage I/O), measured across three heterogeneous tiers with statistical rigor (n = 50 iterations, 95% confidence intervals, non-parametric significance tests).</p><p>(2) Empirical quantification of the Docker Desktop virtualization tax: a 2.69× startup penalty and 9.5× higher CPU throttling variance compared to native Linux.</p><p>(3) Identification of a storage-layer performance paradox in OverlayFS: write throughput drops to 0.11-0.15× of volume mount speed, while metadata operations are 1.3-4.8× faster on OverlayFS than on volume mounts.</p><p>(4) An open-source benchmark suite that enables reproducible cross-platform container performance evaluation <ref type="bibr" target="#b24">[25]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.2">Paper Organization</head><p>Section 2 discusses related work. Section 3 describes our methodology. Section 4 presents results organized by research question. Section 5 discusses implications. Section 6 addresses limitations. Section 7 concludes.</p><p>2 Related Work</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Container vs. Virtual Machine Performance</head><p>The foundational work by Felter et al. <ref type="bibr" target="#b0">[1]</ref> provided the first rigorous comparison between Docker containers and KVM virtual machines, demonstrating near-native container performance with overhead concentrated in I/O-intensive workloads using the AUFS storage driver. Seo et al. <ref type="bibr" target="#b1">[2]</ref> confirmed faster startup for containers versus VMs. Casalicchio <ref type="bibr" target="#b2">[3]</ref> surveyed container orchestration, noting that the startup latency varies with the orchestration overhead. Ferreira and Sinnott <ref type="bibr" target="#b3">[4]</ref> found bounded orchestration overhead on managed Kubernetes. Gupta and Nahrstedt <ref type="bibr" target="#b4">[5]</ref> characterized containers on edge devices, reporting minimal CPU overhead but significant storage degradation. These studies treat the container runtime as a monolithic unit. Our work differs by decomposing the startup into individually measurable components.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Container Startup Optimization</head><p>Oakes et al. <ref type="bibr" target="#b5">[6]</ref> analyzed Linux container primitives and implemented SOCK for serverless workloads, confirming that kernel-level isolation contributes minimal latency. Du et al. <ref type="bibr" target="#b6">[7]</ref> proposed a Catalyzer for sub-millisecond startup via snapshotbased initialization. Akkus et al. <ref type="bibr" target="#b7">[8]</ref> presented SAND for serverless optimization. Grambow et al. <ref type="bibr" target="#b8">[9]</ref> provided systematic benchmarking for container orchestrators.</p><p>Our work complements these efforts by quantifying the decomposition of startup latency across infrastructure tiers, enabling informed optimization decisions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Storage-Layer Performance</head><p>Sharma et al. <ref type="bibr" target="#b9">[10]</ref> studied containers at scale, finding that storage I/O contention compounds overhead. The Linux kernel documentation on OverlayFS <ref type="bibr" target="#b15">[16]</ref> and cgroups v2 <ref type="bibr" target="#b16">[17]</ref> provides an architectural context. Empirical measurements of copy-up overhead and write performance across storage tiers are largely absent from the literature, a gap that our work addresses.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Measurement Methodology</head><p>Gregg <ref type="bibr" target="#b12">[13]</ref> established systematic approaches for Linux performance analysis. Ferraro Petrillo et al. <ref type="bibr" target="#b13">[14]</ref> analyzed container engines using 100+ iterations with confidence intervals-practices we adopt. Iosup et al. <ref type="bibr" target="#b14">[15]</ref> demonstrated the importance of workload characterization.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.5">Positioning</head><p>Our work uniquely combines: (1) systematic decomposition of container startup, (2) cross-tier comparison across heterogeneous storage, and (3) identification of platform-invariant primitives alongside platform-dependent operations. Table <ref type="table">1</ref> summarizes.</p><p>Table 1: Comparison with related work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Study</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Scope Dec. Tiers</head><p>Felter <ref type="bibr" target="#b0">[1]</ref> Single host No No Oakes <ref type="bibr" target="#b5">[6]</ref> Serverless Part. No Du <ref type="bibr" target="#b6">[7]</ref> Serverless Yes No Petrillo <ref type="bibr" target="#b13">[14]</ref> Multi-eng.</p><p>No No Gupta <ref type="bibr" target="#b4">[5]</ref> Edge/IoT No No This work</p><p>Multi-tier Yes Yes 3 Methodology</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Platform Configuration</head><p>We selected three platforms that represent different infrastructure tiers (Table <ref type="table" target="#tab_0">2</ref>): Azure Premium SSD and Standard HDD share identical VM specifications (Standard_D2s_v3, 2 vCPU, 8 GB), isolating the storage tier as the independent variable. The Stan-dard_D2s_v3 configuration represents the most commonly deployed general-purpose VM tier in Azure and is frequently used for CI/CD build agents and development workloads <ref type="bibr" target="#b20">[21]</ref>. The macOS platform introduces hypervisor-based virtualization via Docker Desktop's LinuxKit VM. We emphasize that the ma-cOS results are intended to characterize developer environments rather than provide an architectural comparison with cloud CPUs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Container Images</head><p>Three images spanning 5-155 MB: alpine:latest (3 MB, 1 layers), nginx:latest (67 MB, 7 layers) and python:3.11-slim (155 MB, 5 layers). </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Measurement Procedure</head><p>All measurements were automated using a bash script that recorded timing data in CSV format. Timing uses nanosecond-precision host-side timestamps. For warm starts, images were pre-pulled. For cold starts, the file system caches were cleared by drop_caches with a 2-second sleep between iterations. On macOS, cache clearing cannot reach Docker Desktop's internal VM caches, documented as a limitation (Section 6).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Statistical Methods</head><p>Each measurement was repeated 50 times (n = 10 for pull tests, n = 20 for cold starts). We report the mean (µ), standard deviation (σ), and 95% confidence interval:</p><formula xml:id="formula_0">CI 95 = µ ± 1.96 × σ √ n (<label>1</label></formula><formula xml:id="formula_1">)</formula><p>We applied the Mann-Whitney U test for significance (α = 0.05) and Cliff's delta (d) for effect size: |d| &lt; 0.147 (negligible), &lt; 0.33 (small), &lt; 0.474 (medium), ≥ 0.474 (large). Raw data and scripts are available at <ref type="bibr" target="#b24">[25]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Container Startup Latency (RQ1)</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.1">Warm-Start Performance</head><p>Table <ref type="table" target="#tab_1">3</ref> presents warm-start latency across all platform-image combinations.</p><p>Finding 1: Image size has minimal impact on startup. On Premium SSD, warm-start latency varies only 554-568 ms across images ranging from 5 MB to 155 MB-a 2.5% difference. Runtime overhead (namespace creation, cgroup setup, OverlayFS Finding 3: Docker Desktop virtualization tax is 2.69×. macOS (1528 ms) vs. SSD (568 ms) for alpine. For nginx, the penalty reaches 3.28×. This originates from the LinuxKit VM, virtio block device, and hypervisor scheduling. Figure <ref type="figure" target="#fig_0">1</ref> visualizes this cross-platform comparison. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.2">Variance Analysis</head><p>The coefficient of variation (CV) reveals scheduling jitter: Premium SSD CV= 3.4%, Standard HDD CV= 8.3%, macOS CV= 32.8%. The 9.6× higher CV on macOS quantifies hypervisor-induced scheduling unpredictability.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Platform-Invariant Primitives (RQ2) 4.2.1 Namespace Creation</head><p>Namespace creation requires 7.94 ms (SSD, σ = 2.05) and 8.45 ms (HDD, σ = 2.57), contributing &lt; 1.5% of total startup. Near-identical results confirm this is CPU-bound, not I/O-bound-a platforminvariant primitive.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.2">CPU Throttling Accuracy</head><p>Under --cpus=0.5 (target: 50%), Premium SSD achieves µ = 60.52% (σ = 3.79), Standard HDD µ = 48.21% (σ = 16.24), and macOS µ = 71.63% (σ = 36.14). The 9.5× variance increase from SSD to macOS demonstrates that two-level scheduling (ma-cOS → LinuxKit → CFS) produces compounding inaccuracy. To our knowledge, this is the first empirical quantification of virtualization-compounded CFS scheduling variance. Figure <ref type="figure">2</ref> illustrates the variance distribution across platforms.</p><p>Figure <ref type="figure">2:</ref> CPU throttling accuracy under --cpus=0.5 (target: 50%). Box plots show median, IQR, and outliers. macOS exhibits 9.5× higher variance with outliers reaching 247%, demonstrating compounded CFS scheduling inaccuracy through two-level virtualization.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.3">Network Overhead</head><p>Bridge vs. host network overhead is 0.04 ms on SSD and 0.06 ms on HDD-negligible. On macOS, both modes show ∼34 ms RTT (17× slower) because all traffic traverses the hypervisor's virtual network. The bridge-host difference (1.55 ms) is not significant (p = 0.37, Cliff's δ = 0.104).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Storage Tier Impact (RQ3) 4.3.1 Sequential Write Performance</head><p>Table <ref type="table" target="#tab_2">4</ref> presents 256 MB sequential write throughput. We report medians due to heavy right-skew in OverlayFS distributions (SSD OverlayFS median 1.10 MB/s vs. mean 21.40 MB/s). This skew arises from intermittent page-cache burst behavior: the Linux kernel occasionally satisfies the entire dd write from page cache before initiating disk flush, reporting completion at memory speed (∼1 GB/s). In the majority runs, writes are synchronously committed to the storage device at the expected throughput. The bimodal pattern is consistent across both Azure tiers but absent on macOS, where the virtio layer enforces sequential commit ordering. On both Azure tiers, OverlayFS writes are two orders of magnitude slower than volume mounts because each write triggers copy-up, converting sequential I/O to random I/O. On macOS, performance is comparable (1.06×, p = 0.21, not significant), likely because Docker Desktop's virtio layer already serializes I/O. Figure <ref type="figure" target="#fig_1">3</ref> visualizes the OverlayFS write collapse.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.2">Metadata Operations</head><p>Counterintuitively, OverlayFS is faster than volume mounts for 500-file creation: on HDD, OverlayFS achieves 173 ms vs. volume 834 ms (4.8× faster). This occurs because OverlayFS metadata writes go directly to the upper directory without filesystem journaling overhead. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.3">Memory Efficiency</head><p>Page cache sharing efficiency is approximately 0% across all platforms: three identical nginx containers consume 3× the memory of one (e.g., 9.88 MB total vs. 3.29 MB each on Azure). Each container's separate OverlayFS mount creates distinct page cache entries.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Discussion</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Startup Decomposition Model</head><p>Our measurements support a decomposition model:</p><formula xml:id="formula_2">T startup = T kernel + T runtime + T storage (tier)<label>(2)</label></formula><p>where T kernel ≈ 8 ms (invariant, σ &lt; 3 ms) and T storage varies 2.04-2.41× between SSD and HDD. The dominance of T runtime over T kernel (&lt; 1.5% contribution) indicates that optimization targeting namespace or cgroup primitives yields negligible returns.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">OverlayFS Performance Paradox</head><p>OverlayFS performs catastrophically for sequential writes (0.006-0.010× of volume speed) but outperforms volumes for metadata operations (1.3-4.8× faster). Sequential writes trigger copy-up (readmodify-write with random I/O); metadata operations write only to the upper directory, bypassing filesystem journaling. This inverts the conventional wisdom that volume mounts universally outperform OverlayFS.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Implications for Practitioners</head><p>CI/CD pipelines: The 2.04× HDD-to-SSD ratio means a pipeline running 500 container operations per day saves ∼5 minutes by selecting SSD.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Development environments: The 2.69× Docker Desktop penalty means performance benchmarks on macOS do not represent production behavior.</head><p>Write-heavy workloads: Applications performing sequential writes should use volume mounts. For metadata-heavy workloads (file creation, directory operations), OverlayFS actually outperforms volumes.</p><p>CPU-sensitive workloads: Docker Desktop's 9.5× higher CFS variance makes it unsuitable for validating resource limit configurations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Limitations and Future Work</head><p>Our study evaluates a single VM size (2 vCPU, 8 GB) and three container images; heavyweight images (e.g., CUDA containers) may exhibit different patterns. All measurements use sequential execution; concurrent scheduling may introduce contention effects <ref type="bibr" target="#b9">[10]</ref>. On macOS, drop_caches cannot reach Docker Desktop's VM caches, making coldstart measurements unreliable-the observed cold &lt; warm inversion is an artifact. OverlayFS write performance shows extreme right-skew on Azure; we report medians to mitigate this.</p><p>Future work should extend to concurrent container scheduling, alternative runtimes (notably Podman, whose rootless mode uses user namespaces differently and may exhibit distinct namespace creation overhead), cgroups v1 vs. v2, additional storage tiers (NVMe, network-attached), and Kubernetesorchestrated measurements.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Conclusion</head><p>This paper presented a systematic decomposition of Docker container startup performance across three infrastructure tiers with statistically rigorous measurements. Container startup decomposes into platform-invariant kernel operations (∼8 ms, &lt; 1.5%) and platform-dependent storage/runtime operations (550-1850 ms). Image size contributes minimally (2.5% variation on SSD). Storage tier imposes a 2.04× penalty. Docker Desktop introduces a 2.69× startup penalty and 9.5× CFS variance increase. OverlayFS write speed is 0.006-0.010× of volume mount speed, but metadata operations are 1.3-4.8× faster on OverlayFS-inverting the conventional recommendation. These findings provide practitioners with empirical guidance for infrastructure selection and optimization prioritization.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Warm-start latency comparison across platforms and images. Error bars show 95% confidence intervals. The 2.04× HDD penalty and 2.69× Docker Desktop penalty are visible across all image sizes.</figDesc><graphic coords="4,72.00,420.57,229.02,140.19" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Write throughput: OverlayFS vs. volume mounts. On Azure, OverlayFS collapses to 0.006-0.010× of volume speed due to copy-up overhead. On macOS, the difference is not significant (p = 0.21) because the virtio layer already serializes I/O.</figDesc><graphic coords="5,310.98,72.00,229.01,132.60" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 2 :</head><label>2</label><figDesc>Platform configurations.</figDesc><table><row><cell></cell><cell>Prem. SSD</cell><cell>Std HDD</cell><cell>macOS DD</cell></row><row><cell>CPU</cell><cell cols="3">2 vCPU (Xeon) 2 vCPU (Xeon) M1 Pro</cell></row><row><cell>Mem.</cell><cell>8 GB</cell><cell>8 GB</cell><cell>16 GB</cell></row><row><cell>Stor.</cell><cell>SSD (LRS)</cell><cell>HDD (LRS)</cell><cell>APFS/VM</cell></row><row><cell cols="2">Docker 28.x</cell><cell>28.x</cell><cell>28.4.0</cell></row><row><cell>Driver</cell><cell>overlay2</cell><cell>overlay2</cell><cell>overlayfs</cell></row><row><cell>Virt.</cell><cell>None</cell><cell>None</cell><cell>HV.f</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 3 :</head><label>3</label><figDesc>Warm-start latency (ms). Mean ± 95% CI (σ). n = 50.</figDesc><table><row><cell>Platform</cell><cell>alpine</cell><cell>nginx</cell><cell>python</cell></row><row><cell>Prem. SSD</cell><cell>568 ± 5</cell><cell>564 ± 12</cell><cell>554 ± 6</cell></row><row><cell></cell><cell>(σ = 19)</cell><cell>(σ = 42)</cell><cell>(σ = 22)</cell></row><row><cell>Std HDD</cell><cell>1157 ± 27</cell><cell>1287 ± 36</cell><cell>1334 ± 35</cell></row><row><cell></cell><cell>(σ = 96)</cell><cell>(σ = 131)</cell><cell>(σ = 126)</cell></row><row><cell cols="4">macOS DD 1528 ± 139 1850 ± 155 1859 ± 139</cell></row><row><cell></cell><cell>(σ = 502)</cell><cell>(σ = 560)</cell><cell>(σ = 502)</cell></row></table><note><p>mount preparation) dominates. This pattern weakens on slower storage: HDD shows 15.3% variation, macOS shows 21.7%.</p><p>Finding 2: Storage tier imposes a 2.04× penalty. Alpine warm-start on HDD (1157 ms) is 2.04× slower than SSD (568 ms). This ratio increases with image complexity: nginx 2.28×, python 2.41×.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>Write performance-median (MB/s), n = 50.</figDesc><table><row><cell>Platform</cell><cell cols="2">OverlayFS Volume</cell><cell>Ratio</cell><cell>p</cell></row><row><cell>Prem. SSD</cell><cell>1.1</cell><cell>194.0</cell><cell>0.006×</cell><cell>-</cell></row><row><cell>Std HDD</cell><cell>1.3</cell><cell>136.6</cell><cell>0.010×</cell><cell>-</cell></row><row><cell>macOS DD</cell><cell>238.1</cell><cell>224.5</cell><cell cols="2">1.06× 0.21</cell></row></table></figure>
+		</body>
+		<back>
+
+			
+			<div type="acknowledgement">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Acknowledgments</head><p>Benchmark infrastructure provisioned on Microsoft Azure. Docker Desktop testing on Apple Silicon. The author thanks the open-source community for the container ecosystem enabling this research.</p></div>
+			</div>
+
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">An updated performance comparison of virtual machines and Linux containers</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Felter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ferreira</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rajamony</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rubio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IEEE ISPASS</title>
+		<meeting>IEEE ISPASS</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="171" to="172" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Performance comparison analysis of Linux container and virtual machine for building cloud</title>
+		<author>
+			<persName><forename type="first">K.-T</forename><surname>Seo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H.-S</forename><surname>Hwang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I.-Y</forename><surname>Moon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O.-Y</forename><surname>Kwon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B.-J</forename><surname>Kim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Adv. Sci. Technol. Lett</title>
+		<imprint>
+			<biblScope unit="volume">66</biblScope>
+			<biblScope unit="page" from="105" to="111" />
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Container orchestration: A survey</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Casalicchio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Systems Modeling: Methodologies and Tools</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="221" to="235" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">A performance evaluation of containers running on managed Kubernetes services</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">P</forename><surname>Ferreira</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Sinnott</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IEEE Cloud-Com</title>
+		<meeting>IEEE Cloud-Com</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="199" to="208" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Performance characterization of containers in edge computing</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Nahrstedt</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.02082</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">SOCK: Rapid task provisioning with serverless-optimized containers</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Oakes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Houck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Harter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">C</forename><surname>Arpaci-Dusseau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">H</forename><surname>Arpaci-Dusseau</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX ATC</title>
+		<meeting>USENIX ATC</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="57" to="70" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Catalyzer: Submillisecond startup for serverless computing with initialization-less booting</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM ASPLOS</title>
+		<meeting>ACM ASPLOS</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="467" to="481" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">SAND: Towards high-performance serverless computing</title>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">E</forename><surname>Akkus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Rimac</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Stein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Satzke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Beck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Aditya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Hilt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX ATC</title>
+		<meeting>USENIX ATC</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Benchmarking the performance of microservice applications: A systematic approach</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Grambow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Pfandzelter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Burchard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Schubert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Bermbach</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM/SPEC ICPE</title>
+		<meeting>ACM/SPEC ICPE</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Containers and virtual machines at scale: A comparative study</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Sharma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Chaufournier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Shenoy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">C</forename><surname>Tay</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM Middleware</title>
+		<meeting>ACM Middleware</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="1" to="13" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">My VM is lighter (and safer) than your container</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Manco</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM SOSP</title>
+		<meeting>ACM SOSP</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Unikernels: Rise of the virtual library operating system</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Madhavapeddy</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Queue</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<author>
+			<persName><forename type="first">B</forename><surname>Gregg</surname></persName>
+		</author>
+		<title level="m">Systems Performance: Enterprise and the Cloud</title>
+		<imprint>
+			<publisher>Pearson</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">2</biblScope>
+		</imprint>
+	</monogr>
+	<note>nd ed.</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">A qualitative and quantitative analysis of container engines</title>
+		<author>
+			<persName><forename type="first">U</forename><surname>Ferraro Petrillo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Di Giacomo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">Ferraro</forename><surname>Petrillo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Romano</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">J. Syst. Softw</title>
+		<imprint>
+			<biblScope unit="volume">209</biblScope>
+			<biblScope unit="issue">111965</biblScope>
+			<date type="published" when="2024">2024</date>
+			<pubPlace>Art</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Performance analysis of cloud computing services for many-tasks scientific computing</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Iosup</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE TPDS</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page" from="931" to="945" />
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">OverlayFS</title>
+		<ptr target="https://www.kernel.org/doc/Documentation/filesystems/overlayfs.txt" />
+	</analytic>
+	<monogr>
+		<title level="m">Linux Kernel Documentation</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Control Groups v2</title>
+		<ptr target="https://www.kernel.org/doc/Documentation/cgroup-v2.txt" />
+	</analytic>
+	<monogr>
+		<title level="m">Linux Kernel Documentation</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Docker Documentation, &quot;Storage Drivers</title>
+		<ptr target="https://docs.docker.com/storage/storagedriver/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">A component-based performance comparison of four hypervisors</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hwang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><forename type="middle">Y</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Wood</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IFIP/IEEE IM</title>
+		<meeting>IFIP/IEEE IM</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="159" to="168" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">KVM, Xen and Docker: A performance analysis for ARM based NFV and cloud computing</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Raho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Spyridakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Paolino</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Raho</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IEEE AIEEE</title>
+		<meeting>IEEE AIEEE</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Serverless in the wild: Characterizing and optimizing the serverless workload at a large cloud provider</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Shahrad</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX ATC</title>
+		<meeting>USENIX ATC</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Cloud programming simplified: A Berkeley view on serverless computing</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Jonas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Tech. Rep. UCB/EECS</title>
+		<imprint>
+			<date type="published" when="2019">2019-3, 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">A Kubernetes controller for managing the availability of elastic microservice-based stateful applications</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Abdollahi Vayghan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">A</forename><surname>Saied</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Toeroe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Khendek</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">J. Syst. Softw</title>
+		<imprint>
+			<biblScope unit="volume">175</biblScope>
+			<date type="published" when="2021">110924, 2021</date>
+			<pubPlace>Art</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Tracing Systems</title>
+		<ptr target="https://www.kernel.org/doc/html/latest/trace/index.html" />
+	</analytic>
+	<monogr>
+		<title level="m">Linux Kernel Documentation</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Docker Internals Guide-Measurement Toolkit</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Khan</surname></persName>
+		</author>
+		<ptr target="https://github.com/opscart/docker-internals-guide" />
+	</analytic>
+	<monogr>
+		<title level="j">GitHub</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note>Online</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>
