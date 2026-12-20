@@ -30,7 +30,7 @@ log_file="logs/eval/$(date +'%Y-%m-%d %H:%M:%S').log"
 PYTHONUNBUFFERED=1 \
 uv run src/eval.py \
 	--input-dir "generate_result_2" \
-	--output "data/eval.json" \
+	--output "results/eval.json" \
 	--provider local \
 	--llm-model "Qwen/Qwen3-8B-AWQ" \
 	--embedding-model "Qwen/Qwen3-Embedding-4B" \
