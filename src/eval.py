@@ -670,11 +670,20 @@ async def _evaluate_embedding_phase(
 		}
 		for source_file, values in file_score_values.items()
 	}
-	return {
+	summary = {
 		**_summarize_scores(score_values),
 		"context_sources": _summarize_context_sources(context_source_totals),
 		"files": file_summaries,
 	}
+	with output_path.open("a", encoding="utf-8") as output_file:
+		output_file.write(
+			json.dumps(
+				{"summary": summary},
+				ensure_ascii=False,
+			)
+			+ "\n"
+		)
+	return summary
 
 
 def _create_ragas_llm(

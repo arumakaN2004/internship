@@ -555,8 +555,16 @@ class EvaluationPhaseTests(unittest.IsolatedAsyncioTestCase):
 				"estimated_input_tokens=5 output_tokens=not_applicable",
 				output.getvalue(),
 			)
-			result = json.loads(output_path.read_text(encoding="utf-8"))
+			output_records = [
+				json.loads(line)
+				for line in output_path.read_text(encoding="utf-8").splitlines()
+			]
+			result = output_records[0]
 			self.assertEqual(result["metrics"]["answer_relevance"], 0.8)
+			self.assertEqual(
+				output_records[-1]["summary"]["files"]["answers.jsonl"]["metrics"]["answer_relevance"],
+				{"count": 1, "mean": 0.8},
+			)
 			self.assertEqual(summary["answer_relevance"], {"count": 1, "mean": 0.8})
 			self.assertEqual(summary["faithfulness"], {"count": 1, "mean": 0.7})
 

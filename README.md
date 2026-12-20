@@ -454,7 +454,10 @@ context, those two scores are left as `null` and excluded from their averages.
 Use `--provider`, `--input-dir`, `--output`, `--llm-model`, `--max-retries`,
 `--embedding-model`, or `--base-url` to configure the run.
 The final summary reports metric means for each input file as well as overall
-means. Contexts tagged with `source_type=arxiv_api_search_result` or
+means in the terminal and in the final JSONL record of the output file. The
+summary record uses the `summary` key and contains overall metric entries,
+`context_sources`, and per-file `files` entries. Contexts tagged with
+`source_type=arxiv_api_search_result` or
 `source_type=citation_reference` are counted and their per-file and overall
 proportions are reported; contexts without either tag are reported as
 unclassified. Per-record scores also include the three context-source ratios
