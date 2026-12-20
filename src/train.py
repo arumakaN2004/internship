@@ -33,6 +33,12 @@ def get_args_from_script() -> argparse.Namespace:
 	parser.add_argument("--local_rank", type=int, default=0)
 	parser.add_argument("--dataset", type=str, default="qa")
 	parser.add_argument("--qa_path", type=str, default="data/QA.jsonl")
+	parser.add_argument(
+		"--output_dir",
+		type=str,
+		default=None,
+		help="Directory for epoch checkpoints (default: snap/<loss_fn>).",
+	)
 	parser.add_argument("--max_seq_length", type=int, default=512)
 	parser.add_argument("--model_name", type=str, default="sentence-transformers/all-mpnet-base-v2")
 	parser.add_argument(
@@ -134,7 +140,10 @@ def _save_checkpoint(
 	epoch_loss: float,
 	project_root: Path,
 ) -> Path:
-	snap_dir = project_root / "snap" / args.loss_fn
+	output_dir = getattr(args, "output_dir", None)
+	snap_dir = Path(output_dir) if output_dir else project_root / "snap" / args.loss_fn
+	if not snap_dir.is_absolute():
+		snap_dir = project_root / snap_dir
 	snap_dir.mkdir(parents=True, exist_ok=True)
 
 	checkpoint_dir = snap_dir / f"epoch_{epoch}"

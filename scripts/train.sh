@@ -34,10 +34,12 @@ PYTHONUNBUFFERED=1 \
 uv run src/train.py \
     --local_rank 0 \
     --max_seq_length 512 \
-    --model_name sentence-transformers/all-mpnet-base-v2 \
+    --model_name Qwen/Qwen3-Embedding-8B \
+	--quantization 4bit \
 	--loss_fn cosine_sim \
     --batch_size 16 \
     --optim adamw \
     --lr 1e-3 \
     --epoch 5 \
+	--output_dir snap/qwen_csine_sim \
     > "$log_file" 2>&1

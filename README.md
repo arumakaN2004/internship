@@ -344,6 +344,9 @@ The LoRA defaults are rank 8, alpha 16, and dropout 0.1, configurable with
 `--lora_r`, `--lora_alpha`, and `--lora_dropout`.
 Set the training batch size with `--batch-size N` (or `--batch_size N`); when
 using `scripts/train.sh`, set `BATCH_SIZE=N` (default: 32).
+Set `--output_dir PATH` to write epoch checkpoints under that directory as
+`epoch_N` (relative paths are resolved from the project root). Without this
+option, checkpoints continue to be written under `snap/<loss_fn>`.
 
 `src/test_model.py` loads checkpoints without quantization by default. Choose
 `--quantization 8bit` or `--quantization 4bit` to load a checkpoint in the

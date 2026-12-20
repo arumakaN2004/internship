@@ -25,6 +25,11 @@ class TrainModelTests(unittest.TestCase):
 					args = get_args_from_script()
 				self.assertEqual(args.batch_size, 12)
 
+	def test_checkpoint_output_directory_can_be_set(self) -> None:
+		with patch.object(sys, "argv", ["train.py", "--output_dir", "checkpoints/custom"]):
+			args = get_args_from_script()
+		self.assertEqual(args.output_dir, "checkpoints/custom")
+
 	def test_compute_loss_delegates_to_metric_functions(self) -> None:
 		query_embeddings = torch.ones(2, 3)
 		answer_embeddings = torch.ones(2, 3)
@@ -58,6 +63,31 @@ class TrainModelTests(unittest.TestCase):
 			self.assertEqual(
 				checkpoint_dir,
 				Path(temporary_dir) / "snap" / "mnrl" / "epoch_3",
+			)
+			self.assertTrue((checkpoint_dir / "training_meta.json").is_file())
+
+	def test_checkpoint_uses_configured_output_directory(self) -> None:
+		class FakeEmbeddingModel:
+			def save(self, output_dir) -> None:
+				output_dir.mkdir(parents=True)
+
+		args = argparse.Namespace(
+			loss_fn="mnrl",
+			qa_path="data/QA.jsonl",
+			output_dir="custom_checkpoints",
+		)
+		with tempfile.TemporaryDirectory() as temporary_dir:
+			checkpoint_dir = _save_checkpoint(
+				FakeEmbeddingModel(),
+				args,
+				epoch=2,
+				epoch_loss=0.25,
+				project_root=Path(temporary_dir),
+			)
+
+			self.assertEqual(
+				checkpoint_dir,
+				Path(temporary_dir) / "custom_checkpoints" / "epoch_2",
 			)
 			self.assertTrue((checkpoint_dir / "training_meta.json").is_file())
 

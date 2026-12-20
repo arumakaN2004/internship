@@ -90,8 +90,8 @@ PYTHONUNBUFFERED=1 uv run "${python_module}.py" \
 	--generation-top-k 10 \
 	--arxiv-max-results 500 \
 	--batch-size 10 \
-	--generation-output "generate_result/${target}_generated_answers_2.jsonl" \
-	--checkpoint "snap/cosine_sim/epoch_2" \
+	--generation-output "generate_result_qwen/${target}_generated_answers.jsonl" \
+	--checkpoint "snap/qwen_cosine_sim/epoch_1" \
 	--gpu 1 \
 	--resume-output \
 	--skip-query-transform \
