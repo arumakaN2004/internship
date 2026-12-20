@@ -18,14 +18,27 @@ from src.RAG_generator_API import (
 	chunk_documents,
 	generate_response,
 	load_embedded_jsonl_chunks,
+	load_completed_questions,
 	load_jsonl_chunks,
 	load_jsonl_documents,
+	get_pending_question_indices,
+	prepare_generation_output,
 	retrieve_top_k_chunks,
 	save_response,
 )
 
 
 class RAGGeneratorTests(unittest.TestCase):
+	def test_pending_question_indices_preserve_original_positions(self):
+		self.assertEqual(
+			get_pending_question_indices(
+				["first", "second", "third", "fourth"],
+				0,
+				{"first", "third"},
+			),
+			[1, 3],
+		)
+
 	def test_augments_original_prompt_with_text_and_labeled_chunks(self):
 		prompt = RAGGenerator.build_augmented_prompt(
 			"Explain the finding.",
@@ -335,6 +348,60 @@ class RAGGeneratorTests(unittest.TestCase):
 				},
 			],
 		)
+
+	def test_prepare_generation_output_truncates_only_when_requested(self):
+		with tempfile.TemporaryDirectory() as temp_dir:
+			output_path = Path(temp_dir) / "answers.jsonl"
+			output_path.write_text("previous result\n", encoding="utf-8")
+
+			prepare_generation_output(output_path, overwrite=False)
+			self.assertEqual(output_path.read_text(encoding="utf-8"), "previous result\n")
+
+			prepare_generation_output(output_path, overwrite=True)
+			self.assertEqual(output_path.read_text(encoding="utf-8"), "")
+
+	def test_prepare_generation_output_protects_input_paths(self):
+		with tempfile.TemporaryDirectory() as temp_dir:
+			output_path = Path(temp_dir) / "questions.jsonl"
+			output_path.write_text("input data\n", encoding="utf-8")
+
+			with self.assertRaisesRegex(ValueError, "must not overwrite an input file"):
+				prepare_generation_output(
+					output_path,
+					overwrite=True,
+					input_paths=(output_path,),
+				)
+
+			self.assertEqual(output_path.read_text(encoding="utf-8"), "input data\n")
+
+	def test_load_completed_questions_reads_saved_answers(self):
+		with tempfile.TemporaryDirectory() as temp_dir:
+			output_path = Path(temp_dir) / "answers.jsonl"
+			output_path.write_text(
+				'{"question":"Question one","answer":"Answer one"}\n'
+				'{"question":"Question two","answer":"Answer two"}\n',
+				encoding="utf-8",
+			)
+
+			completed = load_completed_questions(output_path)
+
+		self.assertEqual(completed, {"Question one", "Question two"})
+
+	def test_load_completed_questions_rejects_malformed_output(self):
+		with tempfile.TemporaryDirectory() as temp_dir:
+			output_path = Path(temp_dir) / "answers.jsonl"
+			output_path.write_text("not json\n", encoding="utf-8")
+
+			with self.assertRaisesRegex(ValueError, "Invalid JSON at line 1"):
+				load_completed_questions(output_path)
+
+	def test_load_completed_questions_protects_input_paths(self):
+		with tempfile.TemporaryDirectory() as temp_dir:
+			output_path = Path(temp_dir) / "questions.jsonl"
+			output_path.write_text("{}", encoding="utf-8")
+
+			with self.assertRaisesRegex(ValueError, "must not overwrite an input file"):
+				load_completed_questions(output_path, input_paths=(output_path,))
 
 	def test_generate_response_retrieves_generates_and_saves(self):
 		documents = [{"text": "Full document", "source": "paper-a"}]

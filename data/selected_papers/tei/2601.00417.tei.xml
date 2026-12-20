@@ -1,0 +1,1178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Deep Delta Learning</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-11-24">24 Nov 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Yifan</forename><surname>Zhang</surname></persName>
+							<email>yifzhang@princeton.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">Princeton University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Yifeng</forename><surname>Liu</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">University of California</orgName>
+								<address>
+									<settlement>Los Angeles</settlement>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Mengdi</forename><surname>Wang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Princeton University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Quanquan</forename><surname>Gu</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">University of California</orgName>
+								<address>
+									<settlement>Los Angeles</settlement>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Deep Delta Learning</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-11-24">24 Nov 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">5A41B7BA322A3C481718C4AF766D7F61</idno>
+					<idno type="arXiv">arXiv:2601.00417v6[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-17T12:36+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>We introduce Deep Delta Learning (DDL), which replaces the additive residual update of the Transformer with the delta rule applied across depth. A standard sublayer adds its output to the residual stream regardless of what the stream already holds. In DDL, each attention or MLP sublayer selects a direction, reads the state along it, and writes a gated rank-1 correction proportional to the error between a learned target and that readout. A single gate interpolates between skipping the sublayer and overwriting the selected component, and every orthogonal direction stays on the identity path. The same rule extends to a residual stream with several value channels per feature, which enlarges the persistent state of the model while attention and MLP widths stay fixed. In decoder-only language models at GPT-2 small and medium scales, each pretrained on 49.15B FineWeb-Edu tokens, every DDL variant reaches lower validation loss and higher mean one-shot accuracy on eight downstream tasks than the additive baseline, with fewer than 0.3% additional parameters.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Residual connections give every layer an identity path, which keeps deep networks trainable <ref type="bibr" target="#b10">(He et al., 2016)</ref>. In a Transformer, the residual stream x l ∈ R B×T ×d (batch size B, sequence length T , width d) also serves as the working memory of the model: each attention or MLP sublayer reads it and adds its output back, x l+1 = x l + F l (x l ). Addition can only accumulate: to revise a feature written by an earlier layer, a sublayer must infer the current value and emit the difference on its own, because the update never consults what the stream holds along the direction being written.</p><p>Deep Delta Learning (DDL) builds this comparison into the residual update. The delta rule <ref type="bibr" target="#b29">(Widrow and Hoff, 1988</ref>) corrects a stored value in proportion to its error, and sequence-memory models use it to update a memory over time <ref type="bibr" target="#b23">(Schlag et al., 2021;</ref><ref type="bibr" target="#b33">Yang et al., 2024)</ref>. We apply it to the residual state X l over depth,</p><formula xml:id="formula_0">X l+1 = X l + β l k l v ⊤ l -k ⊤ l X l .</formula><p>The unit vector k l points along the sublayer output, so k ⊤ l X l reads the content that the sublayer is about to revise. Two lightweight branches predict the target v l and the gate β l ∈ (0, 2). The update moves the readout a fraction β l of the way to the target and leaves every direction orthogonal to k l unchanged: β l → 0 skips the sublayer, β l = 1 overwrites the readout with the target, and β l &gt; 1</p><formula xml:id="formula_1">X l ∈ R d×dv Read r l = k ⊤ l X l Compare ∆ l = v ⊤ l -r l Write U l = β l k l ∆ l + X l+1 = X l + U l Identity path Direction k l Target v ⊤ l Gate β l Direction k l ∥k l ∥ 2 = 1 • shared erase/write gate β l = 0: identity β l = 1: target match (a)</formula><p>The residual rewrite.  overshoots it. Each sublayer therefore takes one gradient step on a squared readout error, with the gate as its step size (Figure <ref type="figure" target="#fig_1">1</ref>).</p><formula xml:id="formula_2">X l ∈ R d×dv Compress x in l = C l (X l ) Normalize c l = RMSNorm(x in l ) Attention / MLP h l = F l (c l ) k l = h l /∥h l ∥2 Value / gate v l , β l Rewrite (a) X l+1 = X l + β l k l ∆ l X l+1 ∈ R d×dv</formula><p>Because the update acts along the feature axis, it carries over to a wider state without modification. We let the residual stream hold d v value channels per feature, compress it to a width-d vector at the input of each sublayer, and revise all channels with one rank-1 update. The persistent state grows by a factor of d v while attention and MLP sublayers keep width d.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Contributions.</head><p>1. We formulate the residual update as a delta rule over depth and analyze it for a fixed direction and gate. The shortcut I -β l k l k ⊤ l has eigenvalue 1 -β l along k l and 1 on its orthogonal complement, and each sublayer contracts the readout error by |1 -β l |.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">We extend DDL from a vector state (d</head><formula xml:id="formula_3">v = 1) to a residual state X l ∈ R B×T ×d×dv through a</formula><p>Compress-Process-Rewrite layer, with two learned compressors and an embedding convolution that initializes the value channels.</p><p>3. At GPT-2 small and medium scales <ref type="bibr" target="#b20">(Radford et al., 2019)</ref>, with 49.15B FineWeb-Edu tokens per model, all five DDL variants improve on the additive baseline in validation loss and in mean one-shot accuracy over eight tasks. Expanded-state DDL lowers validation loss by up to 0.0244 and 0.0295 and raises one-shot accuracy by up to 0.91 and 1.18 points at the two scales. At the small scale it also reaches lower validation loss than Hyper-Connections <ref type="bibr" target="#b37">(Zhu et al., 2025)</ref> at the same expansion rate.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Deep Delta Learning</head><p>We derive the update for one token and layer, suppressing batch and sequence axes. The residual state is X l ∈ R d×dv , where d is the Transformer width and d v the number of value channels; d v = 1 recovers a vector state.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Delta Residual Rewrite</head><p>Given X l , three generator functions produce an unnormalized direction</p><formula xml:id="formula_4">k l = K l (X l ) ∈ R d , a target value v l = V l (X l ) ∈ R dv</formula><p>, and a gate β l = B l (X l ) ∈ (0, 2). These functions are instantiated in Section 3: K l contains the standard sublayer, while V l and B l are lightweight branches on the sublayer input.</p><p>Read/write direction. We normalize the proposed direction to</p><formula xml:id="formula_5">k l = k l /∥ k l ∥ 2 , so ∥k l ∥ 2 = 1, with a small-norm guard in implementation. The row vector k ⊤ l X l ∈ R 1×dv</formula><p>is the current readout along the selected feature direction, and v ⊤ l is its target value. Erase and write as one affine update. Conditioned on the generated quantities, define the direct shortcut operator A l = I -β l k l k ⊤ l . DDL applies this shortcut and writes a rank-1 target along the same direction:</p><formula xml:id="formula_6">X l+1 = A l X l + β l k l v ⊤ l . (2.1) Equivalently, X l+1 = X l + β l k l v ⊤ l -k ⊤ l X l . (2.2)</formula><p>The discrepancy v ⊤ l -k ⊤ l X l ∈ R 1×dv vanishes when the selected readout already matches the target. Multiplication by k l confines the direct correction to span{k l }; directions orthogonal to k l remain on the identity shortcut after conditioning on the generated quantities. Shared gate and exact overwrite. The same β l controls both erasure and writing. At</p><formula xml:id="formula_7">β l = 0, Eq. (2.2) gives X l+1 = X l . At β l = 1, k ⊤ l X l+1 = v ⊤</formula><p>l , so the one-dimensional readout along k l is exactly replaced by the target. Tying the two makes β l an interpolation weight between the old readout and the target. <ref type="formula">Eq. (2</ref>2) is one gradient step on a local regression loss over the state. With k l and v l held at their generated values, define for a candidate state</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Target-seeking error correction.</head><formula xml:id="formula_8">Z ∈ R d×dv ℓ l (Z) = 1 2 k ⊤ l Z -v ⊤ l 2 F , ∇ Z ℓ l (Z) = k l k ⊤ l Z -v ⊤ l . (2.3) Then X l+1 = X l -β l ∇ Z ℓ l (X l )</formula><p>, so the gate β l is the step size. The step is taken in closed form in the forward pass, and all parameters are trained on the language-model objective.</p><formula xml:id="formula_9">Let e pre l = k ⊤ l X l -v ⊤ l and e post l = k ⊤ l X l+1 -v ⊤ l . Using ∥k l ∥ 2 = 1 in Eq. (2.2) gives e post l = (1 -β l )e pre l , and hence ℓ l (X l+1 ) = (1 -β l ) 2 ℓ l (X l ).</formula><p>Therefore 0 &lt; β l &lt; 2 contracts the discrepancy in magnitude by |1 -β l |, β l = 1 removes it exactly, and 1 &lt; β l &lt; 2 changes its sign while reducing its magnitude. The contraction holds at every sublayer for the generated k l , v l , and β l .</p><p>The sigmoid gate used below yields β l ∈ (0, 2), the step sizes that decrease a nonzero ℓ l ; endpoints are saturated-logit limits.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Expanded Residual State</head><p>For d v &gt; 1, DDL separates persistent storage from sublayer compute through a Compress-Process-Rewrite interface: compress X l to a width-d vector, process it with attention or an MLP, and rewrite the expanded state via Eq. (2.2). Attention keys, queries, values, and MLP hidden activations are not widened to dd v .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Spectral Analysis</head><p>We give the spectrum of the direct shortcut for a fixed token and state, conditioned on the generated direction and gate.</p><p>Proposition 2.1 (Frozen shortcut spectrum). Let A = I -βkk ⊤ , where k ∈ R d is a unit vector and β ∈ R is fixed. If β ̸ = 0, the eigenvalues of A are 1 with multiplicity d -1 and 1 -β with multiplicity 1. The eigenvector for 1 -β is k, and the eigenspace for eigenvalue 1 is k ⊥ = {u ∈ R d : k ⊤ u = 0}. If β = 0, then A = I and the eigenspace for eigenvalue 1 is all of R d .</p><formula xml:id="formula_10">Proof. For any u ∈ k ⊥ , Au = u -βk(k ⊤ u) = u. Also, Ak = k -βk(k ⊤ k) = (1 -β)k. When β ̸ = 0, these d independent eigen-directions span R d ; when β = 0, the claim reduces to A = I. For any u = u ⊥ + (k ⊤ u)k with u ⊥ ∈ k ⊥ , Au = u ⊥ + (1 -β)(k ⊤ u)k.</formula><p>Thus the frozen shortcut leaves k ⊥ unchanged and scales only the selected direction. For a matrix-valued residual state, the same left-multiplying operator acts on each of the d v value columns; under vectorization, the shortcut is I dv ⊗ A. Since det A = 1 -β, the conditioned update X → AX + βkv ⊤ is an invertible affine map for every β ̸ = 1; at β = 1, A is the orthogonal projector onto k ⊥ , and the old readout along k is discarded.</p><p>Together with the synchronized write, the selected readout evolves as</p><formula xml:id="formula_11">k ⊤ X l+1 = v ⊤ + (1 - β)(k ⊤ X l -v ⊤</formula><p>), the error contraction above, which yields three local regimes: • β ≈ 0: skip. The shortcut approaches I, the write term vanishes, and the complete update approaches the identity.</p><p>• β ≈ 1: target match. The old readout along k is removed and replaced by v ⊤ , exactly so at β = 1.</p><p>• β &gt; 1: over-relaxed correction. The readout crosses the target because 1 -β &lt; 0. At the saturated endpoint β → 2, the direct shortcut approaches the Householder reflector I -2kk ⊤ ; the complete affine update does not. The analysis gives each sublayer update an explicit reading: which one-dimensional subspace is edited, what target is requested, and how strongly the discrepancy is corrected.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Relation to DeltaNet</head><p>DDL takes its update from the delta rule of DeltaNet <ref type="bibr" target="#b23">(Schlag et al., 2021)</ref>, which replaces additive accumulation in linear Transformers with a delta-rule memory update. Written with left multiplication, DeltaNet updates a memory S t ∈ R d k ×dv over time t as</p><formula xml:id="formula_12">S t = (I -β t k t k ⊤ t )S t-1 + β t k t v ⊤ t , (2.4) which is the more common update M t = M t-1 + β t (v t -M t-1 k t )k ⊤ t with S t = M ⊤ t . Eq. (2.4</formula><p>) and the DDL update Eq. (2.1) correspond term by term. The memory S t corresponds to the residual state X l , and the key dimension d k to the feature dimension d. Both apply the shortcut I -βkk ⊤ , which for ∥k∥ 2 = 1 is an orthogonal projector at β = 1 and a Householder reflection at β = 2; DeltaNet applies it over time steps, DDL over network depth. Both write βkv ⊤ , so the same β scales erasure and writing and acts as a step size, which gives the complete DDL update its identity limit at β l = 0. Reading the delta rule as one gradient step on a squared readout error is established for sequence memories <ref type="bibr" target="#b33">(Yang et al., 2024)</ref>; Eq. ( <ref type="formula">2</ref>.3) is the same loss with the residual state in place of the memory.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">DDL Transformer</head><p>We evaluate DDL in decoder-only Transformer language models with pre-norm RMSNorm, RoPE multi-head attention, and SwiGLU MLPs. DDL changes the residual interface while preserving the attention and MLP compute width d. For both scalar and expanded states, let x in l ∈ R d denote the vector presented to a standard sublayer, c l = RMSNorm(x in l ) its normalized form, and h l = F l (c l ) the sublayer output. The reported configurations use h l as the unnormalized rewrite direction, k l = h l and k l = k l /∥ k l ∥ 2 , and generate the target from the sublayer input and the gate from its normalized form,</p><formula xml:id="formula_13">v l = 4 σ W v,l x in l + b v,l , β l = 2σ(W β,l c l + b β,l ) ,</formula><p>where σ is the elementwise logistic sigmoid, so each target entry lies in (0, 4). Gate logits are computed in fp32, and b β,l is initialized to 0, so every gate starts at β l ≈ 1, the target-match regime.</p><p>The ordinary attention or MLP sublayer thus chooses the edit direction, and lightweight branches produce v l and β l . These branches add (d v + 1)(d + 1) parameters per sublayer, and at the small scale every DDL variant stays within 0.3M parameters of the baseline (Table <ref type="table" target="#tab_7">8</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Scalar residual state: d</head><formula xml:id="formula_14">v = 1 For d v = 1, X l reduces to x l ∈ R d , x in l = x l , and Eq. (2.2) becomes x l+1 = x l + β l (v l -k ⊤ l x l )k l .</formula><p>This setting tests the structured residual update without adding residual value channels or a compressor. The only additions are direction normalization and the lightweight value and gate branches. Precision-friendly normalization. For low-precision training, we implement the unit-direction constraint through RMS normalization and a fixed scale</p><formula xml:id="formula_15">k scale = 1/ √ d: k l = RMSNorm( k l ; ϵ 2 k /d) and k l = k l / √ d. With ϵ k = 0, this is exact L 2 normalization. With ϵ k &gt; 0, it is equivalent to k l = k l / ∥ k l ∥ 2 2 + ϵ 2 k , so the unit-vector analysis is accurate whenever ∥ k l ∥ 2 ≫ ϵ k .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Expanded residual state: d</head><formula xml:id="formula_16">v &gt; 1 For expanded-state DDL, X l ∈ R B×T ×d×dv ; we evaluate d v = 4.</formula><p>In the no-EC ablations, every value channel starts as the token embedding, X 0 = x emb 1 ⊤ dv . Embedding convolution (EC) instead maps each embedding feature to d v channels with a learnable causal depthwise convolution over tokens <ref type="bibr" target="#b4">(Chollet, 2017)</ref>, X 0,t,i,j = ke-1 s=0 e i,j,s x emb,t-s,i , with kernel size k e = 4, initialized to e i,j,0 = 1 and e i,j,s = 0 for s &gt; 0 so that EC starts as repetition.</p><p>The layer follows a Compress-Process-Rewrite protocol: 1. Compress. Map X l to x in l ∈ R d with the block's compressor C l , which is applied before the attention sublayer and again, after the attention update, before the MLP sublayer. DDL-TC mixes over the last k tokens and then across value channels; DDL-CC mixes only the value channels of the current token: TC:</p><formula xml:id="formula_17">x in t,i = dv j=1 r j k-1 s=0 c i,j,s X t-s,i,j , CC: x in t,i = dv j=1 w i,j X t,i,j .</formula><p>Both use kernel size k = 4 and a read vector r ∈ R dv . In CC, w i,j = dv a=1 r a c i,j-a+⌊(k-1)/2⌋ comes from a zero-padded length-k kernel c i,• along the value axis, with c i,m = 0 outside 0 ≤ m &lt; k. Kernels start at 1/k and r at 1/d v , so TC starts as an average over the last k tokens and all value channels. A separate compressor reads the final state out before the final RMSNorm and the language-model head.</p><p>2. Process. Apply the standard width-d attention or MLP sublayer to c l = RMSNorm(x in l ), producing h l = F l (c l ).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Rewrite.</head><p>Set k l = h l , normalize it to k l , generate v l and β l as above, and update X l using Eq. ( <ref type="formula">2</ref>.2).</p><p>The read-compare-write operation adds O(dd v ) work and activation traffic per token and layer. The compressor adds O(kdd v ) work for DDL-TC with token-axis kernel size k, and O(dd v ) work for DDL-CC. During autoregressive generation, TC keeps the last k -1 expanded states at each compressor input and EC the last k e -1 token embeddings, in addition to the attention KV cache; CC needs no token history.</p><p>We report four expanded-state variants: DDL-TC and DDL-CC, which enable EC by default, and their ablations DDL-TC w/o EC and DDL-CC w/o EC. DDL-CC is the default expanded-state configuration because it gives the best tradeoff between quality and cost.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Experiments</head><p>We compare a nanoGPT-based additive baseline <ref type="bibr" target="#b13">(Karpathy, 2022)</ref> with scalar DDL (d v = 1) and expanded DDL (d v = 4). Each configuration uses one training seed and the same 49.15B-token budget.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Experimental settings</head><p>We train on FineWeb-Edu <ref type="bibr" target="#b15">(Lozhkov et al., 2024)</ref>. Each run uses 100,000 optimization steps, a global batch of 480 sequences, and a sequence length 1,024, giving 491,520 tokens per update and 49.15B training tokens in total. The models are Llama-style, with RoPE <ref type="bibr" target="#b26">(Su et al., 2024)</ref>, SwiGLU activations <ref type="bibr" target="#b24">(Shazeer, 2020)</ref>, and query/key normalization, and have the depth and width of GPT-2 small and medium (Table <ref type="table" target="#tab_1">2</ref>).</p><p>All methods use the same µP-style parameterization and training recipe <ref type="bibr" target="#b32">(Yang et al., 2022)</ref>, with no per-method hyperparameter tuning. The learning rate is 1e-3 with cosine decay and 2,000 warmup steps. We use AdamW <ref type="bibr" target="#b14">(Loshchilov and Hutter, 2019)</ref> with weight decay 0.1, (β 1 , β 2 ) = (0.9, 0.95), and gradient clipping at 1.0. Standard backbone bias terms are disabled and dropout is 0.0; the DDL gate retains the explicitly initialized output bias described in Section 3. Each run uses four NVIDIA H200 GPUs. Layer #Head Head Dimension Hidden Size Small-size Model 123.6M 12 6 128 768 Medium-size Model 353.5M 24 8 128 1024</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Experimental results</head><p>Figures 2 and 3 show training and validation curves; Figure <ref type="figure">4</ref> gives training curves for the expandedstate variants, and Table <ref type="table" target="#tab_6">7</ref> reports final validation loss and perplexity. Scalar DDL gives lower final validation loss than the baseline at both scales: 2.8482 versus 2.8543 at the small scale and 2.6039 versus 2.6053 at the medium scale, corresponding to reductions of 0.0061 and 0.0014. Expanded-state variants give larger reductions. The best small-scale loss is 2.8299 (DDL-TC), a reduction of 0.0244 from the baseline, and the best medium-scale loss is 2.5758 (DDL-CC), a reduction of 0.0295. These models use d v = 4 residual storage and a learned compressor, with embedding convolution enabled unless marked w/o EC. All expanded variants, including those without EC, improve validation loss over the additive baseline. Matched write-only ablation. We isolate the erase term by replacing Eq. ( <ref type="formula">2</ref>.2) with X l+1 = X l + β l k l v ⊤ l , keeping the state size, EC, compressor, k l , v l , and β l branches, initialization, data order, and optimizer unchanged. Table <ref type="table" target="#tab_2">3</ref> reports the small-scale results. Validation loss is 2.8329 for DDL-CC and 2.8406 for its write-only control, a difference of 0.0077; for scalar DDL it is 2.8482 against 2.8608, a difference of 0.0126. Both write-only controls also fall below the additive baseline in one-shot average (47.20 and 47.37 versus 48.56), and the scalar control falls below it in validation loss as well (2.8543 for the baseline). The added branches alone do not reproduce the gain of DDL; the read-and-compare step is needed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Hyper-Connections.</head><p>The 4-stream Hyper-Connections (HC) run in Figure <ref type="figure" target="#fig_2">2</ref> reaches a small-scale validation loss of 2.8364, between DDL-CC (2.8329) and the additive baseline (2.8543). The HC run took 19 h 56 min.</p><p>We evaluate one-shot and zero-shot performance on ARC <ref type="bibr" target="#b5">(Clark et al., 2018)</ref>, HellaSwag <ref type="bibr" target="#b35">(Zellers et al., 2019)</ref>, OpenBookQA <ref type="bibr" target="#b18">(Mihaylov et al., 2018)</ref>, PIQA <ref type="bibr" target="#b2">(Bisk et al., 2020)</ref>, SciQ <ref type="bibr" target="#b28">(Welbl et al., 2017)</ref>, Social IQA <ref type="bibr" target="#b22">(Sap et al., 2019)</ref>, and WinoGrande <ref type="bibr" target="#b21">(Sakaguchi et al., 2021)</ref> using lm-evaluation-harness <ref type="bibr" target="#b9">(Gao et al., 2021)</ref>. Tables <ref type="table" target="#tab_0">1</ref> and <ref type="table" target="#tab_3">4</ref> report one-shot results; Tables <ref type="table" target="#tab_4">5</ref> and <ref type="table" target="#tab_5">6</ref> report zero-shot results. Scalar DDL raises the one-shot average by 0.17 and 0.73 points at the two scales. The best expandedstate averages improve by 0.91 and 1.18 points.</p><p>Tables <ref type="table" target="#tab_7">8</ref> and <ref type="table" target="#tab_8">9</ref> report hardware-specific throughput and peak memory. Expanded-state models trade lower validation loss for lower throughput and higher memory use.</p><p>Quality-cost tradeoffs. At the small scale, scalar DDL retains the baseline's measured peak memory of 2.94 GB, but training throughput falls from 1509.6K to 1330.8K tokens/s and inference throughput from 1826.1K to 1605.8K tokens/s: without residual expansion, the model still pays for normalization and the additional branches. Among expanded models, DDL-TC achieves the lowest validation loss (2.8299) and highest one-shot average (49.47), whereas DDL-CC gives 2.8329 and 49.29 with substantially higher training throughput (1158.0K versus 783.5K tokens/s) and lower peak memory (3.08 versus 3.38 GB). We therefore use CC as the default.</p><p>At the medium scale, DDL-CC has both the lowest validation loss (2.5758) and the highest oneshot average (55.14) among the reported configurations. Its training throughput is 422.3K tokens/s, compared with 537.1K for the baseline and 282.9K for DDL-TC; peak memory is 7.20 GB versus the baseline's 7.06 GB. EC also changes the measured execution cost: CC with EC is faster and uses less peak memory than CC w/o EC at both scales in the reported stack. CC and the EC-enabled implementations use optimized Triton kernels.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Effect of input expansion.</head><p>EC's quality effect depends on the compressor and model scale. With TC, enabling EC lowers validation loss from 2.8355 to 2.8299 at the small scale and from 2.5927 to 2.5905 at the medium scale. With CC, small-scale validation loss instead rises slightly from 2.8321 to 2.8329, while the one-shot average increases from 49.13 to 49.29; at the medium scale, both metrics improve, from 2.5790 to 2.5758 and from 54.92 to 55.14. 0 10 20 30 40 50 Training tokens (B) 2.8 2.9 3.0 3.1 3.2 3.3 3.4 3.5 Training Loss Small Model Baseline DDL-TC w/o EC DDL-CC w/o EC DDL-TC DDL-CC (a) Small DDL Variants Train Loss 0 10 20 30 40 50 Training tokens (B) 2.5 2.6 2.7 2.8 2.9 3.0 3.1 3.2 3.3 Training Loss Medium Model Baseline DDL-TC w/o EC DDL-CC w/o EC DDL-TC DDL-CC (b) Medium DDL Variants Train Loss Figure 4 Training loss curves for the DDL variants at the small and medium scales.  dense residual connections <ref type="bibr" target="#b3">(Chai et al., 2020;</ref><ref type="bibr" target="#b17">Menghani et al., 2025;</ref><ref type="bibr" target="#b19">Pagliardini et al., 2024;</ref><ref type="bibr" target="#b7">Fang et al., 2023;</ref><ref type="bibr">Xiao et al., 2025</ref>). DDL's shortcut I -β l k l k ⊤ l instead differs from the identity by a rank-1 term: it scales the component along k l by 1 -β l and leaves the orthogonal complement unchanged, and the same gate scales the target write.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Delta rules and memory updates.</head><p>The delta rule is established in efficient sequence models <ref type="bibr" target="#b23">(Schlag et al., 2021;</ref><ref type="bibr" target="#b33">Yang et al., 2024)</ref>, which update a memory matrix over sequence time; Section 2.4 relates it to DDL term by term. Our contribution is its depth-wise use as the residual interface between Transformer sublayers, and the analysis of that interface. Outer-product memory mechanisms <ref type="bibr" target="#b16">(Mak and Flanigan, 2025)</ref> are related through low-rank writes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Expanded residual states and compression.</head><p>Hyper-Connections <ref type="bibr" target="#b37">(Zhu et al., 2025)</ref> keep n copies of the residual stream and mix them with learned n × n matrices, and manifold-constrained Hyper-Connections <ref type="bibr" target="#b31">(Xie et al., 2025)</ref> restrict that mixing matrix to be doubly stochastic. DDL's d v &gt; 1 construction shares their goal of separating persistent state capacity from the width of the expensive sublayers, but its shortcut acts on the feature axis: I -β l k l k ⊤ l left-multiplies X l and applies the same operator to every value channel. Its CC compressor is standard learned channel mixing.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Orthogonal and low-rank transformations.</head><p>Householder reflections are classical orthogonal transformations and have been used in neural architectures and adaptation methods <ref type="bibr" target="#b34">(Yang et al., 2025;</ref><ref type="bibr" target="#b6">Dong et al., 2024;</ref><ref type="bibr" target="#b0">Arcas et al., 2025)</ref>. Other work constrains weights or residual maps to be orthogonal or unitary for stability <ref type="bibr" target="#b1">(Arjovsky et al., 2016;</ref><ref type="bibr" target="#b12">Jing et al., 2017;</ref><ref type="bibr" target="#b36">Zhang et al., 2021;</ref><ref type="bibr" target="#b8">Fei et al., 2022;</ref><ref type="bibr" target="#b27">Wang et al., 2025;</ref><ref type="bibr" target="#b11">He et al., 2025)</ref>. In DDL, the direct shortcut approaches a Householder reflector as β → 2; this is a limit of the learned gate and no orthogonality constraint is imposed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>Deep Delta Learning replaces the additive residual update with a delta rule over depth. Each sublayer reads the stream along the direction it writes to and moves that readout toward a target, and one gate spans the range from identity to overwrite. The change is confined to the residual interface, so attention and MLP sublayers are used as they are. In language-model pretraining, DDL improved validation loss and one-shot accuracy over the additive baseline at both scales. Expanding the residual state to four value channels gave the largest gains, and the margin of the best expanded model over the baseline grew from the small to the medium scale. Residual state size is thus a design axis that can be set independently of the compute width of the network, and larger d v , other compressors, and other modalities are natural next steps.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>Repeat across depth • sublayer width stays d (b) A DDL Transformer sublayer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 1</head><label>1</label><figDesc>Figure 1 Deep Delta Learning overview. (a) Read the selected residual content, compare it with a target, and add a gated rank-1 correction to the identity path. (b) A width-d sublayer produces the direction; lightweight branches produce the target from the sublayer input x in l and the gate from the normalized context c l . The expanded residual persists across sublayers. Batch and sequence axes are omitted.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 2</head><label>2</label><figDesc>Figure2Small-scale loss curves for the baseline and DDL variants. Panels (a) and (b) also show Hyper-Connections (HC)<ref type="bibr" target="#b37">(Zhu et al., 2025)</ref> with expansion rate 4, which is not included in the tables.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 3 Figure 4</head><label>34</label><figDesc>Figure3Medium-scale loss curves for the baseline and DDL variants.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1</head><label>1</label><figDesc>One-shot accuracy (%) for small models. Bold/underlined entries are best/second-best; WG = WinoGrande. Expanded variants use d v = 4 and EC unless marked w/o EC.</figDesc><table><row><cell>Model</cell><cell cols="4">ARC-C ARC-E Hellaswag OpenBookQA PIQA</cell><cell cols="2">SciQ Social IQA</cell><cell>WG</cell><cell>Avg.</cell></row><row><cell>Baseline</cell><cell>29.01 55.85</cell><cell>37.59</cell><cell>30.20</cell><cell cols="2">65.94 80.60</cell><cell>37.87</cell><cell>51.38 48.56</cell></row><row><cell>DDL (d v = 1)</cell><cell>29.35 57.49</cell><cell>38.08</cell><cell>31.80</cell><cell cols="2">64.85 78.50</cell><cell>37.77</cell><cell>52.01 48.73</cell></row><row><cell cols="2">DDL-TC w/o EC 27.90 58.16</cell><cell>38.26</cell><cell>30.80</cell><cell cols="2">66.49 80.30</cell><cell>38.54</cell><cell>50.83 48.91</cell></row><row><cell cols="2">DDL-CC w/o EC 27.82 58.92</cell><cell>38.44</cell><cell>33.20</cell><cell cols="2">65.83 79.50</cell><cell>38.28</cell><cell>51.07 49.13</cell></row><row><cell>DDL-TC</cell><cell>28.75 57.37</cell><cell>38.41</cell><cell>34.40</cell><cell cols="2">64.47 82.00</cell><cell>38.38</cell><cell>52.01 49.47</cell></row><row><cell>DDL-CC</cell><cell>28.33 57.87</cell><cell>38.24</cell><cell>32.20</cell><cell cols="2">64.09 82.60</cell><cell>38.43</cell><cell>52.57 49.29</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2</head><label>2</label><figDesc>Architecture hyperparameters for the small and medium model sizes.</figDesc><table><row><cell>Model</cell><cell>#Param #</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3</head><label>3</label><figDesc>Matched small-scale write-only ablations. Zero-shot and one-shot are eight-task average accuracies (%). All settings use 100,000 steps and the same training-token budget.</figDesc><table><row><cell>Model</cell><cell cols="3">Val. loss Zero-shot One-shot</cell></row><row><cell>Baseline</cell><cell>2.8543</cell><cell>47.30</cell><cell>48.56</cell></row><row><cell>DDL-CC</cell><cell>2.8329</cell><cell>47.18</cell><cell>49.29</cell></row><row><cell>DDL-CC (write-only)</cell><cell>2.8406</cell><cell>46.26</cell><cell>47.20</cell></row><row><cell>Scalar DDL</cell><cell>2.8482</cell><cell>47.32</cell><cell>48.73</cell></row><row><cell cols="2">Scalar DDL (write-only) 2.8608</cell><cell>46.97</cell><cell>47.37</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4</head><label>4</label><figDesc>One-shot accuracy (%) for medium models. Bold/underlined entries are best/second-best; WG = WinoGrande. Expanded variants use d v = 4 and EC unless marked w/o EC.</figDesc><table><row><cell>Model</cell><cell cols="4">ARC-C ARC-E Hellaswag OpenBookQA PIQA</cell><cell cols="2">SciQ Social IQA</cell><cell>WG</cell><cell>Avg.</cell></row><row><cell>Baseline</cell><cell>33.62 67.05</cell><cell>47.42</cell><cell>33.20</cell><cell cols="2">70.24 87.30</cell><cell>40.28</cell><cell>52.57 53.96</cell></row><row><cell>DDL (d v = 1)</cell><cell>35.49 65.70</cell><cell>46.94</cell><cell>34.20</cell><cell cols="2">70.35 88.90</cell><cell>40.99</cell><cell>54.93 54.69</cell></row><row><cell cols="2">DDL-TC w/o EC 33.02 66.16</cell><cell>47.83</cell><cell>35.60</cell><cell cols="2">69.86 89.50</cell><cell>40.99</cell><cell>55.64 54.83</cell></row><row><cell cols="2">DDL-CC w/o EC 34.30 66.08</cell><cell>48.65</cell><cell>36.60</cell><cell cols="2">68.72 88.80</cell><cell>40.84</cell><cell>55.33 54.92</cell></row><row><cell>DDL-TC</cell><cell>35.15 65.70</cell><cell>47.74</cell><cell>35.40</cell><cell cols="2">69.04 88.60</cell><cell>40.63</cell><cell>56.59 54.86</cell></row><row><cell>DDL-CC</cell><cell>34.39 65.57</cell><cell>48.92</cell><cell>36.00</cell><cell cols="2">69.48 90.50</cell><cell>40.53</cell><cell>55.72 55.14</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 5</head><label>5</label><figDesc>Zero-shot accuracy (%) for small models, evaluated with lm-evaluation-harness. Bold/underlined entries are best/second-best; WG = WinoGrande. Expanded variants use d v = 4 and EC unless marked w/o EC.</figDesc><table><row><cell>Model</cell><cell cols="4">ARC-C ARC-E Hellaswag OpenBookQA PIQA</cell><cell cols="2">SciQ Social IQA</cell><cell>WG</cell><cell>Avg.</cell></row><row><cell>Baseline</cell><cell>28.33 52.44</cell><cell>37.60</cell><cell>33.00</cell><cell cols="2">65.94 71.20</cell><cell>37.46</cell><cell>52.41 47.30</cell></row><row><cell>DDL (d v = 1)</cell><cell>26.96 52.40</cell><cell>37.91</cell><cell>32.20</cell><cell cols="2">64.91 72.50</cell><cell>38.08</cell><cell>53.59 47.32</cell></row><row><cell cols="2">DDL-TC w/o EC 27.30 52.95</cell><cell>38.40</cell><cell>33.80</cell><cell cols="2">65.40 73.70</cell><cell>38.64</cell><cell>50.12 47.54</cell></row><row><cell cols="2">DDL-CC w/o EC 27.05 51.47</cell><cell>38.72</cell><cell>32.20</cell><cell cols="2">66.16 71.80</cell><cell>38.08</cell><cell>51.07 47.07</cell></row><row><cell>DDL-TC</cell><cell>28.50 51.89</cell><cell>38.82</cell><cell>33.20</cell><cell cols="2">65.29 73.00</cell><cell>39.05</cell><cell>52.88 47.83</cell></row><row><cell>DDL-CC</cell><cell>27.90 51.26</cell><cell>38.42</cell><cell>31.40</cell><cell cols="2">64.85 73.60</cell><cell>37.77</cell><cell>52.25 47.18</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 6</head><label>6</label><figDesc>Zero-shot accuracy (%) for medium models, evaluated with lm-evaluation-harness. Bold/underlined entries are best/second-best; WG = WinoGrande. Expanded variants use d v = 4 and EC unless marked w/o EC.</figDesc><table><row><cell>Model</cell><cell cols="4">ARC-C ARC-E Hellaswag OpenBookQA PIQA</cell><cell cols="2">SciQ Social IQA</cell><cell>WG</cell><cell>Avg.</cell></row><row><cell>Baseline</cell><cell>31.74 59.85</cell><cell>47.91</cell><cell>34.00</cell><cell cols="2">69.21 78.10</cell><cell>40.69</cell><cell>53.83 51.92</cell></row><row><cell>DDL (d v = 1)</cell><cell>32.07 59.39</cell><cell>47.62</cell><cell>34.40</cell><cell cols="2">70.08 77.30</cell><cell>39.61</cell><cell>55.01 51.94</cell></row><row><cell cols="2">DDL-TC w/o EC 32.08 58.38</cell><cell>48.08</cell><cell>35.80</cell><cell cols="2">69.42 79.90</cell><cell>39.92</cell><cell>54.14 52.22</cell></row><row><cell cols="2">DDL-CC w/o EC 32.08 61.74</cell><cell>49.12</cell><cell>34.80</cell><cell cols="2">69.53 80.20</cell><cell>40.43</cell><cell>55.17 52.88</cell></row><row><cell>DDL-TC</cell><cell>33.02 59.68</cell><cell>48.00</cell><cell>36.80</cell><cell cols="2">68.77 81.00</cell><cell>39.82</cell><cell>55.88 52.87</cell></row><row><cell>DDL-CC</cell><cell>32.59 59.55</cell><cell>49.01</cell><cell>36.00</cell><cell cols="2">69.70 82.30</cell><cell>39.82</cell><cell>53.83 52.85</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 7</head><label>7</label><figDesc>Final validation loss and perplexity for small and medium models. The best loss and perplexity in each column are bolded.</figDesc><table><row><cell>Model</cell><cell cols="4">Small Valid Loss Valid Perplexity Valid Loss Valid Perplexity Medium</cell></row><row><cell>Baseline</cell><cell>2.8543</cell><cell>17.3616</cell><cell>2.6053</cell><cell>13.5356</cell></row><row><cell>DDL (d v = 1)</cell><cell>2.8482</cell><cell>17.2562</cell><cell>2.6039</cell><cell>13.5161</cell></row><row><cell>DDL-TC w/o EC</cell><cell>2.8355</cell><cell>17.0381</cell><cell>2.5927</cell><cell>13.3654</cell></row><row><cell>DDL-CC w/o EC</cell><cell>2.8321</cell><cell>16.9811</cell><cell>2.5790</cell><cell>13.1834</cell></row><row><cell>DDL-TC</cell><cell>2.8299</cell><cell>16.9438</cell><cell>2.5905</cell><cell>13.3370</cell></row><row><cell>DDL-CC</cell><cell>2.8329</cell><cell>16.9947</cell><cell>2.5758</cell><cell>13.1420</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 8</head><label>8</label><figDesc>Small-model quality and cost on the same hardware/software stack. Memory factors are relative to the baseline; CC and EC-enabled implementations use optimized Triton kernels. Expanded variants used v = 4.</figDesc><table><row><cell>Model</cell><cell cols="6">Params Val loss Avg eval Train tok/s (K) Inference tok/s (K) Peak memory Peak-memory factor</cell></row><row><cell>Baseline</cell><cell>123.6M 2.8543</cell><cell>48.56</cell><cell>1509.6</cell><cell>1826.1</cell><cell>2.94GB</cell><cell>1.00×</cell></row><row><cell>DDL (d v = 1)</cell><cell>123.6M 2.8482</cell><cell>48.73</cell><cell>1330.8</cell><cell>1605.8</cell><cell>2.94GB</cell><cell>1.00×</cell></row><row><cell cols="2">DDL-TC w/o EC 123.8M 2.8355</cell><cell>48.91</cell><cell>673.2</cell><cell>688.8</cell><cell>3.84GB</cell><cell>1.31×</cell></row><row><cell cols="2">DDL-CC w/o EC 123.7M 2.8321</cell><cell>49.13</cell><cell>1019.8</cell><cell>1043.0</cell><cell>3.47GB</cell><cell>1.18×</cell></row><row><cell>DDL-TC</cell><cell>123.9M 2.8299</cell><cell>49.47</cell><cell>783.5</cell><cell>865.1</cell><cell>3.38GB</cell><cell>1.15×</cell></row><row><cell>DDL-CC</cell><cell>123.7M 2.8329</cell><cell>49.29</cell><cell>1158.0</cell><cell>1220.7</cell><cell>3.08GB</cell><cell>1.05×</cell></row><row><cell cols="2">5 Related Work</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table><note><p>Residual and gated pathways. Highway Networks<ref type="bibr" target="#b25">(Srivastava et al., 2015)</ref> </p><p>mix the residual state and a transformed state with coordinate-wise gates; related work explores richer cross-layer and</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 9</head><label>9</label><figDesc>Medium-model quality and cost on the same hardware/software stack. Memory factors are relative to the baseline; CC and EC-enabled implementations use optimized Triton kernels. Expanded variants use d v = 4.</figDesc><table><row><cell>Model</cell><cell cols="6">Params Val loss Avg eval Train tok/s (K) Inference tok/s (K) Peak memory Peak-memory factor</cell></row><row><cell>Baseline</cell><cell>353.5M 2.6053</cell><cell>53.96</cell><cell>537.1</cell><cell>531.5</cell><cell>7.06GB</cell><cell>1.00×</cell></row><row><cell cols="2">DDL-TC w/o EC 354.2M 2.5927</cell><cell>54.83</cell><cell>239.7</cell><cell>234.6</cell><cell>7.68GB</cell><cell>1.09×</cell></row><row><cell cols="2">DDL-CC w/o EC 353.9M 2.5790</cell><cell>54.92</cell><cell>358.5</cell><cell>337.7</cell><cell>7.45GB</cell><cell>1.06×</cell></row><row><cell>DDL-TC</cell><cell>354.2M 2.5905</cell><cell>54.86</cell><cell>282.9</cell><cell>291.1</cell><cell>7.40GB</cell><cell>1.05×</cell></row><row><cell>DDL-CC</cell><cell>353.9M 2.5758</cell><cell>55.14</cell><cell>422.3</cell><cell>400.5</cell><cell>7.20GB</cell><cell>1.02×</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Appendix A Implementation Details 16 A Implementation Details</head><p>The reported variants are implemented in the following files under model/. Each file also has a Triton implementation with the suffix -accelerated.</p><p>Variant File Initial state Compressor DDL (d v = 1) DDL-vdim1-gpt-mha-rope-TC.py --DDL-TC w/o EC DDL-gpt-mha-rope-TC.py repeated embedding TC DDL-TC DDL-gpt-mha-rope-TC-EC.py EC TC DDL-CC w/o EC DDL-gpt-mha-rope-CC.py repeated embedding CC DDL-CC DDL-gpt-mha-rope-CC-EC.py EC CC</p><p>The reported runs use each file's default configuration. The defaults correspond to the settings in Sections 3, 3.1, and 3.2 as follows:</p><p>Configuration key Setting ddl_v_sigmoid, ddl_v_sigmoid_scale sigmoid value branch with scale 4 ddl_beta_init initial gate β l = 1 ddl_k_eps ϵ k = 10 -5 input_embed_shortconv_kernel_size EC kernel size k e = 4 ddl_state_shortconv_kernel_size compressor kernel size k = 4 ddl_state_read_init initial read vector r = 1/d v</p><p>The code also provides a two-layer tanh gate, which the reported runs do not use.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Write-only control and checkpoint diagnostics.</head><p>The small-scale write-only controls use 12 Transformer layers, hidden size 768, 100,000 updates, 480 sequences of 1,024 tokens per global batch, and four H200 GPUs. Both preserve the corresponding DDL model's parameterization, including v l = 4σ(W v,l x in l + b v,l ), and change only the residual update to X l+1 = X l + β l k l v ⊤ l . For scalar DDL, the state has one value channel; for DDL-CC, it has four.</p><p>We inspect a write-only checkpoint on 16 validation documents of 1,024 tokens across all 24 sublayers. The mean gate β l exceeds 1.5 in 12 sublayers, and the final sublayer's state column norm is 14.3.</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">HOFT: Householder orthogonal fine-tuning</title>
+		<author>
+			<persName><forename type="first">Alejandro</forename><surname>Moreno Arcas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Albert</forename><surname>Sanchis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jorge</forename><surname>Civera</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alfons</forename><surname>Juan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.16531</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Unitary evolution recurrent neural networks</title>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Arjovsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amar</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoshua</forename><surname>Bengio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="1120" to="1128" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">PIQA: Reasoning about physical commonsense in natural language</title>
+		<author>
+			<persName><forename type="first">Yonatan</forename><surname>Bisk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rowan</forename><surname>Zellers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianfeng</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Choi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI conference on artificial intelligence</title>
+		<meeting>the AAAI conference on artificial intelligence</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="7432" to="7439" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Highway transformer: Self-gating enhanced self-attentive networks</title>
+		<author>
+			<persName><forename type="first">Yekun</forename><surname>Chai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuo</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinwen</forename><surname>Hou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="6887" to="6900" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Xception: Deep learning with depthwise separable convolutions</title>
+		<author>
+			<persName><forename type="first">François</forename><surname>Chollet</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1251" to="1258" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Isaac</forename><surname>Cowhey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oren</forename><surname>Etzioni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tushar</forename><surname>Khot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Sabharwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carissa</forename><surname>Schoenick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oyvind</forename><surname>Tafjord</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.05457</idno>
+		<title level="m">Think you have solved question answering? Try ARC, the AI2 reasoning challenge</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Efficient adaptation of pre-trained vision transformer via Householder transformation</title>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiting</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhijun</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingsen</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haokui</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hengtao</forename><surname>Shen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="102056" to="102077" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Cross-layer retrospective retrieving via layer attention</title>
+		<author>
+			<persName><forename type="first">Yanwen</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxi</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jintai</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingyu</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangjian</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guodong</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2302.03985</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yanhong</forename><surname>Fei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yingjie</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xian</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingsong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>O-Vit</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2201.12133</idno>
+		<title level="m">Orthogonal vision transformer</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">A framework for few-shot language model evaluation</title>
+		<author>
+			<persName><forename type="first">Leo</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Tow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stella</forename><surname>Biderman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sid</forename><surname>Black</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anthony</forename><surname>Dipofi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Foster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laurence</forename><surname>Golding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Hsu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyle</forename><surname>Mcdonell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niklas</forename><surname>Muennighoff</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<publisher>Zenodo</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Deep residual learning for image recognition</title>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoqing</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="770" to="778" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Chaos meets attention: Transformers for large-scale dynamical prediction</title>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiming</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoyuan</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hai</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiao</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boli</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yukun</forename><surname>Hu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2504.20858</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Tunable efficient unitary neural networks (EUNN) and their application to RNNs</title>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Jing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yichen</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tena</forename><surname>Dubcek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Peurifoy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Scott</forename><surname>Skirlo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yann</forename><surname>Lecun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Max</forename><surname>Tegmark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marin</forename><surname>Soljačić</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<publisher>PMLR</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1733" to="1741" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Andrej</forename><surname>Karpathy</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Nanogpt</surname></persName>
+		</author>
+		<ptr target="https://github.com/karpathy/nanoGPT" />
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Decoupled weight decay regularization</title>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Loshchilov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Hutter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">7th International Conference on Learning Representations</title>
+		<meeting><address><addrLine>New Orleans, LA, USA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2019-05-06">2019. May 6-9, 2019, 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">FineWeb-Edu: the finest collection of educational content</title>
+		<author>
+			<persName><forename type="first">Anton</forename><surname>Lozhkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Loubna</forename><surname>Ben Allal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leandro</forename><surname>Von Werra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Wolf</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Residual matrix transformers: Scaling the size of the residual stream</title>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Mak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Flanigan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Forty-second International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">LAuReL: Learned augmented residual layer</title>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Menghani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ravi</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjiv</forename><surname>Kumar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Forty-second International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<author>
+			<persName><forename type="first">Todor</forename><surname>Mihaylov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tushar</forename><surname>Khot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Sabharwal</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1809.02789</idno>
+		<title level="m">Can a suit of armor conduct electricity? A new dataset for open book question answering</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">DenseFormer: Enhancing information flow in transformers via depth weighted averaging</title>
+		<author>
+			<persName><forename type="first">Matteo</forename><surname>Pagliardini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amirkeivan</forename><surname>Mohtashami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Francois</forename><surname>Fleuret</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Jaggi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in neural information processing systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="136479" to="136508" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Language models are unsupervised multitask learners</title>
+		<author>
+			<persName><forename type="first">Alec</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rewon</forename><surname>Child</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Luan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dario</forename><surname>Amodei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Sutskever</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">OpenAI blog</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="issue">8</biblScope>
+			<biblScope unit="page">9</biblScope>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">WinoGrande: An adversarial Winograd schema challenge at scale</title>
+		<author>
+			<persName><forename type="first">Keisuke</forename><surname>Sakaguchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Le</forename><surname>Ronan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chandra</forename><surname>Bras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Bhagavatula</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Choi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Communications of the ACM</title>
+		<imprint>
+			<biblScope unit="volume">64</biblScope>
+			<biblScope unit="issue">9</biblScope>
+			<biblScope unit="page" from="99" to="106" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<author>
+			<persName><forename type="first">Maarten</forename><surname>Sap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hannah</forename><surname>Rashkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Derek</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ronan</forename><surname>Le Bras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Socialiqa</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1904.09728</idno>
+		<title level="m">Commonsense reasoning about social interactions</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Linear transformers are secretly fast weight programmers</title>
+		<author>
+			<persName><forename type="first">Imanol</forename><surname>Schlag</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kazuki</forename><surname>Irie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jürgen</forename><surname>Schmidhuber</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="9355" to="9366" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2002.05202</idno>
+		<title level="m">GLU variants improve transformer</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Rupesh</forename><surname>Kumar Srivastava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Klaus</forename><surname>Greff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jürgen</forename><surname>Schmidhuber</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1505.00387</idno>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Highway networks. arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">RoFormer: Enhanced transformer with rotary position embedding</title>
+		<author>
+			<persName><forename type="first">Jianlin</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Murtadha</forename><surname>Ahmed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengfeng</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen</forename><surname>Bo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunfeng</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Neurocomputing</title>
+		<imprint>
+			<biblScope unit="volume">568</biblScope>
+			<biblScope unit="page">127063</biblScope>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">OTLRM: Orthogonal learning-based low-rank metric for multi-dimensional inverse problems</title>
+		<author>
+			<persName><forename type="first">Xiangming</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haijin</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaoyang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sheng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongyong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guoqing</forename><surname>Chao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI Conference on Artificial Intelligence</title>
+		<meeting>the AAAI Conference on Artificial Intelligence</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">39</biblScope>
+			<biblScope unit="page" from="21278" to="21286" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">Crowdsourcing multiple choice science questions</title>
+		<author>
+			<persName><forename type="first">Johannes</forename><surname>Welbl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nelson</forename><forename type="middle">F</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matt</forename><surname>Gardner</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1707.06209</idno>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Adaptive switching circuits</title>
+		<author>
+			<persName><forename type="first">Bernard</forename><surname>Widrow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marcian</forename><forename type="middle">E</forename><surname>Hoff</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Neurocomputing: foundations of research</title>
+		<imprint>
+			<publisher>The MIT Press</publisher>
+			<date type="published" when="1988">1988</date>
+			<biblScope unit="page" from="123" to="134" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">MUDDFormer: Breaking residual bottlenecks in transformers via multiway dynamic dense connections</title>
+		<author>
+			<persName><forename type="first">Qingye</forename><surname>Da Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengping</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingyuan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Yuan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Forty-second International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<author>
+			<persName><forename type="first">Zhenda</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixuan</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huanqi</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenggang</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengqi</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiashi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Damai</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huazuo</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiang</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Zhao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2512.24880</idno>
+		<title level="m">Manifold-constrained hyper-connections</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<author>
+			<persName><forename type="first">Greg</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Igor</forename><surname>Babuschkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Szymon</forename><surname>Sidor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaodong</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Farhi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nick</forename><surname>Ryder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakub</forename><surname>Pachocki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianfeng</forename><surname>Gao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2203.03466</idno>
+		<title level="m">Tensor programs V: Tuning large neural networks via zero-shot hyperparameter transfer</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Parallelizing linear transformers with the delta rule over sequence length</title>
+		<author>
+			<persName><forename type="first">Songlin</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bailin</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yikang</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoon</forename><surname>Kim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Thirty-eighth Annual Conference on Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<title level="m" type="main">PaTH attention: Position encoding via accumulating Householder transformations</title>
+		<author>
+			<persName><forename type="first">Songlin</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yikang</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaiyue</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shawn</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mayank</forename><surname>Mishra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liliang</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rameswar</forename><surname>Panda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoon</forename><surname>Kim</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.16381</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title level="m" type="main">HellaSwag: Can a machine really finish your sentence</title>
+		<author>
+			<persName><forename type="first">Rowan</forename><surname>Zellers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ari</forename><surname>Holtzman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yonatan</forename><surname>Bisk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ali</forename><surname>Farhadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Choi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1905.07830</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">On orthogonality constraints for transformers</title>
+		<author>
+			<persName><forename type="first">Aston</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alvin</forename><surname>Chan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Tay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuohang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huajie</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuochao</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roy Ka-Wei</forename><surname>Lee</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</title>
+		<meeting>the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Short Papers</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="375" to="382" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Hyper-connections</title>
+		<author>
+			<persName><forename type="first">Defa</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongzhi</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihao</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yutao</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunyao</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Banggu</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiyang</forename><surname>Min</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xun</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Thirteenth International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

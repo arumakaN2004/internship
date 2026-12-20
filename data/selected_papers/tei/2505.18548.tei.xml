@@ -1,0 +1,2056 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Composable Cross-prompt Essay Scoring by Merging Models</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Sanwoo</forename><surname>Lee</surname></persName>
+							<email>sanwoo@pku.edu.cn</email>
+							<affiliation key="aff0">
+								<orgName type="department">Peking University School of Computer Science</orgName>
+								<orgName type="laboratory">National Key Laboratory for Multimedia Information Processing</orgName>
+								<orgName type="institution">Peking University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Kun</forename><surname>Liang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Peking University School of Computer Science</orgName>
+								<orgName type="laboratory">National Key Laboratory for Multimedia Information Processing</orgName>
+								<orgName type="institution">Peking University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Yunfang</forename><surname>Wu</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Peking University School of Computer Science</orgName>
+								<orgName type="laboratory">National Key Laboratory for Multimedia Information Processing</orgName>
+								<orgName type="institution">Peking University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Composable Cross-prompt Essay Scoring by Merging Models</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">F27F0FDC56840ED2A4E9EDE20E5E6734</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-20T09:07+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Recent advances in cross-prompt automated essay scoring (AES) typically train models jointly on all source prompts, often requiring additional access to unlabeled target prompt essays simultaneously. However, using all sources is suboptimal in our pilot study, and re-accessing source datasets during adaptation raises privacy concerns. We propose a source-free adaptation approach that selectively merges individually trained source models' parameters instead of datasets. In particular, we simulate joint training through linear combinations of task vectors-the parameter updates from finetuning. To optimize the combination's coefficients, we propose Prior-encoded Information Maximization (PIM), an unsupervised objective which promotes the model's score discriminability regularized by priors pre-computed from the sources. We employ Bayesian optimization as an efficient optimizer of PIM. Experimental results with LLMs on in-dataset and cross-dataset adaptation show that our method (1) consistently outperforms training jointly on all sources, (2) maintains superior robustness compared to other merging methods, (3) excels under severe distribution shifts where recent leading cross-prompt methods struggle, all while retaining computational efficiency.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Automated essay scoring (AES) is a machine learning task of developing a system that scores essays written in response to a given prompt (i.e., writing instructions). A prompt represents a domain as different prompts may have distinct topics. Early works had achieved success in promptspecific AES <ref type="bibr" target="#b4">(Chen and He, 2013;</ref><ref type="bibr" target="#b49">Taghipour and Ng, 2016;</ref><ref type="bibr" target="#b16">Dong et al., 2017;</ref><ref type="bibr" target="#b18">Farag et al., 2018)</ref> where test samples were assumed to belong to the same prompt as training samples. Yet promptspecific models were found to struggle when tested * Corresponding author. on new prompts <ref type="bibr" target="#b43">(Phandi et al., 2015)</ref>, accelerating efforts on cross-prompt AES with domain adaptation or generalization techniques <ref type="bibr" target="#b64">(Zesch et al., 2015;</ref><ref type="bibr" target="#b28">Jin et al., 2018;</ref><ref type="bibr" target="#b5">Chen and Li, 2023;</ref><ref type="bibr" target="#b27">Jiang et al., 2023)</ref>.</p><p>Despite the adaptability to the data-scarce target prompt, current cross-prompt methods typically assume simultaneous access to the data from both the source and target prompts if they leverage target samples for adaptation <ref type="bibr" target="#b3">(Cao et al., 2020;</ref><ref type="bibr" target="#b5">Chen and Li, 2023)</ref>. Yet this assumption is often violated due to privacy concerns in disclosing essays. Instead, models trained from the source prompts are safer to distribute. Hence adapting without source datasets holds great practical implications, which aligns with the unsupervised source-free domain adaptation (SFDA) paradigm <ref type="bibr" target="#b32">(Liang et al., 2020;</ref><ref type="bibr" target="#b53">Wang et al., 2021;</ref><ref type="bibr" target="#b24">Huang et al., 2021)</ref>.</p><p>On the other hand, selecting the most relevant source domains remains a crucial yet underexplored aspect in cross-prompt AES. Most works either adopt single-source adaptation setting <ref type="bibr" target="#b43">(Phandi et al., 2015;</ref><ref type="bibr" target="#b15">Dong and Zhang, 2016;</ref><ref type="bibr" target="#b8">Cozma et al., 2018)</ref>, or train the model jointly on all source do-main datasets for multi-source adaptation <ref type="bibr" target="#b28">(Jin et al., 2018;</ref><ref type="bibr" target="#b44">Ridley et al., 2021;</ref><ref type="bibr" target="#b14">Do et al., 2023;</ref><ref type="bibr" target="#b6">Chen and Li, 2024)</ref> likely due to the conventional belief that more sources yield better performance. However, our pilot study in Figure <ref type="figure" target="#fig_0">1</ref> shows that carefully selecting a subset of source prompt datasets clearly outperforms training on all sources. Nevertheless, the high cost of joint training makes exhaustive search for the optimal subset impractical.</p><p>In this work, we explore merging models <ref type="bibr">(Wortsman et al., 2022;</ref><ref type="bibr" target="#b38">Matena and Raffel, 2022;</ref><ref type="bibr" target="#b1">Ainsworth et al., 2023)</ref> as a scalable alternative to joint training for source-free domain adaptation in cross-prompt AES. That is, we combine models fine-tuned on individual source prompts without re-training. In particular, the weighted sum of the models' task vectors <ref type="bibr" target="#b25">(Ilharco et al., 2023)</ref>parameter updates after fine-tuning-is added back to the pre-trained model (Eq. 2), which effectively mimics joint training in a post-hoc fashion. It then allows for fast and iterative search over the mixing coefficients that (soft-) select the task vectors.</p><p>To guide this search in the absence of the target labels and source datasets, we propose Priorencoded Information Maximization (PIM), an information-theoretic objective that leverages useful priors pre-computed from the labeled source domains, to enhance scoring performance (Sec. 3.1). The objective is coupled with Bayesian optimization for an efficient optimization of PIM (Sec. 3.2).</p><p>We merge lightweight LoRA adapters <ref type="bibr" target="#b23">(Hu et al., 2022)</ref> of large language models (LLMs), motivated by their extensibility to generate rationales <ref type="bibr" target="#b7">(Chu et al., 2025)</ref> and the surging efforts to build everstronger LLMs. Experiments on in-and crossdataset settings show that: our method (1) outperforms training jointly on all sources, (2) outperforms other merging strategies in numerous cases, (3) remains robust under severe shifts (i.e., crossdataset) while recent cross-prompt AES methods underperform, and (4) is time-saving than adaptation method training jointly on all sources.</p><p>In summary, our contributions are as follows:</p><p>• We propose a domain-adaptive model merging approach for source-free cross-prompt AES. See Table <ref type="table" target="#tab_0">1</ref> for the comparison of settings.</p><p>• We design an unsupervised objective which promotes model's score discriminability regularized by priors derived from the sources.</p><p>• Beyond in-dataset, we validate our method in cross-dataset adaptation, under which our method remains more robust than recent crossprompt methods.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Preliminary</head><p>Problem Statement. This paper uses "prompt" and "domain" interchangeably. We consider the unsupervised source-free domain adaptation problem <ref type="bibr" target="#b32">(Liang et al., 2020;</ref><ref type="bibr" target="#b53">Wang et al., 2021;</ref><ref type="bibr" target="#b61">Yang et al., 2022)</ref> with multiple source domains for crossprompt AES, where the input x ∈ V * is a sequence of tokens and the output y ∈ Z is an integer score. A pre-trained model M(θ pre ) is fine-tuned on each one of the source datasets separately, and additional statistics S j may be computed for each source, after which the source datasets become no longer available <ref type="bibr" target="#b0">(Adachi et al., 2025)</ref>. We denote M(θ j ) as the model fine-tuned on j-the source dataset D S j = {(x (i)</p><formula xml:id="formula_0">S j , y (i) S j )} N j i=1</formula><p>, parameterized by θ j ∈ R d . Note that separating each source domain apart is not a requirement for source-free adaptation, but is a stricter setting we aim to address via model merging.</p><p>During the adaptation phase, we have access to the set of fine-tuned models {f (θ j )} M j=1 , an unlabeled target dataset D T = {(x</p><formula xml:id="formula_1">(i) T )} N T</formula><p>i=1 and optionally, the summary statistics {S j } M j=1 . As a side note, the score range may vary across domains (e.g., Table <ref type="table" target="#tab_1">2</ref>). During inference, we require the model to adapt to potentially novel score ranges, different from the common approach that normalizes all score ranges to a shared scale <ref type="bibr" target="#b49">(Taghipour and Ng, 2016;</ref><ref type="bibr" target="#b8">Cozma et al., 2018;</ref><ref type="bibr" target="#b54">Wang and Liu, 2025)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>LLM Regression.</head><p>We employ LLMs for scoring essays-a regression task implemented by autoregressive generation. Following <ref type="bibr" target="#b36">Lukasik et al. (2025)</ref>, we assume each score y corresponds to a unique string representation str(y) ∈ V * (e.g., 2 → "2"). Each input-output pair (x, y) is transformed into a formatted pair (x ′ , y ′ ) using an in-</p><p>ℳ(𝜃 𝑝𝑟𝑒 ) ℳ(𝜃 1 ) ℳ(𝜃 2 ) {𝑥 𝑆 1 𝑖 , 𝑦 𝑆 1 𝑖 } {𝑥 𝑆 2 𝑖 , 𝑦 𝑆 2 𝑖 } pre-train source models &amp; pre-compute source statistics 𝒮 1 𝒮 2 Input: 𝜆 1 , 𝜆 2 𝜃 𝑝𝑟𝑒 𝜃 1 𝜃 2 ℳ(𝜃 𝑚𝑟𝑔 ) 𝜆 2 𝜆 1 1. merge with 𝜆 1 , 𝜆 2 2. evaluate PIM {𝑥 𝑇 𝑖 } target prior 𝑞(𝑦) 3. sample new 𝜆 1 , 𝜆 2 to improve 𝑓(𝜆 1 , 𝜆 2 ) × 𝑁 𝑓(𝜆 1 , 𝜆 2 )</p><p>pre-training on source domains source-free adaptation struction template (e.g., see Appendix C.1). The pre-trained model M(θ pre ) is then instructiontuned on the source dataset D j to maximize the likelihood of generating the answer:</p><formula xml:id="formula_2">θ j = arg max θ E x,y log p(y ′ |x ′ , θ)<label>(1)</label></formula><p>Model Merging. The seminal work of <ref type="bibr" target="#b25">Ilharco et al. (2023)</ref> introduced the concept of a task vector τ j := θ j -θ pre defined as the parameter updates obtained through fine-tuning. Interestingly, adding task vectors from multiple tasks to the pre-trained model has been shown to effectively approach multi-task training albeit with a performance gap, a finding further verified by follow-up studies <ref type="bibr">(Yadav et al., 2023;</ref><ref type="bibr" target="#b63">Yu et al., 2024;</ref><ref type="bibr" target="#b11">Deep et al., 2024)</ref>. We follow this merging framework and model the source selection and joint training through a linear combination of task vectors:</p><formula xml:id="formula_3">θ mrg = θ pre + M j=1 λ i τ j<label>(2)</label></formula><p>where {λ j ∈ R} M j=1 are the mixing coefficients. Updating entire parameters results in large task vectors, making merging inefficient. We instead adopt low-rank adaptation (LoRA) <ref type="bibr" target="#b23">(Hu et al., 2022)</ref> and merge lightweight adapters. LoRA fine-tunes models by learning low-rank updates: for a weight matrix W ∈ R m×n , the update is W + ∆W = W + BA, where B ∈ R m×r and A ∈ R r×n are learnable matrices (r ≪ min(m, n)). Accordingly, we define task vectors in terms of LoRA adapters:</p><formula xml:id="formula_4">τ j = θ j -θ pre = L || l=1 flatten(B (l) j A (l) j ) (3)</formula><p>where || denotes concatenation of the vectors flatten(B Given this setup, merging models via a linear combination of LoRA adapters (Eq. 2, 3) reduces our objective to selecting coefficients λ 1 , . . . , λ M that leads to an optimal performance on the target prompt.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Method</head><p>Given the absence of target labels in cross-prompt essay scoring, we establish an objective that promotes the model's scoring performance from an information-theoretic view (Sec. 3.1), and employ Bayesian optimization to maximize this objective without backpropagation (Sec. 3.2). Figure <ref type="figure" target="#fig_1">2</ref> illustrates an overview of our method.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Prior-encoded Information Maximization</head><p>In essay scoring where target labels are ordinal scores, a plausible scoring model would assign unambiguous labels for individual essays, while retaining the discriminability across different essays. In standard classification setup, this idea has been formalized as maximizing the mutual information (MI) between the input x and the output y <ref type="bibr" target="#b2">(Bridle et al., 1991;</ref><ref type="bibr" target="#b30">Krause et al., 2010;</ref><ref type="bibr" target="#b32">Liang et al., 2020)</ref>. In what follows, we revisit this principle, study which of its properties can be modified to be better applied in essay scoring, and propose our final objective.</p><p>The MI between input x and output y under a discriminative model p(y|x, θ) is given by:</p><formula xml:id="formula_5">I(y; x) = H(p(y|θ)) -H(p(y|x, θ)) (4)</formula><p>where H(•) denotes entropy. In classification, I(y; x) is empirically estimated as</p><formula xml:id="formula_6">I(y; x) = H(p(y|θ)) - 1 N N i=1 H(p(y|x (i) , θ)),<label>(5)</label></formula><formula xml:id="formula_7">p(y|θ) = 1 N N i=1 p(y|x (i) , θ)<label>(6)</label></formula><p>in which p(y|x (i) , θ) ∈ R C denotes the output probability of a sample x (i) . Essentially, maximizing I(y; x) balances between sample-wise sharpness and global discriminability in predictions. However, directly applying this criterion to (ordinal) essay scoring can be problematic. Note that maximizing H(p(y|θ)) = log C -KL(p(y|θ)||U ) is equivalent to minimizing the KL-divergence between the marginal distribution p(y|θ) and a uniform distribution U . Given the classes are sorted discrete scores in our setting, U is unlikely to be the true marginal p(y), since assigning extreme scores are less likely than the mid-range ones.</p><p>Based on this insight, we propose Prior-encoded Information Maximization (PIM), where we extract an informative prior q(y) from the labeled source domains, and use it in place of U for MI maximization. To suit source-free adaptation, we pre-compute the marginal distribution p(y) for each source domain before removing the dataset. In particular, for j-th source domain, we first scale the scores {y (i)</p><formula xml:id="formula_8">S j } N j i=1 to the [0, 1] interval: ỹ(i) S j = (y (i) S j -a j + 0.5)/(b j -a j + 1) ∀i (7)</formula><p>where y S j is assumed to be an integer ranging from a j to b j . Next, we fit a Beta distribution Beta(α j , β j ) with the scaled scores via maximum likelihood estimation:</p><formula xml:id="formula_9">(α j , β j ) = arg max (α j ,β j ) E ỹj [log Beta(ỹ j ; α j , β j )] (8)</formula><p>where Beta(ỹ j ; α j , β j ) is the probability density at ỹj . Beta(α, β) is a suitable abstraction of a set of noisy (scaled) scores, given that it is unimodal when α &gt; 1, β &gt; 1 and flexible in modeling the skewness/dispersion of the distribution bounded by [0, 1], just as essay scores being bounded and roughly unimodal.</p><p>During the adaptation stage, we unify all source Beta distributions into a single Beta(α S , β S ) to further reduce domain-specific noise. Essentially, we consider the mean µ and variance σ 2 of the mixture 1/M M j=1 Beta(α j , β j ) and set Beta(α S , β S ) such that its mean and variance equal to µ and σ 2 (derivations in Appendix B.1). This unified distribution is then discretized into a categorical distribution q(y) ∈ R C T over the target prompt (sorted) score classes:</p><formula xml:id="formula_10">q c (y) = c C T c-1 C T</formula><p>Beta(y; α S , β S ) dy, for c ∈ 1:C T (9) yielding source-informed prior probabilities over C T evenly spaced bins.</p><p>Finally, we define our PIM objective f (λ) as maximizing the prior-encoded mutual information by inserting q(y) in place of U :</p><formula xml:id="formula_11">f (λ) = -KL(p(y|λ)||q(y)) -H(p(y|x, λ))<label>(10)</label></formula><p>Here, the objective is written in terms of the merging coefficients λ = [λ 1 , . . . , λ M ] ⊤ ∈ R M to explicitly state that the parameter θ is solely determined by λ in our chosen merging framework (Eq. 2). In the context of using LLMs, we define p(y|x (i) , λ) ∈ R C T to be the next token probabilities of the token that predicts the score, where the probabilities are further truncated to C T scorerepresenting tokens and subsequently normalized to sum to 1.<ref type="foot" target="#foot_0">foot_0</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Bayesian Optimization</head><p>In determining the mixing coefficients λ, recent studies have shown success in using Bayesian optimization <ref type="bibr" target="#b26">(Jang et al., 2024;</ref><ref type="bibr" target="#b33">Liu et al., 2024)</ref> which is computationally less demanding than training the coefficients <ref type="bibr">(Wortsman et al., 2022)</ref>. Following this approach, we leverage Bayesian optimization to maximize f (λ) (Eq. 10) in terms of λ ∈ R M without backpropagation.</p><p>Essentially, the algorithm treats f (λ) as a blackbox function and constructs a surrogate of f (λ) as a sample from a Gaussian Process-a distribution over functions <ref type="bibr" target="#b55">(Williams and Rasmussen, 2006)</ref>. Given the prior mean function µ 0 , covariance function Σ 0 and k observations f (λ {f (λ (i) )} k i=1 , it updates the posterior distribution over the function value at the current (k + 1)-th iteration, i.e., f (λ (k+1) )|f (λ (1:k) ). Next, the acquisition function determines where to sample λ (k+1)  based on the posterior. In particular, we use Expected Improvement (EI) which maximizes the expected gain over the current best value f * (k) := max λ (i) {f (λ (i) )} k i=1 :</p><p>arg max</p><formula xml:id="formula_12">λ (k+1) E f (λ (k+1) ) max(f (λ (k+1) ) -f * (k), 0) (<label>11</label></formula><p>) This process of posterior estimation and next point sampling is repeated until convergence. The final solution is arg max λ (i) {f (λ (i) )} N i=1 for N total iterations. See Appendix B.2 for additional details.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Experiment</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Experimental Setup</head><p>Datasets. We validate our approach on two scenarios: (1) in-dataset cross-prompt scoring and (2) cross-dataset cross-prompt scoring. All samples are formatted using a simple instruction template, as in Appendix C.1.</p><p>In-dataset cross-prompt scoring follows the standard setup <ref type="bibr" target="#b28">(Jin et al., 2018;</ref><ref type="bibr" target="#b45">Ridley et al., 2020;</ref><ref type="bibr" target="#b31">Li and Ng, 2024)</ref> where each prompt in a dataset is held out as a target domain and the remaining prompts serve as source domains. We use the ASAP<ref type="foot" target="#foot_1">foot_1</ref>  <ref type="bibr" target="#b22">(Hamner et al., 2012)</ref> dataset, which includes essays written by students from grade 7 to 10 in response to 8 prompts accross various genres and score ranges. We adopt the same dataset splits from <ref type="bibr" target="#b44">Ridley et al. (2021)</ref> where each prompt is split into training and validation sets approximately by 5.6 : 1. When a prompt serves as the target domain, its two splits are combined into the test set. Dataset statistics are shown in Table <ref type="table" target="#tab_1">2</ref>.</p><p>Cross-dataset cross-prompt scoring is a new setting we introduce to validate our approach and the baselines under severer distribution shifts. In particular, we use all prompts from ASAP as source domains and treat each prompt from PER-SUADE2.0 <ref type="bibr" target="#b9">(Crossley et al., 2024)</ref> as the target domain. PERSUADE2.0 contains essays written by U.S. students in response to 15 prompts, among which we choose 4 from independent writing and another 4 from source-based writing during evaluation. Essay topics of the prompts are listed in Appendix C.2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Models &amp; Adapters.</head><p>We conduct supervised fine-tuning on Llama-3.1-8B-Instruct <ref type="bibr">(Grattafiori et al., 2024)</ref> (8 billion parameters) and Phi-4-miniinstruct (4 billion parameters) <ref type="bibr">(Microsoft et al., 2025)</ref>, for each prompt from the source domains independently. Details of LoRA fine-tuning are in Appendix C.3. At inference, we use greedy decoding and parse the score from the model's response.</p><p>Baselines. We compare our approach against recent merging methods which we apply to sourcefree adaptation setting: Averaging <ref type="bibr">(Wortsman et al., 2022)</ref>, Fisher Merging (Matena and Raffel, 2022), RegMean <ref type="bibr" target="#b29">(Jin et al., 2023)</ref>, Task Arithmetic <ref type="bibr" target="#b25">(Ilharco et al., 2023)</ref>, TIES-Merging <ref type="bibr">(Yadav et al., 2023)</ref> and AdaMerging <ref type="bibr">(Yang et al., 2024c)</ref>.</p><p>In addition, we report performance of Jointtrain on all sources, and top-performing crossprompt methods PAES <ref type="bibr" target="#b45">(Ridley et al., 2020)</ref> and PMAES <ref type="bibr" target="#b5">(Chen and Li, 2023)</ref>, all of which train the model jointly on all source domains. Particularly, PMAES requires unlabeled target samples simultaneously. See Appendix C.4 for the descriptions and implementation details of the baselines.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Evaluation Metric.</head><p>Following the standard evaluation protocol <ref type="bibr" target="#b43">(Phandi et al., 2015;</ref><ref type="bibr" target="#b3">Cao et al., 2020;</ref><ref type="bibr" target="#b5">Chen and Li, 2023)</ref>, we use the Quadratic Weighted Kappa (QWK) to measure the agreement between human-rated scores and predicted scores.</p><p>Implementation Details. We use Bayesian Optimization toolkit <ref type="bibr" target="#b42">(Nogueira, 2014-)</ref>, with the Expected Improvement (ξ = 0.01) acquisition function. We initially let the algorithm probe 10 random points, and iterate through 30 subsequent steps. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Main Results</head><p>In-dataset Cross-prompt. Results are shown in Table <ref type="table" target="#tab_2">3</ref>. First, our merging approach matches or surpasses joint training on all sources (0.602 vs. 0.601 on Llama3.1-8B-it; 0.629 vs. 0.587 on Phi-4-mini-it), validating the effectiveness of selecting beneficial source domains for adaptation. In general, linear combination of task vectors underperforms its joint-training counterpart <ref type="bibr" target="#b25">(Ilharco et al., 2023)</ref>, which makes the progress of our method over joint-training impressive. Second, our method exceeds all merging baselines in average QWK, with the improvements observed to be statistically significant, highlighting the importance of merging strategy specifically designed for domain adaptation. Third, our method brings a notable improvement over zero-shot baselines, with average gains of 0.301 on Llama-3.1-8B-it and 0.362 on Phi-4mini-it. It also outperforms GPT-4.1-mini by 0.200, showing our method's validity over a frontier LLM.</p><p>Cross-dataset Cross-prompt. Table <ref type="table" target="#tab_3">4</ref> reports results on ASAP → PERSUADE2.0 transfer. Consistent with the in-dataset setting, our method shows improvements over joint training, e.g., by 0.111 on Llama3.1-8B-it and 0.030 on Phi-4-miniit. Compared to the merging baselines, our method achieves the highest average QWK on Llama-3.1-8B-it and falls slightly short of some baselines on Phi-4-mini-it. Nevertheless, these baselines show limited generalizability, as they underperform on the other 3 settings (Table <ref type="table" target="#tab_2">3</ref>, 4) with larger drops, while our method maintains the best results. Overall, our approach shows robust adaptation on different types of domain shifts and LLMs.</p><p>Comparison with Leading Cross-prompt Methods. Figure <ref type="figure" target="#fig_3">3</ref> compares our method with PAES <ref type="bibr" target="#b45">(Ridley et al., 2020)</ref> and PMAES <ref type="bibr" target="#b5">(Chen and Li, 2023)</ref> which show strong performance on ASAP → ASAP. Under in-dataset setting (top), our method achieves QWKs close to PAES and PMAES on most prompts but lags behind on average (0.629 vs. 0.658, 0.687). In the more challenging crossdataset setting (bottom), however, our method substantially outperforms PAES and PMAES with larger margins than in-dataset's case. This flip in superiority may in part be attributed to the two methods' reliance on all-source joint training and potentially domain-sensitive feature engineering. On the contrary, our method adaptively selects source domains to reduce negative transfer, which may have led to a balanced generalization across domain shifts with varying severity.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Ablation Study</head><p>We conduct an ablation study of the components of our method, as in Table <ref type="table">5</ref>. First, reverting the useful prior back to the uniform distribution (q(y) → U ) leads to a notable drop in performance, which aligns with our motivation that U may not appropriately represent the target's marginal distribution p(y) in essay scoring. The prior q(y) derived from the source prompts serves as a transferrable supervision signal, without any expert knowledge.</p><p>Second, we challenge the MI maximization principle <ref type="bibr" target="#b30">(Krause et al., 2010)</ref>, either by removing the sharpness term (-H(p(y|x, λ))) or the separation term (-KL(p(y|λ)||q(y))). Interestingly, the former yields crossing result on the two models, with Llama-3.1-8B-it in fact achieving some</p><p>Method Phi4-mini L3.1-8B PIM 0.629 0.602 q(y) → U 0.594 0.590 w/o -H(p(y|x, λ)) 0.620 0.617 w/o -KL(p(y|λ)||q(y)) 0.542 0.552 BayesOpt → Random 0.611 0.595 joint-train 0.587 0.601 Table 5: Ablation study of PIM (Eq. 10), evaluated on ASAP → ASAP, measured by average QWK. w/o: without; BayesOpt → Random: same number of iterations with random search.</p><p>gains. One hypothesis is that each source model (adapter) gives sufficiently sharp predictions on the target samples, and that merging the source models via linear combination preserves this property. In contrast, removing separation term leads to a significant drop, possibly due to its tendency to favor an overconfident model which lacks diversity in predictions. Third, given the same number of iterations, Bayesian optimization yields higher QWK than random search, verifying guided exploration.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Cost Analysis</head><p>In Figure <ref type="figure" target="#fig_4">4</ref>, we analyze the wall-clock time of PIM compared with PMAES, throughout the entire course of ASAP → PERSUADE2.0 adaptation. Notably, PIM requires substantially less adaptation+inference time than PMAES once all source models are trained. When accounting for the accumulated time from pre-training, PIM begins to</p><p>P1 P2 P3 P4 P5 P6 P7 P8 2 8 2 9 2 10 2 11 2 12 2 13 2 14 Time (seconds) 847 1034 308 769 561 881 503 1050 1207 2065 603 664 625 995 1188 1055 0 0 0 0 0 0 0 0 Pre-train Source Models (ASAP) P1 P2 P3 P4 P5 P6 P7 P8 2 8 2 9 2 10 2 11 2 12 2 13 2 14 Time (seconds) 318 534 444 453 302 452 392 360 643 1134 938 936 613 914 825 736 6251 9805 9037 9535 13459 8545 6065 6402 Adaptation &amp; Inference (ASAP PERSUADE2.0) P1 P2 P3 P4 P5 P6 P7 P8 0 20 40 60 80 100 Ratio (%) 63.2 55.2 62.2 65.3 67.2 57.1 60.5 64.4 36.8 44.8 37.8 34.7 32.8 42.9 39.5 35.6 61.7 56.1 61.5 64.9 65.9 55.5 60.0 62.9 38.3 43.9 38.5 35.1 34.1 44.5 40.0 37.1</p><p>99.9 99.9 99.9 99.9 99.9 99.8 99.9 99.9 outperform PMAES from the second target prompt, with the gap widening as more target prompts are introduced. This highlights PIM's scalability to new prompts, despite using larger models (LLMs) than PMAES (CNN+LSTM). The efficiency stems from the constant reuse of individual source models and efficient merging. PMAES retrains the entire model for each target, leading to high adaptation time relative to inference time.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Related Work</head><p>Cross-prompt Essay Scoring. Cross-prompt AES transfers models trained on source prompts to unseen ones <ref type="bibr" target="#b15">(Dong and Zhang, 2016;</ref><ref type="bibr" target="#b44">Ridley et al., 2021)</ref>. Early work used manual features and domain adaptation with a few labeled target samples <ref type="bibr" target="#b43">(Phandi et al., 2015;</ref><ref type="bibr" target="#b10">Cummins et al., 2016)</ref>. Later neural methods improved generalization by incorporating prompt-agnostic objectives <ref type="bibr" target="#b45">(Ridley et al., 2020)</ref> or learning multi-prompt joint representations <ref type="bibr" target="#b3">(Cao et al., 2020;</ref><ref type="bibr" target="#b5">Chen and Li, 2023)</ref>, but rely on static data fusion and full retraining, which limits the scalability. Our approach differs by enabling dynamic and selective utilization of source-domain knowledge without joint-training.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Model Merging.</head><p>Model merging linearly combines parameters from same-architecture networks while preserving properties <ref type="bibr" target="#b40">(Neyshabur et al., 2020;</ref><ref type="bibr">Zhou et al., 2023)</ref>. Current methods include magnitude pruning <ref type="bibr">(Yadav et al., 2023;</ref><ref type="bibr" target="#b63">Yu et al., 2024;</ref><ref type="bibr" target="#b11">Deep et al., 2024;</ref><ref type="bibr" target="#b20">Gargiulo et al., 2025;</ref><ref type="bibr" target="#b37">Marczak et al., 2025)</ref> to reduce parameter conflicts; activation merging <ref type="bibr">(Yang et al., 2024a,b;</ref><ref type="bibr" target="#b57">Xu et al., 2025)</ref> to align features; optimization merging <ref type="bibr" target="#b38">(Matena and Raffel, 2022;</ref><ref type="bibr" target="#b29">Jin et al., 2023;</ref><ref type="bibr">Yang et al., 2024c)</ref> to adjust weights via optimization. Emerging studies <ref type="bibr">(Team et al., 2025;</ref><ref type="bibr" target="#b47">Sun et al., 2025)</ref> have demonstrated the effectiveness of model merging on LLMs, presenting a potential pathway for enhancing out-of-distribution performance.</p><p>Source-free Domain Adaptation. SFDA transfers models pretrained on labeled source domain(s) to unlabeled target domain without source data <ref type="bibr" target="#b48">(Sun et al., 2020)</ref>. One approach includes compensating for the absence of source data by generating virtual samples <ref type="bibr" target="#b51">(Tian et al., 2022;</ref><ref type="bibr" target="#b13">Ding et al., 2022)</ref> or computing summary statistics <ref type="bibr" target="#b0">(Adachi et al., 2025)</ref>. Another approach is adapting solely with unlabeled target data by minimizing entropy <ref type="bibr" target="#b53">(Wang et al., 2021;</ref><ref type="bibr" target="#b41">Niu et al., 2022)</ref>, prompting prediction diversity <ref type="bibr" target="#b32">(Liang et al., 2020;</ref><ref type="bibr" target="#b17">Dong et al., 2021)</ref>, or Bayesian calibration <ref type="bibr" target="#b66">(Zhou and Levine, 2021)</ref>. Applications of SFDA in NLP are few, but growing <ref type="bibr" target="#b65">(Zhang et al., 2021;</ref><ref type="bibr" target="#b62">Yin et al., 2024)</ref>. This paper addresses SFDA for essay scoring by leveraging source statistics, with model merging as a scalable alternative to training for adaptation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>In this paper, we propose a domain-adaptive model merging approach for source-free cross-prompt AES. Our pilot study suggests suboptimality of training on all source domains. Inspired by this, we shift to selecting beneficial source domains, and approximate costly joint training by merging task vectors through a linear combination. In optimizing the combination's coefficients, we resort to our proposed prior-encoded information maximization (PIM), an unsupervised objective which encourages score discriminability regularized by priors pre-computed from the sources. Experimental results with LLMs on in-and cross-dataset settings show that our method consistently outperforms joint training on all sources, surpasses other merging methods in numerous cases, maintains robustness under severe distribution shifts where leading cross-prompt methods struggle, all while remaining computationally efficient.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>We elucidate the limitations of this work as follows: First, both mutual information maximization and our improved PIM rely on the assumption that at least one source model provides reasonable predictions (e.g., with sufficient diversity) for the target prompt. If all source models fail to capture the semantics of the target prompt, optimizing the PIM objective may degrade performance arbitrarily, as encouraging discriminability and sharpness becomes meaningless without meaningful initial predictions. Second, while our adaptation process remains efficient (using a fixed small sample of target essays, e.g., 64), PIM is designed for LLMs, which incur significantly higher inference latency compared to conventional encoder-based AES models. This may limit scalability when each target prompt contains a very large volume of essays to be tested, despite the adaptation itself being sampleefficient. Third, although LLMs enable adaptation to novel score ranges, extreme deviations between source and target ranges can lead to suboptimal predictions. For instance, on P8 of ASAP with score range of [0, 60], some source models lacked diverse predictions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Ethics Statement</head><p>Potential Risks This work aims to improve crossprompt AES performance of LLMs. However, our method does not guarantee the model's fairness of scoring. For instance, it is possible that the adapted model assigns the scores in favor of a certain social group, such as the essay writer's first language background, gender, etc. In addition, since the source datasets may disproportionately represent certain social groups, models trained on these datasets could reproduce the biases embedded in the datasets in their predictions. There are ongoing works analyzing the fairness of AES systems <ref type="bibr" target="#b35">(Loukina et al., 2019;</ref><ref type="bibr" target="#b46">Schaller et al., 2024)</ref>, and it is recommended to refer to this field before the deployment of the system.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Use of Scientific Artifacts</head><p>For the datasets, we used ASAP <ref type="bibr" target="#b22">(Hamner et al., 2012)</ref>'s publicly available text corpora, and used PERSUADE2.0 <ref type="bibr" target="#b9">(Crossley et al., 2024)</ref> which is an open source corpus under CC BY-NC-SA 4.0 license. Both ASAP and PERSUADE2.0 have anonymized personally identifying information from the essays. For the models, Llama-3.1-8B-Instruct <ref type="bibr">(Grattafiori et al., 2024</ref>) is under Llama3.1 Community License, and Phi-4-mini-instruct <ref type="bibr">(Microsoft et al., 2025)</ref> is under MIT license. In addition, Bayesian Optimization <ref type="bibr" target="#b42">(Nogueira, 2014-)</ref> toolkit is under MIT license. All of these artifacts is applicable for research use.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: Agreement with human raters (QWK) on target prompt (P7 of ASAP), using BERT<ref type="bibr" target="#b12">(Devlin et al., 2019)</ref> fine-tuned jointly on varying number of source prompt datasets. Notably, training on all sources leads to suboptimal performance. Similar trends are observed on other target prompts, see Appendix A.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: An illustration of our method for source-free cross-prompt AES. Left: Source models and statistics are pre-trained before adaptation. Right: During source-free adaptation, merging coefficients are optimized via Bayesian optimization to enhance our prior-encoded information maximization (PIM) criterion (Eq. 10).</figDesc><graphic coords="3,311.55,88.19,125.42,94.53" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><figDesc>j ) across L layers. Layers without adapters contribute zeros. In practice, these LoRAinduced task vectors can be computed efficiently without explicit multiplication B</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Comparison of PIM (phi-4-mini-it) with topperforming cross-prompt methods (PAES and PMAES). Similar trends for llama-3.1-8b-it (Appendix D).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 4 :</head><label>4</label><figDesc>Figure4: Log-scale time (y-axis) for pre-training source models on ASAP (top), followed by adaptation and inference on PERSUADE2.0 (middle), along with the time ratios between adaptation and inference (bottom). Results are from a single run on an NVIDIA A40 GPU.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Comparison of adaptation settings among holistic cross-prompt AES methods based on key criteria.Our proposed setting satisfies all listed criteria.</figDesc><table><row><cell>Method</cell><cell>multi-source</cell><cell>unlabeled target data</cell><cell>free of source data</cell><cell>source selection</cell></row><row><cell>Phandi et al. (2015)</cell><cell>✗</cell><cell>✗</cell><cell>✗</cell><cell>✗</cell></row><row><cell>Cao et al. (2020)</cell><cell>✗</cell><cell>✓</cell><cell>✗</cell><cell>✗</cell></row><row><cell>Ridley et al. (2020)</cell><cell>✓</cell><cell>✗</cell><cell>✓</cell><cell>✗</cell></row><row><cell>Chen and Li (2023)</cell><cell>✓</cell><cell>✓</cell><cell>✗</cell><cell>✗</cell></row><row><cell>Ours</cell><cell>✓</cell><cell>✓</cell><cell>✓</cell><cell>✓</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Dataset Statistics. Genre: ARG (argumentative), RES (source-dependent), NAR (narrative). Avg Len: Average essay length in words. Range: Score range.</figDesc><table><row><cell>Dataset</cell><cell cols="5">Prompt #Essay Genre Avg Len Range</cell></row><row><cell></cell><cell>1</cell><cell>1783</cell><cell>ARG</cell><cell>427</cell><cell>2-12</cell></row><row><cell></cell><cell>2</cell><cell>1800</cell><cell>ARG</cell><cell>432</cell><cell>1-6</cell></row><row><cell></cell><cell>3</cell><cell>1726</cell><cell>RES</cell><cell>124</cell><cell>0-3</cell></row><row><cell>ASAP</cell><cell>4 5</cell><cell>1772 1805</cell><cell>RES RES</cell><cell>106 142</cell><cell>0-3 0-4</cell></row><row><cell></cell><cell>6</cell><cell>1800</cell><cell>RES</cell><cell>173</cell><cell>0-4</cell></row><row><cell></cell><cell>7</cell><cell>1569</cell><cell>NAR</cell><cell>206</cell><cell>0-30</cell></row><row><cell></cell><cell>8</cell><cell>723</cell><cell>NAR</cell><cell>725</cell><cell>0-60</cell></row><row><cell></cell><cell>1</cell><cell>1656</cell><cell>ARG</cell><cell>339</cell><cell>1-6</cell></row><row><cell></cell><cell>2</cell><cell>2157</cell><cell>ARG</cell><cell>641</cell><cell>1-6</cell></row><row><cell></cell><cell>3</cell><cell>1670</cell><cell>ARG</cell><cell>552</cell><cell>1-6</cell></row><row><cell>PERSUADE2.0</cell><cell>4 5</cell><cell>1552 1372</cell><cell>ARG RES</cell><cell>573 330</cell><cell>1-6 1-6</cell></row><row><cell></cell><cell>6</cell><cell>2046</cell><cell>RES</cell><cell>455</cell><cell>1-6</cell></row><row><cell></cell><cell>7</cell><cell>1862</cell><cell>RES</cell><cell>399</cell><cell>1-6</cell></row><row><cell></cell><cell>8</cell><cell>1583</cell><cell>RES</cell><cell>381</cell><cell>1-6</cell></row></table><note><p>(1:k) ) :=</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>In-dataset cross-prompt evaluation results on ASAP → ASAP, measured by QWK. P1-8 denotes Prompt 1-8. For each held-out target prompt, other 7 prompts constitute the source domains. *: Significant improvement (p &lt; 0.05) of our method over a merging baseline/joint-training in Avg. QWK. The best average QWK is boldfaced.</figDesc><table><row><cell>Model</cell><cell>Scheme</cell><cell>Method</cell><cell>P1</cell><cell>P2</cell><cell>P3</cell><cell>P4</cell><cell>P5</cell><cell>P6</cell><cell>P7</cell><cell>P8</cell><cell>Avg.</cell></row><row><cell>gpt-4.1-mini</cell><cell cols="2">zero-shot -</cell><cell cols="8">0.063 0.423 0.459 0.672 0.480 0.624 0.321 0.390</cell><cell>0.429</cell></row><row><cell></cell><cell cols="2">zero-shot -</cell><cell cols="8">0.109 0.246 0.239 0.240 0.361 0.407 0.321 0.484</cell><cell>0.301</cell></row><row><cell></cell><cell></cell><cell>Averaging</cell><cell cols="9">0.526 0.465 0.527 0.593 0.720 0.738 0.608 0.163 0.542*</cell></row><row><cell></cell><cell></cell><cell>Fisher Merging</cell><cell cols="9">0.437 0.541 0.521 0.590 0.670 0.724 0.562 0.167 0.526*</cell></row><row><cell></cell><cell></cell><cell>RegMean</cell><cell cols="9">0.482 0.461 0.526 0.580 0.724 0.731 0.580 0.135 0.527*</cell></row><row><cell>llama-3.1-8b-it</cell><cell>merge</cell><cell cols="10">Task Arithmetic 0.787 0.368 0.604 0.632 0.772 0.741 0.627 0.120 0.581*</cell></row><row><cell></cell><cell></cell><cell>TIES-Merging</cell><cell cols="9">0.582 0.527 0.532 0.619 0.711 0.752 0.595 0.155 0.559*</cell></row><row><cell></cell><cell></cell><cell>AdaMerging</cell><cell cols="9">0.756 0.285 0.577 0.619 0.767 0.664 0.661 0.059 0.548*</cell></row><row><cell></cell><cell></cell><cell>PIM (Ours)</cell><cell cols="8">0.682 0.562 0.612 0.647 0.762 0.690 0.711 0.152</cell><cell>0.602</cell></row><row><cell></cell><cell cols="2">joint-train -</cell><cell cols="8">0.606 0.512 0.611 0.656 0.743 0.760 0.666 0.257</cell><cell>0.601</cell></row><row><cell></cell><cell cols="2">zero-shot -</cell><cell cols="8">0.084 0.305 0.238 0.479 0.367 0.350 0.131 0.184</cell><cell>0.267</cell></row><row><cell></cell><cell></cell><cell>Averaging</cell><cell cols="9">0.383 0.613 0.494 0.625 0.528 0.652 0.396 0.334 0.503*</cell></row><row><cell></cell><cell></cell><cell>Fisher Merging</cell><cell cols="9">0.348 0.625 0.490 0.617 0.503 0.637 0.389 0.299 0.489*</cell></row><row><cell></cell><cell></cell><cell>RegMean</cell><cell cols="9">0.348 0.607 0.507 0.619 0.577 0.666 0.378 0.286 0.498*</cell></row><row><cell>phi-4-mini-it</cell><cell>merge</cell><cell cols="10">Task Arithmetic 0.772 0.334 0.618 0.654 0.690 0.684 0.683 0.211 0.581*</cell></row><row><cell></cell><cell></cell><cell>TIES-Merging</cell><cell cols="9">0.532 0.568 0.512 0.625 0.542 0.681 0.448 0.291 0.525*</cell></row><row><cell></cell><cell></cell><cell>AdaMerging</cell><cell cols="9">0.742 0.316 0.569 0.618 0.645 0.650 0.608 0.227 0.547*</cell></row><row><cell></cell><cell></cell><cell>PIM (Ours)</cell><cell cols="8">0.737 0.585 0.637 0.612 0.731 0.654 0.692 0.387</cell><cell>0.629</cell></row><row><cell></cell><cell cols="2">joint-train -</cell><cell cols="9">0.578 0.469 0.622 0.655 0.668 0.740 0.590 0.376 0.587*</cell></row></table><note><p>Each coefficient λ j is bounded by [0, 1]. We randomly select 64 test samples fixed across all iterations, and compute p(y|x (i) , λ) on those samples. If not otherwise stated, experimental results are averaged over 5 random seeds.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 :</head><label>4</label><figDesc>Cross-dataset cross-prompt evaluation results on ASAP → PERSUADE2.0, measured by QWK. For each target prompt in PERSUADE2.0, all 8 prompts in ASAP constitute the source domains.</figDesc><table><row><cell></cell><cell></cell><cell>Model</cell><cell></cell><cell cols="2">Scheme</cell><cell cols="2">Method</cell><cell></cell><cell cols="2">P1</cell><cell>P2</cell><cell>P3</cell><cell>P4</cell><cell>P5</cell><cell>P6</cell><cell>P7</cell><cell>P8</cell><cell>Avg.</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">zero-shot -</cell><cell></cell><cell></cell><cell cols="4">0.136 0.363 0.278 0.309 0.043 0.120 0.166 0.139</cell><cell>0.194</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Averaging</cell><cell></cell><cell cols="4">0.365 0.529 0.407 0.397 0.222 0.463 0.342 0.296 0.378*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">Fisher Merging</cell><cell cols="4">0.420 0.599 0.472 0.479 0.248 0.497 0.392 0.348 0.432*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">RegMean</cell><cell></cell><cell cols="4">0.340 0.513 0.391 0.399 0.208 0.441 0.322 0.291 0.363*</cell></row><row><cell cols="4">llama-3.1-8b-it</cell><cell cols="2">merge</cell><cell cols="7">Task Arithmetic 0.412 0.377 0.310 0.311 0.164 0.294 0.264 0.340 0.309*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">TIES-Merging</cell><cell cols="4">0.474 0.551 0.438 0.427 0.275 0.511 0.368 0.343 0.423*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">AdaMerging</cell><cell cols="4">0.396 0.122 0.116 0.151 0.153 0.216 0.206 0.270 0.204*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">PIM (Ours)</cell><cell cols="4">0.504 0.734 0.674 0.652 0.197 0.464 0.420 0.449</cell><cell>0.512</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">joint-train -</cell><cell></cell><cell></cell><cell cols="4">0.515 0.406 0.438 0.448 0.243 0.367 0.342 0.454 0.401*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">zero-shot -</cell><cell></cell><cell></cell><cell cols="4">0.181 0.216 0.397 0.515 0.341 0.345 0.352 0.386</cell><cell>0.342</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">Averaging</cell><cell></cell><cell cols="4">0.520 0.581 0.547 0.572 0.214 0.567 0.522 0.489</cell><cell>0.502</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">Fisher Merging</cell><cell cols="4">0.533 0.594 0.564 0.579 0.224 0.577 0.529 0.500</cell><cell>0.512</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="2">RegMean</cell><cell></cell><cell cols="4">0.502 0.557 0.530 0.567 0.206 0.568 0.508 0.488</cell><cell>0.491</cell></row><row><cell></cell><cell cols="3">phi-4-mini-it</cell><cell cols="2">merge</cell><cell cols="7">Task Arithmetic 0.337 0.353 0.347 0.295 0.110 0.330 0.274 0.278 0.291*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">TIES-Merging</cell><cell cols="4">0.513 0.613 0.543 0.518 0.199 0.565 0.505 0.490</cell><cell>0.493</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">AdaMerging</cell><cell cols="4">0.474 0.149 0.200 0.156 0.162 0.360 0.407 0.365 0.284*</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">PIM (Ours)</cell><cell cols="4">0.438 0.581 0.671 0.668 0.186 0.480 0.407 0.434</cell><cell>0.483</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">joint-train -</cell><cell></cell><cell></cell><cell cols="4">0.545 0.439 0.509 0.564 0.217 0.447 0.422 0.480 0.453*</cell></row><row><cell></cell><cell>1.0</cell><cell></cell><cell></cell><cell cols="5">In-dataset (ASAP ASAP)</cell><cell></cell><cell></cell><cell></cell></row><row><cell>QWK</cell><cell>0.4 0.6 0.8</cell><cell>.737 .746 .758</cell><cell>.585 .591 .674</cell><cell>.637 .608 .658</cell><cell>.612 .641 .625</cell><cell>.731 .727 .735</cell><cell>.654 .609 .578</cell><cell>.692 .707 .749</cell><cell>.387 .635 .718</cell><cell>.629 .658 .687</cell><cell></cell></row><row><cell></cell><cell>0.2</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell>0.0</cell><cell>P1</cell><cell>P2</cell><cell>P3</cell><cell>P4</cell><cell>P5</cell><cell>P6</cell><cell>P7</cell><cell>P8</cell><cell>Avg.</cell><cell></cell></row><row><cell></cell><cell>1.0</cell><cell></cell><cell cols="7">Cross-dataset (ASAP PERSUADE2.0)</cell><cell></cell><cell></cell></row><row><cell></cell><cell>0.8</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>QWK</cell><cell>0.0 0.2 0.4 0.6</cell><cell>P1 .438 .579 .563</cell><cell cols="3">P2 .581 .340 .284 PIM (phi-4-mini-it) P3 P4 .671 .668 .276 .393 .229 .299</cell><cell>P5 .186 .091 .090</cell><cell>P6 .480 .290 .279 PAES</cell><cell cols="2">P7 .407 .224 .176 PMAES P8 .434 .303 .243</cell><cell>.483 .312 .270 Avg.</cell><cell></cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>For our instruction template (Appendix C.1), p(y|x (i) , λ) is the post-processed next-token probabilities of the special token that starts the assistant's response (e.g., &lt;assistant&gt;).</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_1"><p>https://www.kaggle.com/c/asap-aes/data</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Information Processing Systems, volume 34, pages 914-927. Curran Associates, Inc.</p><p>Zhanpeng <ref type="bibr">Zhou, Yongyi Yang, Xiaojiang Yang, Junchi Yan, and Wei Hu. 2023</ref>. Going beyond linear mode connectivity: The layerwise linear feature connectivity. Advances in neural information processing systems, 36:60853-60877.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Details of Pilot Study</head><p>We investigate the effect of jointly training on varying number of source datasets on the transfer performance. In this experiment, we train BERT with the following configurations: a regression module is placed on top of BERT, which consists of a linear layer and a sigmoid layer; We train 30 epochs with a batch size of 128, a learning rate of 2 • 10 -5 with constant learning schedule; We choose the best checkpoint on the validation set among the epochs, with early stopping of 10 epochs. Figure <ref type="figure" target="#fig_5">5</ref> shows the transfer performance of training on all possible subsets of the source prompt datasets. We observe that regardless of the target prompt, training on all sources is suboptimal, and a careful selection of the sources improves transfer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Supplementary Details of Method</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.1 Matching Mean and Variance of Beta Mixture</head><p>We describe how the unified Beta(α S , β S ) is derived by matching its mean and variance to the Beta mixture 1/M M j=1 Beta(α j , β j ). For each source distribution Beta(α j , β j ), the mean µ j and variance σ 2 j are</p><formula xml:id="formula_13">µ j = α j α j + β j , σ 2 j = α j β j (α j + β j ) 2 (α j + β j + 1)</formula><p>.</p><p>The mean µ and variance σ 2 of the mixture is then given by</p><formula xml:id="formula_14">µ = M -1 M j=1 µ j σ 2 = M -1 M j=1 (σ 2 j + µ 2 j ) -µ 2 .</formula><p>Finally, we let Beta(α S , β S ) have µ and σ 2 as its mean and variance, in essence:</p><formula xml:id="formula_15">α S := µ µ(1 -µ) σ 2 -1 β S := (1 -µ) µ(1 -µ) σ 2 -1 .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.2 Details of Bayesian Optimization</head><p>Bayesian optimization <ref type="bibr" target="#b55">(Williams and Rasmussen, 2006</ref>) constructs a surrogate model of the blackbox function f (λ) as a sample from a Gaussian Process-a distribution over functions, and updates the posterior on f given observations {f (λ (i) )} k i=1 . It then uses an acquisition function to determine where to sample λ (k+1) next. When the iteration terminates, λ * = arg max λ (i) f (λ (i) ) is chosen as the final solution.</p><p>In detail, for (k +1)-iteration, the Gaussian prior is placed on the observations:</p><formula xml:id="formula_16">f (λ (1:k) ) ∼ N (µ 0 (λ (1:k) ), Σ 0 (λ (1:k) , λ (1:k) )) where λ (1:k) is a compact notation for k points {f (λ (i) )} k</formula><p>i=1 , and µ 0 and Σ 0 are the mean and covariance function of the Gaussian Process. We choose the commonly used 0 for µ 0 and Matern 2.5 kernel <ref type="bibr" target="#b55">(Williams and Rasmussen, 2006)</ref> for Σ 0 . Then the posterior on a new function value f (λ (k+1) ) given previous observations f (λ (1:k) ) is updated by the Bayes' rule <ref type="bibr" target="#b19">(Frazier, 2018)</ref>:</p><formula xml:id="formula_17">f (λ (k+1) )|f (λ (1:k) ) ∼ N (µ k+1 (λ (k+1) ), σ 2 k+1 (λ (k+1) ))</formula><p>where</p><formula xml:id="formula_18">µ k+1 (λ (k+1) ) = Σ 0 (λ (k+1) , λ (1:k) ) • Σ 0 (λ (1:k) , λ (1:k) ) -1 • (f (λ (1:k) ) -µ 0 (λ (1:k) )) + µ 0 (λ (k+1) ) σ 2 k+1 (λ (k+1) ) = Σ 0 (λ (k+1) , λ (k+1) ) -Σ 0 (λ (k+1) , λ (1:k) ) • Σ 0 (λ (1:k) , λ (1:k) ) -1 Σ 0 (λ (1:k) , λ (k+1) ).</formula><p>Intuitively, the posterior mean µ k+1 (λ (k+1) ) is a weighted sum between the prior µ 0 (λ (k+1) ) and a calibration term based on the data f (λ (1:k) ), and the posterior variance σ 2 k+1 (λ (k+1) ) is given as the prior variance Σ 0 (λ (k+1) , λ (k+1) ) subtracted by the reduction in variance (uncertainty) after observing the data f (λ (1:k) ) (Frazier, 2018).</p><p>Next, the acquisition function specifies where to sample λ (k+1) based on the posterior. We use Expected Improvement (EI) which finds λ (k+1) such that the expected gain over the current best value</p><formula xml:id="formula_19">f * (k) := max λ (i) {f (λ (i) )} k i=1 is maximized: arg max λ (k+1) E f (λ (k+1) ) max(f (λ (k+1) ) -f * (k),<label>0</label></formula><p>) 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-1 train on all sources 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-2 train on all sources 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-3 train on all sources 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-4 train on all sources 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-5 train on all sources 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-6 train on all sources 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-7 train on all sources 1 2 3 4 5 6 7 number of source prompts 0.0 0.2 0.4 0.6 0.8 1.0 QWK target domain: prompt-8 train on all sources This process of posterior estimation and next point sampling is repeated until convergence.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Additional Details of Experimental Setup</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.1 Instruction Template</head><p>We use the instruction template below throughout the experiments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>User Message</head><p>### Prompt: {prompt} ### Student Essay: {essay} ### Instruction: Given the student's essay written in response to the prompt, assign a score within the range of {min_score} to {max_score}. Respond with only an integer score and no additional text.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Assistant Message {score}</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2 Prompt Topics</head><p>In Table <ref type="table">6</ref>, we specify the correspondence between the prompt IDs (Table . 2) and the prompt topics.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.3 Details of LoRA Fine-tuning</head><p>We use LoRA with r = 16, α = 32, dropout = 0.1, targeting all linear layers in the transformer block <ref type="bibr" target="#b52">(Vaswani et al., 2017)</ref>. During fine-tuning we</p><p>Dataset Prompt Topic ASAP 1 Effects computers have on people 2 Censorship in the libraries 3 Impact of setting on the cyclist's experience 4 The meaning of the ending in Winter Hibiscus 5 The mood created in Narciso Rodriguez's memoir 6 Obstacles to docking dirigibles 7 A story about patience 8 A story about laughter PERSUADE2.0 1 Cell phones at school 2 Distance learning 3 Mandatory extracurricular activities 4 Seeking multiple opinions 5 "A Cowboy Who Rode the Waves" 6 Does the electoral college work? 7 Exploring Venus 8 The Face on Mars</p><p>Table 6: Prompt Topics of ASAP and PERSUADE2.0.</p><p>use the AdamW optimizer <ref type="bibr" target="#b34">(Loshchilov and Hutter, 2019)</ref> with a batch size of 16, a learning rate of 10 -4 and a cosine scheduler. The best checkpoint on the validation set is selected, with evaluation steps of 30 and early stopping patience of 3.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.4 Descriptions and Implementation Details of Baselines</head><p>Averaging <ref type="bibr">(Wortsman et al., 2022)</ref> simply averages the models' parameters. Task Arithmetic <ref type="bibr" target="#b25">(Ilharco et al., 2023)</ref> adds a scaled sum of task vectors to the pre-trained model, and TIES-Merging <ref type="bibr">(Yadav et al., 2023)</ref> pre-processes task vectors to resolve their interferences prior to merging. Following the recommended hyperparameters, we set the scaling factor of TA to λ = 0.4 and of TIES to λ = 1.0. Fisher Merging (Matena and Raffel, 2022) improves Averaging by accounting for parameterwise importance using Fisher information. Fisher</p><p>P1 P2 P3 P4 P5 P6 P7 P8 Avg. 0.0 0.2 0.4 0.6 0.8 1.0 QWK .682 .562 .612 .647 .762 .690 .711 .152 .602 .746 .591 .608 .641 .727 .609 .707 .635 .658 .758 .674 .658 .625 .735 .578 .749 .718 .687 In-dataset (ASAP ASAP) P1 P2 P3 P4 P5 P6 P7 P8 Avg. 0.0 0.2 0.4 0.6 0.8 1.0 QWK .504 .734 .674 .652 .197 .464 .420 .449 .512 .579 .340 .276 .393 .091 .290 .224 .303 .312 .563 .284 .229 .299 .090 .279 .176 .243 .270 Cross-dataset (ASAP PERSUADE2.0) PIM (llama-3.1-8b-it) PAES PMAES information is estimated by sampling from the label distribution of samples from the validation set. RegMean <ref type="bibr" target="#b29">(Jin et al., 2023)</ref> aims to minimize the layer-wise distance in activation between the merged model and all fine-tuned models. Following the original implementation on T5 models, we set the non-diagonal multiplier to α = 0.1. AdaMerging <ref type="bibr">(Yang et al., 2024c</ref>) is a test time adaptation method which trains layer-wise coefficients for merging task vectors in order to minimize entropy on test samples. In our domain adaptation setting, test samples are the samples from the target domain. In contrast to other baselines, AdaMerging exploits the information of the target domain samples.</p><p>As for Joint-train baseline, we use the same configuration as C.3 except for batch size = 64 and early stopping patience = 10. For another jointtraining baselines, PAES <ref type="bibr" target="#b45">(Ridley et al., 2020)</ref> and PMAES <ref type="bibr" target="#b5">(Chen and Li, 2023)</ref>, we follow the original settings for model architecture and training hyperparameters. As the original implementation of PMAES does not specify the batch size, we set the combined batch size for the source and target domains data to 32, and allocate it proportionally based on the data ratio between the source and target domains.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Additional Comparison with Leading Cross-prompt Methods</head><p>In Figure <ref type="figure" target="#fig_6">6</ref>, we show additional comparison results between PIM (llama-3.1-8b-it) and leading crossprompt AES methods-PAES <ref type="bibr" target="#b45">(Ridley et al., 2020)</ref> and PMAES <ref type="bibr" target="#b5">(Chen and Li, 2023)</ref>. The overall trend is consistent with PIM (phi-4-mini-it).</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 5 :</head><label>5</label><figDesc>Agreement with human raters (QWK) on target domains using BERT<ref type="bibr" target="#b12">(Devlin et al., 2019)</ref> trained jointly on varying number of source prompt datasets.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 6 :</head><label>6</label><figDesc>Comparison of PIM (llama-3.1-8b-it) with topperforming cross-prompt methods (PAES and PMAES).</figDesc></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Test-time adaptation for regression by subspace alignment</title>
+		<author>
+			<persName><forename type="first">Kazuki</forename><surname>Adachi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Atsutoshi</forename><surname>Shin'ya Yamaguchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tomoki</forename><surname>Kumagai</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hamagami</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Thirteenth International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Git re-basin: Merging models modulo permutation symmetries</title>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Ainsworth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Hayase</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siddhartha</forename><surname>Srinivasa</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Eleventh International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Unsupervised classifiers, mutual information and &apos;phantom targets</title>
+		<author>
+			<persName><forename type="first">John</forename><surname>Bridle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anthony</forename><surname>Heading</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Mackay</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Morgan-Kaufmann</publisher>
+			<date type="published" when="1991">1991</date>
+			<biblScope unit="volume">4</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Domain-adaptive neural automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanqi</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaojun</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiwei</forename><surname>Yu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 43rd international ACM SIGIR conference on research and development in information retrieval</title>
+		<meeting>the 43rd international ACM SIGIR conference on research and development in information retrieval</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="1011" to="1020" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Automated essay scoring by maximizing human-machine agreement</title>
+		<author>
+			<persName><forename type="first">Hongbo</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>He</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2013 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2013 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Seattle, Washington, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="1741" to="1752" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">PMAES: Promptmapping contrastive learning for cross-prompt automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xia</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2023.acl-long.83</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 61st Annual Meeting of the Association for Computational Linguistics<address><addrLine>Toronto, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="1489" to="1503" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">PLAES: Promptgeneralized and level-aware learning framework for cross-prompt automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xia</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation (LREC-COLING 2024)</title>
+		<meeting>the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation (LREC-COLING 2024)<address><addrLine>Torino, Italia</addrLine></address></meeting>
+		<imprint>
+			<publisher>ELRA and ICCL</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="12775" to="12786" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Rationale behind essay scores: Enhancing S-LLM&apos;s multi-trait essay scoring with rationale generated by LLMs</title>
+		<author>
+			<persName><forename type="first">Seongyeub</forename><surname>Chu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jong</forename><forename type="middle">Woo</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bryan</forename><surname>Wong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mun</forename><surname>Yong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: NAACL 2025</title>
+		<meeting><address><addrLine>Albuquerque, New Mexico</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="5796" to="5814" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Automated essay scoring with string kernels and word embeddings</title>
+		<author>
+			<persName><forename type="first">Mȃdȃlina</forename><surname>Cozma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrei</forename><surname>Butnaru</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Radu</forename><surname>Tudor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ionescu</forename></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/P18-2080</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 56th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 56th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Melbourne, Australia</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="503" to="509" />
+		</imprint>
+	</monogr>
+	<note>Short Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">A</forename><surname>Crossley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Baffour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Franklin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Benner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Boser</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.asw.2024.100865</idno>
+		<title level="m">A large-scale corpus for assessing written argumentation: Persuade 2.0. Assessing Writing</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">61</biblScope>
+			<biblScope unit="page">100865</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Constrained Multi-Task Learning for Automated Essay Scoring</title>
+		<author>
+			<persName><forename type="first">Ronan</forename><surname>Cummins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/P16-1075</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 54th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Berlin, Germany</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="789" to="799" />
+		</imprint>
+	</monogr>
+	<note>Long Papers) Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Della-merging: Reducing interference in model merging through magnitude-based sampling</title>
+		<author>
+			<persName><forename type="first">Pala</forename><surname>Tej Deep</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rishabh</forename><surname>Bhardwaj</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Soujanya</forename><surname>Poria</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2406.11617</idno>
+		<idno>CoRR, abs/2406.11617</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">BERT: Pre-training of deep bidirectional transformers for language understanding</title>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Devlin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming-Wei</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kenton</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kristina</forename><surname>Toutanova</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/N19-1423</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<title level="s">Long and Short Papers</title>
+		<meeting>the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Minneapolis, Minnesota</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="4171" to="4186" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Source-free domain adaptation via distribution estimation</title>
+		<author>
+			<persName><forename type="first">Ning</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixing</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yehui</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chao</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunhe</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dacheng</forename><surname>Tao</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/CVPR52688.2022.00707</idno>
+	</analytic>
+	<monogr>
+		<title level="m">2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="7202" to="7212" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Prompt-and trait relation-aware cross-prompt essay trait scoring</title>
+		<author>
+			<persName><forename type="first">Heejin</forename><surname>Do</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunsu</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gary</forename><surname>Geunbae</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lee</forename></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2023.findings-acl.98</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2023</title>
+		<meeting><address><addrLine>Toronto, Canada</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="1538" to="1551" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Automatic features for essay scoring -an empirical study</title>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D16-1115</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2016 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2016 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Austin, Texas</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="1072" to="1077" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Attentionbased recurrent convolutional neural network for automatic essay scoring</title>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Yang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/K17-1017</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 21st Conference on Computational Natural Language Learning</title>
+		<meeting>the 21st Conference on Computational Natural Language Learning<address><addrLine>Vancouver, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2017">2017. CoNLL 2017</date>
+			<biblScope unit="page" from="153" to="162" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Confident anchor-induced multi-source free domain adaptation</title>
+		<author>
+			<persName><forename type="first">Jiahua</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhen</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anjin</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gan</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tongliang</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="2848" to="2860" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Neural automated essay scoring and coherence modeling for adversarially crafted input</title>
+		<author>
+			<persName><forename type="first">Youmna</forename><surname>Farag</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Helen</forename><surname>Yannakoudakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/N18-1024</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<title level="s">Long Papers</title>
+		<meeting>the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Louisiana</addrLine></address></meeting>
+		<imprint>
+			<publisher>New Orleans</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="263" to="271" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">I</forename><surname>Peter</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Frazier</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1807.02811</idno>
+		<title level="m">A tutorial on bayesian optimization</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Antonio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Donato</forename><surname>Gargiulo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maria</forename><forename type="middle">Sofia</forename><surname>Crisostomi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simone</forename><surname>Bucarelli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emanuele</forename><surname>Scardapane</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rodolà</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2412.00081</idno>
+		<idno type="arXiv">arXiv:2412.00081</idno>
+		<title level="m">Task Singular Vectors: Reducing Task Interference in Model Merging</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<author>
+			<persName><forename type="first">Aaron</forename><surname>Grattafiori</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhimanyu</forename><surname>Dubey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Jauhri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Pandey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhishek</forename><surname>Kadian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ahmad</forename><surname>Al-Dahle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aiesha</forename><surname>Letman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akhil</forename><surname>Mathur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alan</forename><surname>Schelten</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2407.21783</idno>
+		<title level="m">Alex Vaughan, and 1 others. 2024. The llama 3 herd of models</title>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>Hamner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jaison</forename><surname>Morgan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Shermis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Vander</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ark</forename></persName>
+		</author>
+		<title level="m">The hewlett foundation: Automated essay scoring</title>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Edward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Model adaptation: Historical contrastive learning for unsupervised domain adaptation without source data</title>
+		<author>
+			<persName><forename type="first">Jiaxing</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dayan</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aoran</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shijian</forename><surname>Lu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="3635" to="3649" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Editing models with task arithmetic</title>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Ilharco</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marco</forename><surname>Tulio Ribeiro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mitchell</forename><surname>Wortsman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ludwig</forename><surname>Schmidt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hannaneh</forename><surname>Hajishirzi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ali</forename><surname>Farhadi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Eleventh International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Model fusion through bayesian optimization in language model fine-tuning</title>
+		<author>
+			<persName><forename type="first">Chaeyun</forename><surname>Jang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyungi</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jungtaek</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Juho</forename><surname>Lee</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="29878" to="29912" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Improving domain generalization for prompt-aware essay scoring via disentangled representation learning</title>
+		<author>
+			<persName><forename type="first">Zhiwei</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianyi</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yafeng</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hua</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zifeng</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qing</forename><surname>Gu</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2023.acl-long.696</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 61st Annual Meeting of the Association for Computational Linguistics<address><addrLine>Toronto, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="12456" to="12470" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">TDNN: A two-stage deep neural network for promptindependent automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Cancan</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Le</forename><surname>Sun</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/P18-1100</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 56th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 56th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Melbourne, Australia</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="1088" to="1097" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Dataless knowledge fusion by merging weights of language models</title>
+		<author>
+			<persName><forename type="first">Xisen</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Preotiuc-Pietro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pengxiang</forename><surname>Cheng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Eleventh International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Discriminative clustering by regularized information maximization</title>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Krause</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pietro</forename><surname>Perona</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Gomes</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="volume">23</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Conundrums in cross-prompt automated essay scoring: Making sense of the state of the art</title>
+		<author>
+			<persName><forename type="first">Shengjie</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vincent</forename><surname>Ng</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2024.acl-long.414</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 62nd Annual Meeting of the Association for Computational Linguistics<address><addrLine>Bangkok, Thailand</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="7661" to="7681" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Do we really need to access the source data? Source hypothesis transfer for unsupervised domain adaptation</title>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dapeng</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiashi</forename><surname>Feng</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 37th International Conference on Machine Learning</title>
+		<meeting>the 37th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">119</biblScope>
+			<biblScope unit="page" from="6028" to="6039" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">Deyuan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zecheng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bingning</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weipeng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunshan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiying</forename><surname>Tu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dianhui</forename><surname>Chu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dianbo</forename><surname>Sui</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2403.19390</idno>
+		<title level="m">Checkpoint merging via bayesian optimization in llm pretraining</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Decoupled weight decay regularization</title>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Loshchilov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Hutter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">The many dimensions of algorithmic fairness in educational applications</title>
+		<author>
+			<persName><forename type="first">Anastassia</forename><surname>Loukina</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nitin</forename><surname>Madnani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Klaus</forename><surname>Zechner</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W19-4401</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Florence, Italy</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1" to="10" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Better autoregressive regression with LLMs via regression-aware fine-tuning</title>
+		<author>
+			<persName><forename type="first">Michal</forename><surname>Lukasik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhao</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harikrishna</forename><surname>Narasimhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yin-Wen</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><forename type="middle">Krishna</forename><surname>Menon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjiv</forename><surname>Kumar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Thirteenth International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<monogr>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Marczak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simone</forename><surname>Magistri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Cygert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bartłomiej</forename><surname>Twardowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">D</forename><surname>Bagdanov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joost</forename><surname>Van De Weijer</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2502.04959</idno>
+		<idno type="arXiv">arXiv:2502.04959</idno>
+		<title level="m">No Task Left Behind: Isotropic Model Merging with Common and Task-Specific Subspaces</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Merging models with fisher-weighted averaging</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Michael</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Colin</forename><forename type="middle">A</forename><surname>Matena</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Raffel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="17703" to="17716" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<monogr>
+		<author>
+			<persName><forename type="first">:</forename><surname>Microsoft</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abdelrahman</forename><surname>Abouelenin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Atabak</forename><surname>Ashfaq</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Atkinson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hany</forename><surname>Awadalla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nguyen</forename><surname>Bach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianmin</forename><surname>Bao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alon</forename><surname>Benhaim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vishrav</forename><surname>Chaudhary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Congcong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongdong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junkun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yen-Chun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Ling Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Dai</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2503.01743</idno>
+		<title level="m">others. 2025. Phi-4-mini technical report: Compact yet powerful multimodal language models via mixture-of-loras</title>
+		<imprint>
+			<biblScope unit="page">57</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<monogr>
+		<title level="m" type="main">What is being transferred in transfer learning? Advances in neural information processing systems</title>
+		<author>
+			<persName><forename type="first">Hanie</forename><surname>Behnam Neyshabur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chiyuan</forename><surname>Sedghi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhang</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="512" to="523" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">Efficient test-time model adaptation without forgetting</title>
+		<author>
+			<persName><forename type="first">Shuaicheng</forename><surname>Niu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaxiang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaofo</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shijian</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peilin</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingkui</forename><surname>Tan</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 39th International Conference on Machine Learning</title>
+		<meeting>the 39th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">162</biblScope>
+			<biblScope unit="page" from="16888" to="16905" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<title level="m" type="main">Bayesian Optimization: Open source constrained global optimization tool for Python</title>
+		<author>
+			<persName><forename type="first">Fernando</forename><surname>Nogueira</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Flexible Domain Adaptation for Automated Essay Scoring Using Correlated Linear Regression</title>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Phandi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming</forename><forename type="middle">A</forename><surname>Kian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hwee Tou</forename><surname>Chai</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ng</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D15-1049</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2015 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2015 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Lisbon, Portugal</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="431" to="439" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Automated cross-prompt scoring of essay traits</title>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Ridley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xin-Yu</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shujian</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiajun</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI conference on artificial intelligence</title>
+		<meeting>the AAAI conference on artificial intelligence</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="13745" to="13753" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<monogr>
+		<title level="m" type="main">Prompt agnostic essay scorer: a domain generalization approach to crossprompt automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Ridley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shujian</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiajun</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2008.01441</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Fairness in automated essay scoring: A comparative analysis of algorithms on German learner essays from secondary education</title>
+		<author>
+			<persName><forename type="first">Nils-Jonathan</forename><surname>Schaller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuning</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Horbach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jennifer</forename><surname>Meyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thorben</forename><surname>Jansen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 19th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2024)</title>
+		<meeting>the 19th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2024)<address><addrLine>Mexico City, Mexico</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="210" to="221" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<monogr>
+		<title level="m" type="main">TinyR1-32B-Preview: Boosting Accuracy with Branch-Merge Distillation</title>
+		<author>
+			<persName><forename type="first">Lin</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangxiang</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoqi</forename><surname>Jian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhan</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weihong</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongfu</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Change</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linglin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinzhu</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junfeng</forename><surname>Ran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sai-Er</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zihan</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junting</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenrui</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangzheng</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2503.04872</idno>
+		<idno type="arXiv">arXiv:2503.04872</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Test-time training with self-supervision for generalization under distribution shifts</title>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaolong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Miller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexei</forename><surname>Efros</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Moritz</forename><surname>Hardt</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 37th International Conference on Machine Learning</title>
+		<meeting>the 37th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="9229" to="9248" />
+		</imprint>
+	</monogr>
+	<note>Proceedings of Machine Learning Research</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<analytic>
+		<title level="a" type="main">A neural approach to automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Kaveh</forename><surname>Taghipour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hwee Tou</forename><surname>Ng</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D16-1193</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2016 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2016 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Austin, Texas</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="1882" to="1891" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<monogr>
+		<author>
+			<persName><forename type="first">Kimi</forename><surname>Team</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Angang</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bofei</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowei</forename><surname>Xing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Changjiu</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cheng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenjun</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenzhuang</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chonghua</forename><surname>Liao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuning</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Congcong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dehao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Enming</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Enzhe</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fengxiang</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Flood</forename><surname>Sung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangda</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guokun</forename><surname>Lai</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2501.12599</idno>
+		<idno type="arXiv">arXiv:2501.12599</idno>
+		<title level="m">Kimi k1.5: Scaling Reinforcement Learning with LLMs</title>
+		<imprint>
+			<biblScope unit="page">75</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<analytic>
+		<title level="a" type="main">Vdm-da: Virtual domain modeling for source datafree domain adaptation</title>
+		<author>
+			<persName><forename type="first">Jiayi</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dong</forename><surname>Xu</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TCSVT.2021.3111034</idno>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Transactions on Circuits and Systems for Video Technology</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="page" from="3749" to="3760" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<analytic>
+		<title level="a" type="main">Attention is all you need</title>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niki</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Llion</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aidan</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ł Ukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Illia</forename><surname>Polosukhin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<monogr>
+		<title level="m" type="main">Tent: Fully test-time adaptation by entropy minimization</title>
+		<author>
+			<persName><forename type="first">Dequan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Evan</forename><surname>Shelhamer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoteng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bruno</forename><surname>Olshausen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Trevor</forename><surname>Darrell</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note>In International Conference on Learning Representations</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<analytic>
+		<title level="a" type="main">T-MES: Trait-aware mix-of-experts representation learning for multi-trait essay scoring</title>
+		<author>
+			<persName><forename type="first">Jiong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 31st International Conference on Computational Linguistics</title>
+		<meeting>the 31st International Conference on Computational Linguistics<address><addrLine>Abu Dhabi</addrLine></address></meeting>
+		<imprint>
+			<publisher>UAE. Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="1224" to="1236" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<monogr>
+		<title level="m" type="main">Gaussian processes for machine learning</title>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">I</forename><surname>Christopher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carl</forename><forename type="middle">Edward</forename><surname>Williams</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rasmussen</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+			<publisher>MIT press</publisher>
+			<pubPlace>Cambridge, MA</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<analytic>
+		<title level="a" type="main">Yair Carmon, Simon Kornblith, and 1 others. 2022. Model soups: averaging weights of multiple fine-tuned models improves accuracy without increasing inference time</title>
+		<author>
+			<persName><forename type="first">Mitchell</forename><surname>Wortsman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Ilharco</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ya</forename><surname>Samir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rebecca</forename><surname>Gadre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raphael</forename><surname>Roelofs</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ari</forename><forename type="middle">S</forename><surname>Gontijo-Lopes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongseok</forename><surname>Morcos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ali</forename><surname>Namkoong</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Farhadi</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<biblScope unit="page" from="23965" to="23998" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<analytic>
+		<title level="a" type="main">Ties-merging: Resolving interference when merging models</title>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiazheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingzhao</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2502.12706</idno>
+		<idno type="arXiv">arXiv:2502.12706</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Scalable Model Merging with Progressive Layer-wise Distillation</title>
+		<editor>
+			<persName><forename type="first">Prateek</forename><surname>Yadav</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Derek</forename><surname>Tam</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Leshem</forename><surname>Choshen</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Colin</forename><forename type="middle">A</forename><surname>Raffel</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Mohit</forename><surname>Bansal</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2023">2025. 2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="7093" to="7115" />
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+	<note>Advances in Neural Information Processing Systems</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b58">
+	<analytic>
+		<title level="a" type="main">Xingwei Wang, and Dacheng Tao. 2024a. Representation surgery for multi-task model merging</title>
+		<author>
+			<persName><forename type="first">Enneng</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenyi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guibing</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaojun</forename><surname>Chen</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<biblScope unit="page" from="56332" to="56356" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b59">
+	<monogr>
+		<title level="m" type="main">Xiaocun Cao, Jie Zhang, and Dacheng Tao. 2024b. SurgeryV2: Bridging the Gap Between Model Merging and Multi-Task Learning with Deep Representation Surgery</title>
+		<author>
+			<persName><forename type="first">Enneng</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenyi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guibing</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingwei</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2410.14389</idno>
+		<idno type="arXiv">arXiv:2410.14389</idno>
+		<imprint/>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b60">
+	<analytic>
+		<title level="a" type="main">Guibing Guo, Xingwei Wang, and Dacheng Tao. 2024c. Adamerging: Adaptive model merging for multi-task learning</title>
+		<author>
+			<persName><forename type="first">Enneng</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenyi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiwei</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Twelfth International Conference on Learning Representations</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b61">
+	<analytic>
+		<title level="a" type="main">Attracting and dispersing: A simple approach for source-free domain adaptation</title>
+		<author>
+			<persName><forename type="first">Shiqi</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shangling</forename><surname>Jui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joost</forename><surname>Van De Weijer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="5802" to="5815" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b62">
+	<analytic>
+		<title level="a" type="main">Source-free unsupervised domain adaptation for question answering via prompt-assisted self-learning</title>
+		<author>
+			<persName><forename type="first">Maxwell</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boyu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Ling</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2024.findings-naacl.44</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: NAACL 2024</title>
+		<meeting><address><addrLine>Mexico City, Mexico</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="700" to="713" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b63">
+	<analytic>
+		<title level="a" type="main">Language models are super mario: Absorbing abilities from homologous models as a free lunch</title>
+		<author>
+			<persName><forename type="first">Le</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haiyang</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongbin</forename><surname>Li</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="57755" to="57775" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b64">
+	<analytic>
+		<title level="a" type="main">Task-independent features for automated essay grading</title>
+		<author>
+			<persName><forename type="first">Torsten</forename><surname>Zesch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Wojatzki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dirk</forename><surname>Scholten-Akoun</surname></persName>
+		</author>
+		<idno type="DOI">10.3115/v1/W15-0626</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Tenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Tenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Denver, Colorado</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="224" to="232" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b65">
+	<analytic>
+		<title level="a" type="main">Matching distributions between model and data: Cross-domain knowledge distillation for unsupervised domain adaptation</title>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoming</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yun</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhoujun</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2021.acl-long.421</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</title>
+		<meeting>the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="5423" to="5433" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b66">
+	<analytic>
+		<title level="a" type="main">Bayesian adaptation for covariate shift</title>
+		<author>
+			<persName><forename type="first">Aurick</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -509,6 +509,84 @@ def save_response(question: str, response: RAGResponse, output_path: Path) -> No
 		)
 
 
+def prepare_generation_output(
+	output_path: Path,
+	*,
+	overwrite: bool,
+	input_paths: Sequence[Path] = (),
+) -> None:
+	if not overwrite:
+		return
+
+	output_resolved = output_path.resolve()
+	for input_path in input_paths:
+		if output_resolved == input_path.resolve():
+			raise ValueError(
+				f"Generation output must not overwrite an input file: {output_path}"
+			)
+
+	output_path.parent.mkdir(parents=True, exist_ok=True)
+	output_path.write_text("", encoding="utf-8")
+
+
+def load_completed_questions(
+	output_path: Path,
+	*,
+	input_paths: Sequence[Path] = (),
+) -> set[str]:
+	output_resolved = output_path.resolve()
+	for input_path in input_paths:
+		if output_resolved == input_path.resolve():
+			raise ValueError(
+				f"Generation output must not overwrite an input file: {output_path}"
+			)
+
+	if not output_path.exists():
+		return set()
+
+	completed_questions: set[str] = set()
+	with output_path.open(encoding="utf-8") as file:
+		for line_number, line in enumerate(file, start=1):
+			if not line.strip():
+				continue
+			try:
+				record = json.loads(line)
+			except json.JSONDecodeError as exc:
+				raise ValueError(
+					f"Invalid JSON at line {line_number} in {output_path}"
+				) from exc
+			if not isinstance(record, dict):
+				raise ValueError(
+					f"Expected a JSON object at line {line_number} in {output_path}"
+				)
+			question = record.get("question")
+			answer = record.get("answer")
+			if (
+				not isinstance(question, str)
+				or not question.strip()
+				or not isinstance(answer, str)
+				or not answer.strip()
+			):
+				raise ValueError(
+					f"Expected non-empty question and answer at line "
+					f"{line_number} in {output_path}"
+				)
+			completed_questions.add(question)
+	return completed_questions
+
+
+def get_pending_question_indices(
+	questions: Sequence[str],
+	start_index: int,
+	completed_questions: set[str],
+) -> list[int]:
+	return [
+		index
+		for index in range(start_index, len(questions))
+		if questions[index] not in completed_questions
+	]
+
+
 def generate_response(
 	prompt: str,
 	documents: Sequence[str | Mapping[str, object]],

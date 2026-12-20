@@ -1,0 +1,811 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">ArguLens: An Open-Source System for Automated Essay Scoring and Label-Aware Feedback Generation</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-08-18">18 Aug 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Weiran</forename><surname>Wang</surname></persName>
+							<email>wrwang25@m.fudan.edu.cn</email>
+							<affiliation key="aff0">
+								<orgName type="institution">Fudan University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Hongxiang</forename><surname>Shi</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Fudan University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Huitao</forename><surname>Tang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Fudan University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Wenjuan</forename><surname>Qin</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Fudan University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">ArguLens: An Open-Source System for Automated Essay Scoring and Label-Aware Feedback Generation</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-08-18">18 Aug 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">8F00DB894812607937BE3E97D43A32A3</idno>
+					<idno type="arXiv">arXiv:2608.17356v1[cs.CL]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-20T09:07+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Most automated essay scoring (AES) systems output a single holistic score without interpretable evidence and rely on closed APIs that introduce data privacy and cost barriers. We present ArguLens, an opensource, locally deployable system that decomposes AES into three decoupled components: a discourse-move classifier (Qwen2.5-7B-Instruct fine-tuned with LoRA on PER-SUADE 2.0), a grade-independent LightGBM scorer over 31 linguistic and discourse features, and a label-aware feedback generator served through vLLM with a Qwen2.5-14B-Instruct backbone. A Gradio web UI exposes pluggable inference backends and supports single-essay and batch scoring with downloadable per-essay breakdowns. On an essaydisjoint PERSUADE 2.0 test split, the logitprobe classifier achieves 82.6% accuracy and 0.727 macro-F1; under prompt-grouped 5-fold cross-validation the scorer reaches a mean QWK of 0.813 under an oracle discoursefeature protocol, and an ablation shows that adding gold discourse annotations yields an increment of +0.055 QWK over the lexi-cal+syntactic configuration (paired t-test, p = 0.010). This is a component-level diagnostic rather than an end-to-end classifier-to-scorer result. The feedback generator ships with a structured evaluation protocol; its human-rater study is left to future work.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Automated essay scoring (AES) has evolved from linear regression on surface features <ref type="bibr" target="#b13">(Page, 1966)</ref> to deep neural architectures <ref type="bibr" target="#b21">(Taghipour and Ng, 2016;</ref><ref type="bibr" target="#b11">Mayfield and Black, 2020)</ref> and, most recently, to LLM-based holistic scoring <ref type="bibr" target="#b0">(Beigman Klebanov and Madnani, 2020;</ref><ref type="bibr" target="#b22">Tate et al., 2024)</ref>. Despite this progress, a fundamental tension persists between interpretability and performance. Classic feature-based methods offer transparent scoring but cap ceiling accuracy; neural models improve accuracy at the cost of opacity, and LLM prompting requires closed APIs that restrict local deployment and data privacy.</p><p>Three specific gaps remain for research and assistive deployment in educational contexts. First, end-to-end models output a single score without interpretable linguistic or rhetorical evidence, making it difficult for instructors to understand how a grade was reached. Second, reliance on commercial APIs introduces cost, latency, and data-privacy barriers that limit adoption in resource-constrained settings. Third, most AES systems stop at a holistic score; fine-grained, label-aware revision suggestions that could help learners improve their writing are rare.</p><p>We address these gaps with ArguLens, a locally deployable, Apache 2.0-licensed system whose design and evaluation are presented in this paper. The system:</p><p>• decomposes scoring into discourse-move classification, feature extraction, LightGBM scoring, and label-aware feedback;</p><p>• supports local deployment via vLLM with tensor parallelism and a 4-bit HuggingFace fallback, while retaining an optional API backend;</p><p>• ships reproducible artifacts including the scorer model, scaler, LoRA adapter configuration in the repository, and weights as a versioned Release asset with checksums;</p><p>• exposes a config-driven stack with zero hardcoded paths, environment-variable precedence, and an offline test suite.</p><p>We evaluate the classifier and scorer on the PERSUADE 2.0 corpus <ref type="bibr" target="#b1">(Crossley et al., 2024)</ref> of US middle-school argumentative essays graded 1 to 6. The discourse-move classifier is assessed through sentence-level accuracy and macro-F1; the scorer is evaluated through quadratic weighted kappa (QWK), accuracy, and macro-F1 under prompt-grouped cross-validation. The feedback component is evaluated here at the level of its documented generation workflow and repository contract; human-rater results are explicitly outside the scope of this release.</p><p>2 Related Work AES Paradigms. Automated writing evaluation has a long history of balancing predictive accuracy, interpretability, and instructional use <ref type="bibr" target="#b0">(Beigman Klebanov and Madnani, 2020)</ref>. Classic feature engineering <ref type="bibr" target="#b9">(Kyle and Crossley, 2015;</ref><ref type="bibr" target="#b10">Lu, 2010)</ref> exposes linguistic evidence, whereas neural AES models <ref type="bibr" target="#b21">(Taghipour and Ng, 2016;</ref><ref type="bibr" target="#b11">Mayfield and Black, 2020</ref>) can learn richer representations at the cost of transparency. Recent work also shows that general-purpose AI can provide useful holistic scoring, while raising questions about rubric alignment and validity <ref type="bibr" target="#b22">(Tate et al., 2024)</ref>. Our grade-independent LightGBM scorer retains an explicit feature space while the LoRA classifier adds rhetorical structure to it.</p><p>Argument Structure and Feedback. Argument mining in persuasive and student essays has modeled both component structure and essay quality <ref type="bibr" target="#b14">(Persing and Ng, 2010;</ref><ref type="bibr" target="#b19">Stab and Gurevych, 2017)</ref>. Recent work further reports that combining argument-segment and cohesion features improves automatic feedback-related scoring <ref type="bibr" target="#b2">(Ding et al., 2024)</ref>. Recent benchmarking makes the granularity issue explicit: EssayJudge evaluates AES at lexical, sentence, and discourse levels and still finds substantial gaps at the discourse level <ref type="bibr" target="#b20">(Su et al., 2025)</ref>. We adopt the four PER-SUADE 2.0 labels (claim, data, counterclaim, rebuttal) and fine-tune a Qwen2.5-7B LoRA, avoiding full-parameter updates while preserving the base model's language understanding. Feedback Evaluation and Fairness. Feedback quality is multidimensional rather than reducible to a single automatic score. LLM-Rubric demonstrates the value of explicit dimensions and calibration against human judgments when evaluating generated text <ref type="bibr" target="#b4">(Hashemi et al., 2024)</ref>. More recent writing-feedback evaluation finds that models may produce specific comments while missing the most important problem or misjudging whether criticism is appropriate <ref type="bibr" target="#b16">(Rashkin et al., 2025)</ref>. Accordingly, this release defines relevance, actionability, and tone as evaluation dimensions but does not report human ratings. Fairness is also not implied by aggregate AES accuracy: subgroup performance can vary with demographic and learner characteristics <ref type="bibr" target="#b17">(Schaller et al., 2024)</ref>. We therefore treat subgroup analysis as a required future study rather than making a fairness claim from the aggregate metrics reported here.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Open Educational AI.</head><p>Our release follows model-reporting practice by documenting the model, training context, limitations, and asset locations <ref type="bibr" target="#b12">(Mitchell et al., 2019)</ref>. Small artifacts are kept in the repository, while the larger adapter is distributed as a versioned Release asset with a checksum. This is a release design choice, not an experimental finding. The Gradio frontend (essay score/app gradio.py) orchestrates three independent services whose responsibilities are summarised in Table <ref type="table" target="#tab_0">1</ref>. The move classifier runs through pluggable HF or vLLM backends and emits sentence labels; the feature extractor combines TAALED lexical indices, QuanSyn dependency metrics, and discourse counts into a 31-feature vector; the scorer outputs a score, confidence, and flags; and the feedback generator produces structured feedback through vLLM or an OpenAI-compatible API.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">System Architecture</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Configuration and Reproducibility</head><p>All runtime settings follow a strict precedence: environment variables override config.yaml, which in turn overrides default Hugging-Face model IDs.</p><p>The configuration loader (essay score/config.py) resolves relative paths against the repository root.</p><p>A model checksums.sha256 manifest enables sha256sum -c verification of the scorer, scaler, adapter config, tokenizer, and LoRA weights, ensuring that downstream users can verify asset integrity.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Discourse-Move Classifier</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Task Formulation</head><p>Given an essay split into N sentences {s 1 , . . . , s N }, the classifier predicts a label y i ∈ {claim, data, counterclaim, rebuttal} for each sentence. It operates at sentence level with local context derived from the preceding sentence and the essay opening.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Base Model and LoRA</head><p>The classifier uses the Apache-2.0-licensed Qwen/Qwen2.5-7B-Instruct model <ref type="bibr" target="#b15">(Qwen et al., 2025)</ref> as its base. A LoRA adapter <ref type="bibr" target="#b5">(Hu et al., 2021)</ref> with rank r = 32, α = 64, and dropout 0.05 is applied to all linear projection modules (q proj, k proj, v proj, o proj, gate proj, up proj, down proj). Training was conducted with LLaMA-Factory <ref type="bibr" target="#b24">(Zheng et al., 2024)</ref> on PERSUADE 2.0 using 4-GPU DDP (torchrun) and BF16 precision, with a peak learning rate of 1 × 10 -4 under a cosine schedule (warmup ratio 0.05), weight decay 0.01, a cutoff length of 2,048 tokens, two epochs, and an effective batch size of 32 (4 GPUs × batch 1 × gradient accumulation 8). The repository ships the adapter configuration files; the weight file (adapter model.safetensors, 309 MB) is published as a GitHub Release asset tagged v0.1.0.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Training Data and Model Selection</head><p>PERSUADE 2.0 does not prescribe an official split, so we created an essay-level split with seed 42: 22,605 essays for training, 2,825 for validation, and 2,826 for testing, with zero essay overlap between all pairs of splits (verified programmatically). Because the natural label distribution is heavily skewed (data and claim dominate), the training set is class-balanced by resampling to 25,000 sentences per label (100,000 examples in total). A small balanced validation set (2,000 sentences, 500 per label) monitors training, and the checkpoint with the lowest validation loss is selected for evaluation; all reported test results use the natural-distribution test set of 12,000 sentences from 2,730 essays.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Logit-Based Classification</head><p>Rather than generating free text, the classifier uses a discriminative logit probe for deterministic inference. For each target sentence, a chat-template prompt is built with a system definition of the four move types encoded as single-token codes (A, B, C, D). A forward pass through the base model with the attached LoRA produces logits at the last non-padding position. The four logits corresponding to the code tokens are extracted and passed through softmax; the arg max is the predicted label and the maximum softmax probability is the per-sentence confidence score. The HF backend chunks prompts using a configurable sentence batch size, while the vLLM backend sends a bounded request to a persistent service with onetoken decoding and the four allowed label tokens.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.5">Inference Backends</head><p>Three backends are available. The hf backend loads the base model and adapter in-process using transformers and peft. The vllm backend runs a persistent FastAPI service that loads the base model once and attaches the LoRA via LoRARequest <ref type="bibr" target="#b8">(Kwon et al., 2023)</ref>. Its /health endpoint reports the adapter rank, tensor parallelism size, and GPU count. The frontend falls back to hf if the vLLM service is not ready. The api backend is reserved for the feedback generator.</p><p>5 Grade-Independent LightGBM Scorer</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Feature Set</head><p>All features are computed without learner grade information to prevent direct target leakage. This design does not establish fairness, because linguistic features can still correlate with demographic or curricular variables. Extraction uses a single shared spaCy dependency parse for both lexical and syntactic metrics.</p><p>Lexical Features (TAALED <ref type="bibr" target="#b9">(Kyle and Crossley, 2015)</ref>). Sixteen lexical features comprise twelve lexical-diversity variants across AW, content-word, and functionword classes, together with word count, awl, basic nfunction tokens, and lexical density tokens.</p><p>Syntactic Features (QuanSyn <ref type="bibr" target="#b23">(Yang and Liu, 2025)</ref>). Eight dependency-based features are retained from QuanSyn: mdd, ndd, mhd, mtdl, vk, mtw, hi, and mrd.</p><p>Discourse Features (deployment and evaluation protocols). The deployment pipeline derives seven features from the Qwen2.5-7B LoRA move-classifier output: n sent, n claim, n data, pct data, pct counterclaim, pct rebuttal, and has counter rebut (binary, true only when both a counterclaim and a rebuttal are present). The scorer feature table used for the reported cross-validation instead contains the corresponding PERSUADE gold discourse annotations. We therefore call the reported scorer results an oracle component evaluation and do not present them as an end-to-end classifier benchmark.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Handling Missing Dependencies.</head><p>If the quansyn package is unavailable, the scorer raises a FeatureExtractionError by default.</p><p>A configuration flag (allow missing dependency features) fills missing values with zeros for exploratory runs only.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Model Training</head><p>The scorer uses LightGBM <ref type="bibr">(Ke et al., 2017)</ref> with the multiclass objective over six ordinal classes.</p><p>Hyperparameters include num leaves=63, learning rate=0.03, n estimators=1000, min child samples=15, subsample=0.8, colsample bytree=0.8, and reg lambda=0.1. Training uses a seed of 42; each cross-validation fold increments the model seed by its fold index. Training data are the PERSUADE 2.0 grade-independent feature table, with prompt groups held out during cross-validation.</p><p>The trained model (lightgbm multiclass.txt, 33 MB) and the feature scaler (scaler.json) are committed to the repository.</p><p>At inference, raw feature values are z-score normalized and passed to the LightGBM model, which outputs a six-class probability vector. The expected value is rounded to the nearest integer in 1-6 to produce the final score. The same expected-value decoding rule is used by cross-validation, ablation, and production inference. The reported cross-validation uses the gold annotations discourse-feature source; production replaces those fields with predicted move labels from the classifier. The system flags essays with low confidence when the maximum class probability falls below 0.5 and marks them as borderline when the runner-up probability exceeds 0.30 and is adjacent to the predicted class; both thresholds are fixed heuristics rather than tuned values.</p><p>6 Label-Aware Feedback Generation</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">Prompt Design</head><p>Feedback is generated on every analysis. The prompt template (feedback/prompt_essa y_v2.json) receives the essay text, the essay prompt name, the predicted score, confidence, and flags, together with a curated subset of 14 of the 31 features-four lexical (e.g., AWL, MTLD), five syntactic (MDD, MHD, MRD, MTDL, headinitial ratio), three discourse (claim and evidence counts, counterclaim/rebuttal indicator), and two length features. Each feature is accompanied by a band label (Low, Medium, or High) derived from approximate corpus-level PERSUADE 2.0 tertiles; for example, an AWL below 4.22 is labelled Low, between 4.22 and 4.54 Medium, and above 4.54 High, while MDD, MHD, MRD, and MTDL use lower-is-better scoring. These bands are used only for prompting the feedback model and never enter the scorer, so they cannot leak score information. The system prompt enforces constructive, English-only output, forbids inventing metrics, requires quoting real essay text, and instructs the model to recommend human review whenever the low-confidence or borderline flag is set. The output contract fixes exactly five sections: overall assessment, lexical dimension, syntactic dimension, discourse/argumentation dimension, and the top one or two actionable improvements.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Backends</head><p>Three backends are available. The vllm backend (default) runs a persistent OpenAI-compatible server (port 8000, TP=2 for the 14B model). The hf backend uses 4-bit BitsAndBytesConfig with SDPA on a single GPU. The api backend accepts any OpenAI-compatible endpoint; the API key is read from the UI or environment at runtime and is never stored.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Frontend, Batch Processing, and Export</head><p>The Gradio 6.x interface (essay score/app gradio.py) provides single-essay analysis, batch upload with summary table, and ZIP export. Each per-essay folder in the archive contains essay.txt, score.json, linguistic features.json, discourse features.json, feedback.md, result.json, and sentence labels.csv. The root contains summary.csv and manifest.json.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">Experiments and Evaluation</head><p>We evaluate the classifier and scorer using distinct protocols because the available artifacts are at different granularities. The classifier uses the essay-disjoint sentence-level test split described in Section 4.3; the scorer uses prompt-grouped crossvalidation on the grade-independent feature table. We do not combine these protocols into a single end-to-end score. Because the grouping variable is the essay prompt, each scorer fold withholds complete prompts rather than randomly splitting essays; this is a cross-prompt estimate, not an iid random-split estimate. The released feature table does not include the raw essay text needed to regenerate predicted discourse features for all scorer essays, so the reported scorer numbers use gold discourse annotations and are explicitly an oracle component evaluation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.1">Experimental Setup</head><p>Dataset. PERSUADE 2.0 <ref type="bibr" target="#b1">(Crossley et al., 2024</ref>) contains more than 25,000 argumentative essays written by US students in grades 6-12 across 15 prompts; each essay is scored holistically on a 1-6 rubric. The corpus is available under a non-commercial Creative Commons license from <ref type="url" target="https://github.com/educational-technology-collective/persuade_2.0">PERSUADE 2.0 repository</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Metrics.</head><p>For the discourse-move classifier, we report sentence-level accuracy, macro-F1, and weighted-F1. For the LightGBM scorer, we report quadratic weighted kappa (QWK) between predicted and human-assigned scores and classification accuracy, both with standard deviations over the five prompt-grouped folds. A protocol for evaluating the feedback generator on relevance, actionability, and tone is defined in the repository; human-annotator results are out of scope for this report. Inference latency is reported as median and 95th percentile (p95) over 100 independent runs on the reference hardware (1×RTX 5000 Ada, 32 GB).</p><p>Ablation design. For the scorer, we ablate the 31-feature model against two reduced feature sets:</p><p>(1) the sixteen lexical features only (no discourse or syntactic features); (2) lexical plus eight syntactic features (no discourse features). The delta between the full model and configuration (2) measures the marginal value of the seven gold discourse features. It is an oracle diagnostic, not a measurement of the downstream classifier's gain.</p><p>No additional baseline was run in this release; comparisons against ordinal logistic regression, zero-shot or generative prompts, and fine-tuned encoder classifiers remain future work rather than unreported results.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.2">Classifier Evaluation</head><p>Table <ref type="table" target="#tab_1">2</ref> reports the discourse-move classifier performance on the PERSUADE 2.0 test set, and Table <ref type="table" target="#tab_2">3</ref> gives the corresponding confusion matrix. The data class achieves the highest F1 (0.862), followed by claim (0.805). The two classes with the largest error mass are claim and data: confusion between them accounts for 1,528 of the 2,091 misclassified sentences (73%), reflecting the genuine difficulty of separating evidence sentences from claims that embed evidence. The minority classes counterclaim (F1 0.604) and rebuttal (F1 0.638) show low precision (0.501 and 0.533) but comparatively high recall (0.761 and 0.794), a pattern consistent with the classbalanced resampling used during training. Support counts are reported so that the macro-F1 is not misread as performance on a balanced test set.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.3">Scorer Evaluation</head><p>Table <ref type="table">4</ref> reports the LightGBM scorer performance. Fold-level QWK for the full model ranges </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.4">Feedback Generation and Evaluation Protocol</head><p>The feedback generator produces label-aware, constructively framed revision suggestions from the predicted discourse-move labels and feature bands (see Section 6). A structured evaluation protocol of feedback quality (relevance, actionability, and tone) is defined in the repository; humanannotator results are left for future work and are not part of this report.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.5">Latency Benchmarks</head><p>Table <ref type="table" target="#tab_3">5</ref> reports component inference latency measured on a single RTX 5000 Ada (32 GB VRAM) over 100 independent runs; it is not a full-pipeline latency measurement. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>GPU memory usage.</head><p>The classifier (HF backend, BF16, Qwen2.5-7B + LoRA) uses a peak of 16.7 GB allocated GPU memory (18.5 GB reserved) for a single-essay inference with 21 sentences. We do not report a memory or latency number for the Qwen2.5-14B feedback backend because it was not benchmarked in this release; consequently, the reported latency is not an endto-end full-pipeline latency.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.6">Summary of Experimental Findings</head><p>The experiments yield four main findings. First, the logit-probe classifier with Qwen2.5-7B + LoRA achieves 82.58% accuracy and a macro-F1 of 0.727 on the 12,000-sentence PERSUADE 2.0 test set, with claim-data confusion accounting for 73% of the errors. Second, the full 31feature LightGBM scorer achieves a mean QWK of 0.813 over 5-fold CV (fold range 0.754-0.872), with gold discourse features contributing an increment of +0.055 QWK over the lexical+syntactic configuration in the oracle component evaluation (paired t-test, p = 0.010). Third, the scorer runs at sub-10-ms scorer-only latency on CPU, while the classifier completes a 21-sentence essay in approximately 1.3 seconds on a single RTX 5000 Ada with a peak GPU memory of 16.7 GB. Fourth, the test suite passes 22/22 offline tests, supporting the reproducibility claims of the release.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="9">Open-Source Release Strategy 10 Testing and Quality Assurance</head><p>The tests/ suite validates eight aspects of the system, as listed in Table <ref type="table" target="#tab_5">7</ref>. The suite is intentionally offline: the vLLM API contract test uses a fake engine rather than requiring a live model service.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="11">Conclusion</head><p>This paper presented ArguLens, an open-source modular system for automated essay scoring and label-aware feedback. The central contribution is a decoupled pipeline that separates discourse classification, feature-based scoring, and feedback generation, allowing each component to be developed, tested, and replaced independently.</p><p>Our experiments show that the logit-probe classifier achieves 82.58% accuracy and a macro-F1 of 0.727 on the PERSUADE 2.0 test set. The LightGBM scorer with all 31 features obtains a QWK of 0.813 over 5-fold CV. In the oracle component evaluation, adding gold discourse features contributes an increment of +0.055 QWK over lexical and syntactic features alone (paired t-test, p = 0.010); this should not be interpreted as the gain from predicted classifier features. The feedback generator's evaluation protocol is defined in the repository; a human-annotator study of feedback actionability is left to future work. The reported component benchmarks are approximately 1.3 seconds for classification and 6-9 ms for scoring; the feedback backend and therefore full-pipeline latency were not benchmarked.</p><p>Extending the pipeline beyond English argu-mentative essays in a single educational contextusing an XLM-RoBERTa backbone for discourse classification and multilingual LLMs for feedback -is a natural next step, as is a larger-scale human evaluation of feedback actionability across diverse learner populations. The code and release metadata are provided under Apache 2.0; third-party models and data retain their upstream licenses.</p><p>The evaluation protocol and model artifacts are released to facilitate community-driven extensions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="12">Responsible Use and Limitations</head><p>The system is trained exclusively on US middleschool argumentative essays from PERSUADE 2.0. Its performance should not be expected to generalise to other genres, age groups, or languages without domain-specific fine-tuning. The corpus reflects specific demographic and curricular contexts, and scores may carry demographic biases. This release does not report gender, race/ethnicity, or other subgroup metrics; a future study should use the corpus metadata, report subgroup support and uncertainty, and evaluate both score accuracy and feedback quality before any educational deployment. Pending such analysis, the system is intended for research and assistive classroom use only, not for high-stakes automated decisions.</p><p>The classifier is evaluated on completed essays and is not tested on partial drafts. This matters for formative use: argument-mining models can be less robust when context is incomplete, even when they perform well on completed essays <ref type="bibr" target="#b18">(Schaller et al., 2025)</ref>. The scorer also uses a single holistic 1-6 target and does not model rater-level variation, a limitation when interpreting borderline cases <ref type="bibr" target="#b3">(Gaudeau, 2025)</ref>.</p><p>A further methodological caveat is that the two released evaluation protocols are not an end-toend evaluation. The classifier is evaluated on an essay-disjoint sentence-level split, whereas the reported scorer cross-validation uses a feature table whose discourse fields are PERSUADE gold annotations. Thus, the +0.055 QWK result is an oracle component diagnostic, not a claim about predicted classifier features. A prompt-held-out end-to-end rerun requires the licensed raw essay text and will be the next evaluation step; comparisons against ordinal logistic regression, zero-shot or generative prompting baselines, and fine-tuned encoder classifiers remain future work.</p><p>The classifier benchmark used 16.7 GB allocated and 18.5 GB reserved VRAM on one RTX 5000 Ada. The scorer itself runs on CPU, while the feedback backend can call an OpenAIcompatible service; resource requirements for the local 14B feedback deployment were not measured. The LoRA weights must be downloaded separately and verified against the SHA-256 checksum before first use.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>Figure1illustrates the end-to-end pipeline.The Gradio frontend (essay score/app gradio.py) orchestrates three independent services whose responsibilities are summarised in Table1. The move classifier runs through pluggable HF or vLLM backends and emits sentence labels; the feature extractor combines TAALED lexical indices, QuanSyn dependency metrics, and discourse counts into a 31-feature vector; the scorer outputs a score, confidence, and flags; and the feedback generator produces structured feedback through vLLM or an OpenAI-compatible API.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Project workflow for linguistically informed writing assessment. The upper lane summarizes offline training and deployment; the lower lane shows online assessment, scoring, grounded feedback, and the personalized report.</figDesc><graphic coords="3,70.87,70.87,453.53,240.10" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Core modules and their responsibilities.</figDesc><table><row><cell>Module</cell><cell>Path</cell><cell cols="2">Responsibility</cell></row><row><cell>Discourse-</cell><cell>essay_scor</cell><cell cols="3">Sentence-level 4-way</cell></row><row><cell>Move Classi-</cell><cell>e/infer</cell><cell cols="3">classification (LoRA on</cell></row><row><cell>fier</cell><cell></cell><cell cols="2">Qwen2.5-7B)</cell></row><row><cell>Scorer</cell><cell>essay_scor</cell><cell cols="3">31-feature LightGBM</cell></row><row><cell></cell><cell>e/scoring_</cell><cell cols="3">multiclass (scores 1-6)</cell></row><row><cell></cell><cell>pipeline</cell><cell></cell><cell></cell></row><row><cell>Feedback</cell><cell>essay_scor</cell><cell cols="2">Label-aware</cell><cell>English</cell></row><row><cell>Generator</cell><cell>e/feedback</cell><cell cols="3">feedback via Qwen2.5-</cell></row><row><cell></cell><cell></cell><cell cols="2">14B (vLLM)</cell></row><row><cell>Frontend</cell><cell>essay_scor</cell><cell cols="3">Gradio UI, batch pro-</cell></row><row><cell></cell><cell>e/app_grad</cell><cell cols="3">cessing, and ZIP export</cell></row><row><cell></cell><cell>io.py</cell><cell></cell><cell></cell></row><row><cell cols="2">Training Code qwen_move_</cell><cell>LoRA</cell><cell>SFT</cell><cell>with</cell></row><row><cell></cell><cell>classifier</cell><cell cols="3">LLaMA-Factory, data</cell></row><row><cell></cell><cell></cell><cell>prep</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Discourse-move classifier results on the PER-SUADE 2.0 test set (12,000 sentences from 2,730 essays).</figDesc><table><row><cell>Label</cell><cell>Precision</cell><cell>Recall</cell><cell>F1</cell><cell>Support</cell></row><row><cell>claim</cell><cell>0.776</cell><cell>0.835</cell><cell>0.805</cell><cell>4,209</cell></row><row><cell>data</cell><cell>0.903</cell><cell>0.825</cell><cell>0.862</cell><cell>7,186</cell></row><row><cell>counterclaim</cell><cell>0.501</cell><cell>0.761</cell><cell>0.604</cell><cell>343</cell></row><row><cell>rebuttal</cell><cell>0.533</cell><cell>0.794</cell><cell>0.638</cell><cell>262</cell></row><row><cell cols="4">Overall: accuracy 82.58%, macro-F1 0.727, weighted-F1 0.830</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Confusion matrix on the PERSUADE 2.0 test set (rows: gold label; columns: prediction).</figDesc><table><row><cell></cell><cell>claim</cell><cell>data</cell><cell>counter.</cell><cell>rebut.</cell></row><row><cell>claim</cell><cell>3,515</cell><cell>564</cell><cell>81</cell><cell>49</cell></row><row><cell>data</cell><cell>964</cell><cell>5,925</cell><cell>171</cell><cell>126</cell></row><row><cell>counterclaim</cell><cell>25</cell><cell>50</cell><cell>261</cell><cell>7</cell></row><row><cell>rebuttal</cell><cell>23</cell><cell>23</cell><cell>8</cell><cell>208</cell></row><row><cell cols="5">Table 4: Scorer performance: QWK and accuracy</cell></row><row><cell cols="5">(mean and standard deviation over prompt-grouped</cell></row><row><cell cols="5">5-fold cross-validation on the 25,996-essay grade-</cell></row><row><cell cols="2">independent feature table).</cell><cell></cell><cell></cell><cell></cell></row><row><cell>Model</cell><cell></cell><cell cols="2">QWK ↑</cell><cell>Acc. (%) ↑</cell></row><row><cell>Our approach</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">LightGBM (all 31 features)</cell><cell cols="2">0.813 (0.048)</cell><cell>62.73 (2.44)</cell></row><row><cell>Ablations</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">LightGBM (lexical only, 16 feats)</cell><cell cols="2">0.750 (0.071)</cell><cell>57.57 (2.16)</cell></row><row><cell cols="2">LightGBM (lexical + syntactic,</cell><cell cols="2">0.759 (0.069)</cell><cell>58.69 (2.32)</cell></row><row><cell>24 feats)</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="5">from 0.754 to 0.872, indicating heterogeneous dif-</cell></row><row><cell cols="4">ficulty across withheld prompts.</cell><cell></cell></row><row><cell cols="5">Ablation: oracle discourse features. Adding</cell></row><row><cell cols="5">gold discourse features yields +0.055 QWK over</cell></row><row><cell cols="5">lexical+syntactic features alone (0.813 vs. 0.759)</cell></row><row><cell cols="5">and +0.064 over lexical-only features (0.813 vs.</cell></row><row><cell cols="5">0.750). Because the five folds are prompt-</cell></row><row><cell cols="5">aligned across configurations, we can pair them:</cell></row><row><cell cols="5">all five per-fold differences are positive, with a</cell></row><row><cell cols="5">mean paired difference of +0.057 (full vs. lexi-</cell></row><row><cell cols="5">cal+syntactic; paired t(4) = 4.64, p = 0.010) and</cell></row><row><cell cols="5">+0.064 (full vs. lexical-only; paired t(4) = 5.04,</cell></row><row><cell cols="5">p = 0.007). A Wilcoxon signed-rank test cannot</cell></row><row><cell cols="5">fall below p = 0.0625 with five pairs, so we report</cell></row><row><cell cols="5">the t-test and note that these results should be read</cell></row><row><cell cols="5">as a descriptive, component-level diagnostic rather</cell></row><row><cell cols="5">than conclusive evidence about predicted classifier</cell></row><row><cell cols="2">features in deployment.</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 5 :</head><label>5</label><figDesc>Inference latency by component and backend. Hardware: 1×RTX 5000 Ada (32 GB); 100 runs per component.</figDesc><table><row><cell>Component</cell><cell></cell><cell>Backend</cell><cell>p50 (s)</cell><cell>p95 (s)</cell></row><row><cell>Classifier</cell><cell>(21-</cell><cell>HF (BF16)</cell><cell>1.30</cell><cell>1.32</cell></row><row><cell cols="2">sentence reference</cell><cell></cell><cell></cell><cell></cell></row><row><cell>essay)</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">Scorer (one essay)</cell><cell>CPU (32</cell><cell>0.006</cell><cell>0.009</cell></row><row><cell></cell><cell></cell><cell>threads)</cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 6 :</head><label>6</label><figDesc>Asset distribution policy.</figDesc><table><row><cell>Asset</cell><cell></cell><cell>Location</cell><cell></cell><cell>Reason</cell></row><row><cell cols="2">Source code, docu-</cell><cell>Git repository</cell><cell></cell><cell>Version control</cell></row><row><cell cols="2">mentation, license</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">Adapter config +</cell><cell cols="2">Git repository (1.2 MB)</cell><cell>Small, user IP</cell></row><row><cell>tokenizer</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">LightGBM model</cell><cell cols="2">Git repository (33 MB)</cell><cell cols="2">Offline reproducibility</cell></row><row><cell>+ scaler</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">LoRA weights</cell><cell cols="2">GitHub Release (309 MB)</cell><cell cols="2">Avoids Git LFS band-</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>width</cell></row><row><cell>Base</cell><cell>models</cell><cell>HuggingFace</cell><cell>Hub</cell><cell>License restriction</cell></row><row><cell cols="2">(Qwen2.5-7B,</cell><cell>(Apache 2.0)</cell><cell></cell><cell></cell></row><row><cell>14B)</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">PERSUADE 2.0</cell><cell cols="2">Upstream non-commercial</cell><cell>Non-commercial</cell><cell>re-</cell></row><row><cell>corpus</cell><cell></cell><cell>license, repository</cell><cell></cell><cell>search use</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 7 :</head><label>7</label><figDesc>Test coverage summary.</figDesc><table><row><cell>Test module</cell><cell>Covers</cell><cell>Pass rate</cell></row><row><cell>Batch outputs</cell><cell>ZIP structure, manifest, CSV</cell><cell>3/3</cell></row><row><cell>Classifier prompt</cell><cell>Prompt template, label parsing,</cell><cell>4/4</cell></row><row><cell></cell><cell>shared context contract</cell><cell></cell></row><row><cell>Feedback bands</cell><cell>Band thresholds</cell><cell>4/4</cell></row><row><cell>Frozen assets</cell><cell>Adapter config, tokenizer, SHA-</cell><cell>1/1</cell></row><row><cell></cell><cell>256</cell><cell></cell></row><row><cell>Gradio contract</cell><cell>I/O schema (single + batch), brand-</cell><cell>4/4</cell></row><row><cell></cell><cell>ing</cell><cell></cell></row><row><cell>Model configuration</cell><cell>Config precedence, path resolution</cell><cell>2/2</cell></row><row><cell>Scorer contract</cell><cell>Feature order, scaler, flags, score</cell><cell>3/3</cell></row><row><cell></cell><cell>decoder</cell><cell></cell></row><row><cell>vLLM API</cell><cell>API contract (fake engine)</cell><cell>1/1</cell></row><row><cell>Total</cell><cell></cell><cell>22/22</cell></row><row><cell cols="2">All 22 tests pass without a GPU or network connection.</cell><cell></cell></row></table></figure>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head>Acknowledgments</head><p>This paper is a research output of the <rs type="institution">Digital Humanities and Glottometrics Lab at Fudan University</rs>.</p></div>
+			</div>			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Reproducibility Checklist</head><p>• Code: <ref type="url" target="https://github.com/wwrwbs/AI_AWE">https://github.com/wwrwbs/  AI_AWE</ref> (Apache 2.0)</p><p>• LoRA weights: <ref type="url" target="https://github.com/wwrwbs/AI_AWE/releases/tag/v0.1.0">https://github.com/w  wrwbs/AI_AWE/releases/tag/v0.1.0</ref> </p><p>• Models: Qwen2.5-7B-Instruct and Qwen2.5-14B-Instruct (HuggingFace Hub, Apache 2.0)</p><p>• Data: PERSUADE 2.0 (upstream noncommercial license; <ref type="url" target="https://github.com/educational-technology-collective/persuade_2.0">data repository</ref>)</p><p>• Environment: frontend, vLLM, and training lockfiles (the three version-pinned requirement files)</p><p>• Checksums: model_checksums.sha256</p><p>• Tests: pytest -q (offline)</p><p>• Launch: run all services.sh (autodetects virtual environments, GPUs, and ports)</p><p>• LoRA training config: qwen_move_classi fier/configs/qwen25_7b_move_lora _sft.yaml</p><p>• Split statistics: qwen_move_classifier /data/dataset_summary.json (essaylevel split with seed 42; zero overlap between splits)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Full Feature List</head><p>Table <ref type="table" target="#tab_6">8</ref> enumerates all 31 features used by the scorer, grouped by family. Lexical-diversity variants are computed over all words ( aw), content words ( cw), and function words ( fw). </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 8 :</head><label>8</label><figDesc>The 31 scorer features.</figDesc><table><row><cell>Feature</cell><cell>Description</cell></row><row><cell cols="2">Lexical (16; TAALED and basic counts)</cell></row><row><cell>word count</cell><cell>Total word count</cell></row><row><cell>awl</cell><cell>Average word length</cell></row><row><cell>basic nfunction tokens</cell><cell>Function-word token count</cell></row><row><cell>lexical density tokens</cell><cell>Lexical density (content tokens / total tokens)</cell></row><row><cell>msttr50 *</cell><cell>Moving-average segmental TTR, window 50</cell></row><row><cell>mtld original *</cell><cell>Measure of Textual Lexical Diversity</cell></row><row><cell>mtld ma bi *</cell><cell>Bilinear moving-average MTLD variant</cell></row><row><cell>hdd42 *</cell><cell>HD-D hypergeometric diversity, 42 draws</cell></row><row><cell>simple ttr fw</cell><cell>Simple type-token ratio (function words)</cell></row><row><cell>root ttr fw</cell><cell>Root TTR / Guiraud's index (function words)</cell></row><row><cell cols="2">Syntactic (8; QuanSyn dependency metrics)</cell></row><row><cell>mdd</cell><cell>Mean dependency distance</cell></row><row><cell>ndd</cell><cell>Normalized dependency distance</cell></row><row><cell>mhd</cell><cell>Mean hierarchical distance</cell></row><row><cell>mtdl</cell><cell>Mean total dependency length</cell></row><row><cell>vk</cell><cell>Valency k index</cell></row><row><cell>mtw</cell><cell>Mean tree width</cell></row><row><cell>hi</cell><cell>Head-initial ratio</cell></row><row><cell>mrd</cell><cell>Mean root distance</cell></row><row><cell cols="2">Discourse (7; predicted in deployment, gold in oracle evaluation)</cell></row><row><cell>n sent</cell><cell>Sentence count</cell></row><row><cell>n claim / n data</cell><cell>Claim / evidence sentence counts</cell></row><row><cell>pct data</cell><cell>Share of data sentences (%)</cell></row><row><cell>pct counterclaim</cell><cell>Share of counterclaim sentences (%)</cell></row><row><cell>pct rebuttal</cell><cell>Share of rebuttal sentences (%)</cell></row><row><cell>has counter rebut</cell><cell>Binary: essay contains both counterclaim and</cell></row><row><cell></cell><cell>rebuttal</cell></row></table><note><p>* computed over all words ( aw), content words ( cw), and function words ( fw).</p></note></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Automated evaluation of writing -50 years and counting</title>
+		<author>
+			<persName><forename type="first">Beata</forename><surname>Beigman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Klebanov</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nitin</forename><surname>Madnani</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.acl-main.697</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="7796" to="7810" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<author>
+			<persName><forename type="first">Scott</forename><forename type="middle">A</forename><surname>Crossley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Perpetual</forename><surname>Baffour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Franklin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meg</forename><surname>Benner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ulrich</forename><surname>Boser</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.asw.2024.100865</idno>
+		<title level="m">A large-scale corpus for assessing written argumentation: PERSUADE 2.0. Assessing Writing</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">61</biblScope>
+			<biblScope unit="page">100865</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">When argumentation meets cohesion: Enhancing automatic feedback in student writing</title>
+		<author>
+			<persName><forename type="first">Yuning</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Omid</forename><surname>Kashefi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swapna</forename><surname>Somasundaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Horbach</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation</title>
+		<meeting>the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="17513" to="17524" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Beyond the gold standard in analytic automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Gabrielle</forename><surname>Gaudeau</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.acl-srw.2</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 63rd Annual Meeting of the Association for Computational Linguistics<address><addrLine>Vienna, Austria</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page" from="18" to="39" />
+		</imprint>
+	</monogr>
+	<note>Student Research Workshop)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">LLM-Rubric: A multidimensional, calibrated approach to automated evaluation of natural language texts</title>
+		<author>
+			<persName><forename type="first">Helia</forename><surname>Hashemi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Eisner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Corby</forename><surname>Rosset</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Van Durme</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Kedzie</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2024.acl-long.745</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 62nd Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Long Papers</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="13806" to="13834" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Edward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelong</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Guolin</forename><surname>Ke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Finley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taifeng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weidong</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiwei</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tie-Yan</forename><surname>Liu</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">A highly efficient gradient boosting decision tree</title>
+		<author>
+			<persName><surname>Lightgbm</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">vLLM: Easy, fast, and cheap llm serving with PagedAttention</title>
+		<author>
+			<persName><forename type="first">Woosuk</forename><surname>Kwon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><forename type="middle">Hao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of SOSP</title>
+		<meeting>SOSP</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Automatically assessing lexical sophistication: TAALED</title>
+		<author>
+			<persName><forename type="first">Kristopher</forename><surname>Kyle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Scott</forename><forename type="middle">A</forename><surname>Crossley</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Language Testing</title>
+		<imprint>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="499" to="520" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Automatic analysis of syntactic complexity in second language writing</title>
+		<author>
+			<persName><forename type="first">Xiaofei</forename><surname>Lu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">International Journal of Corpus Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="474" to="496" />
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Should you fine-tune BERT for automated essay scoring?</title>
+		<author>
+			<persName><forename type="first">Elijah</forename><surname>Mayfield</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alan</forename><forename type="middle">W</forename><surname>Black</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fifteenth Workshop on Innovative Use of NLP for Building Educational Applications (BEA)</title>
+		<meeting>the Fifteenth Workshop on Innovative Use of NLP for Building Educational Applications (BEA)</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="144" to="155" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Model cards for model reporting</title>
+		<author>
+			<persName><forename type="first">Margaret</forename><surname>Mitchell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simone</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Zaldivar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Parker</forename><surname>Barnes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lucy</forename><surname>Vasserman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>Hutchinson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Elena</forename><surname>Spitzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Inioluwa</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Deborah</forename><surname>Raji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Timnit</forename><surname>Gebru</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3287560.3287596</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Conference on Fairness, Accountability, and Transparency</title>
+		<meeting>the Conference on Fairness, Accountability, and Transparency</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="220" to="229" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">The imminence of... grading essays by computer</title>
+		<author>
+			<persName><forename type="first">Ellis</forename><surname>Batten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Page</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Phi Delta Kappan</title>
+		<imprint>
+			<biblScope unit="volume">47</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="238" to="243" />
+			<date type="published" when="1966">1966</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Modeling argumentation in student essays</title>
+		<author>
+			<persName><forename type="first">Isaac</forename><surname>Persing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vincent</forename><surname>Ng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ACL</title>
+		<meeting>ACL</meeting>
+		<imprint>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="1084" to="1093" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">An</forename><surname>Qwen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baosong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beichen</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Yu</surname></persName>
+		</author>
+		<idno type="DOI">10.48550/arXiv.2412.15115</idno>
+		<idno type="arXiv">arXiv:2412.15115</idno>
+		<title level="m">Qwen2.5 technical report</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Help me write a story: Evaluating LLMs&apos; ability to generate writing feedback</title>
+		<author>
+			<persName><forename type="first">Elizabeth</forename><surname>Hannah Rashkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fantine</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mirella</forename><surname>Huot</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Lapata</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.acl-long.1254</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 63rd Annual Meeting of the Association for Computational Linguistics<address><addrLine>Vienna, Austria</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="25827" to="25847" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Fairness in automated essay scoring: A comparative analysis of algorithms on german learner essays from secondary education</title>
+		<author>
+			<persName><forename type="first">Nils-Jonathan</forename><surname>Schaller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuning</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Horbach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jennifer</forename><surname>Meyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thorben</forename><surname>Jansen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 19th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2024)</title>
+		<meeting>the 19th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2024)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="210" to="221" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Don&apos;t score too early! evaluating argument mining models on incomplete essays</title>
+		<author>
+			<persName><forename type="first">Nils-Jonathan</forename><surname>Schaller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuning</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thorben</forename><surname>Jansen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Horbach</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.bea-1.27</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 20th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2025)</title>
+		<meeting>the 20th Workshop on Innovative Use of NLP for Building Educational Applications (BEA 2025)<address><addrLine>Vienna, Austria</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="345" to="355" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Parsing argumentation structures in persuasive essays</title>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Stab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iryna</forename><surname>Gurevych</surname></persName>
+		</author>
+		<idno type="DOI">10.1162/COLI_a_00295</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">43</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="619" to="659" />
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Essayjudge: A multigranular benchmark for assessing automated essay scoring capabilities of multimodal large language models</title>
+		<author>
+			<persName><forename type="first">Jiamin</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yibo</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fangteng</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhang</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingheng</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiahao</forename><surname>Huo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huiyu</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuming</forename><surname>Hu</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.findings-acl.329</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2025</title>
+		<meeting><address><addrLine>Vienna, Austria</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="6363" to="6389" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">A neural approach to automated essay scoring</title>
+		<author>
+			<persName><forename type="first">Kaveh</forename><surname>Taghipour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hwee Tou</forename><surname>Ng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of EMNLP</title>
+		<meeting>EMNLP</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="1882" to="1891" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Can AI provide useful holistic essay scoring?</title>
+		<author>
+			<persName><forename type="first">Tamara</forename><forename type="middle">P</forename><surname>Tate</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Steiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Drew</forename><surname>Bailey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steve</forename><surname>Graham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Youngsun</forename><surname>Moon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Ritchie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><surname>Tseng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Warschauer</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.caeai.2024.100255</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Computers and Education: Artificial Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page">100255</biblScope>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Quansyn: A package for quantitative syntax analysis</title>
+		<author>
+			<persName><forename type="first">Mu</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haitao</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="DOI">10.1080/09296174.2025.2471157</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Quantitative Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="181" to="198" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">LLaMA-Factory: Unified efficient fine-tuning of 100+ language models</title>
+		<author>
+			<persName><forename type="first">Yaowei</forename><surname>Zheng</surname></persName>
+		</author>
+		<ptr target="//github.com/hiyouga/LLaMA-Factory" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>ht tps</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

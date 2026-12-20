@@ -1,15 +1,16 @@
-import gzip
-import json
 import logging
+import orjson
 import os
 import tempfile
-from concurrent.futures import ProcessPoolExecutor, as_completed
+import time
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Iterable, overload
 from urllib.parse import quote, urlsplit
 
 import duckdb
 import requests
+from isal import igzip, isal_zlib
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -19,20 +20,9 @@ _SNIPPET_SEARCH_API_URL = "https://api.semanticscholar.org/graph/v1/snippet/sear
 _DATASETS_API_URL = "https://api.semanticscholar.org/datasets/v1"
 _FULL_TEXT_DATASET = "s2orc_v2"
 _S2ORC_CACHE_PATH = (
-	Path(__file__).resolve().parents[2] / "data" / "S2ORC_dataset.parquet"
+	Path(__file__).resolve().parents[2] / "data" / "S2ORC_dataset.duckdb"
 )
 _DEFAULT_FIELDS = "references.paperId,references.title"
-
-
-def _read_s2orc_cache(path: Path) -> tuple[list[str], list[dict[str, Any]]]:
-	with duckdb.connect() as connection:
-		result = connection.execute(
-			"SELECT * FROM read_parquet(?)",
-			[str(path)],
-		)
-		columns = [column[0] for column in result.description]
-		records = [dict(zip(columns, row)) for row in result.fetchall()]
-		return columns, records
 
 
 class OpenAccessPdfUnavailableError(ValueError):
@@ -105,6 +95,7 @@ def get_papers_info(
 	backoff_max: float = 30.0,
 	verbose: bool = False,
 	batch_size: int = 500,
+	skip_bad_request: bool = False,
 ) -> list[dict[str, Any] | None]:
 	"""Fetch information for CorpusIds or arXiv IDs in batches."""
 	if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
@@ -136,6 +127,13 @@ def get_papers_info(
 				json={"ids": batch},
 				timeout=30,
 			)
+			if response.status_code == 400 and skip_bad_request:
+				logging.warning(
+					"Skipping Semantic Scholar batch with HTTP 400 for paper IDs: %s",
+					", ".join(batch),
+				)
+				paper_info.extend([None] * len(batch))
+				continue
 			if not response.ok:
 				print("Status:", response.status_code)
 				print("Body:", response.text)
@@ -517,6 +515,7 @@ def get_abstract(
 		backoff_max=backoff_max,
 		verbose=verbose,
 		batch_size=batch_size,
+		skip_bad_request=True,
 	)
 	if len(paper_infos) != len(corpus_ids):
 		raise ValueError(
@@ -533,42 +532,6 @@ def get_abstract(
 	return abstracts[0] if isinstance(corpus_id, (str, int)) else abstracts
 
 
-def _scan_s2orc_shard(
-	file_url: str,
-	paper_ids: set[str],
-	max_retries: int,
-	backoff_base: float,
-	backoff_max: float,
-) -> dict[str, dict[str, Any]]:
-	"""Fetch one S2ORC shard and return records matching requested paper IDs."""
-	records: dict[str, dict[str, Any]] = {}
-	with _create_session_with_backoff(
-		max_retries=max_retries,
-		backoff_base=backoff_base,
-		backoff_max=backoff_max,
-	) as session:
-		with session.get(
-			file_url,
-			stream=True,
-			timeout=(10, 120),
-		) as file_response:
-			file_response.raise_for_status()
-			with gzip.GzipFile(fileobj=file_response.raw) as dataset_file:
-				for line in dataset_file:
-					if not line.strip():
-						continue
-					record = json.loads(line)
-					if not isinstance(record, dict):
-						raise ValueError("Unexpected Semantic Scholar dataset record.")
-					record_corpus_id = record.get("corpusid", record.get("corpusId"))
-					record_id = str(record_corpus_id)
-					if record_id in paper_ids:
-						records.setdefault(record_id, record)
-						if len(records) == len(paper_ids):
-							break
-	return records
-
-
 def _extract_s2orc_text(record: dict[str, Any]) -> str | None:
 	for field in ("text", "full_text"):
 		text = record.get(field)
@@ -582,14 +545,151 @@ def _extract_s2orc_text(record: dict[str, Any]) -> str | None:
 				return text
 		elif isinstance(content, str):
 			try:
-				parsed_content = json.loads(content)
-			except json.JSONDecodeError:
+				parsed_content = orjson.loads(content)
+			except orjson.JSONDecodeError:
 				return content
 			if isinstance(parsed_content, dict):
 				text = parsed_content.get("text")
 				if isinstance(text, str):
 					return text
 	return None
+
+
+def _iter_s2orc_lines(dataset_file: Any) -> Iterable[bytes]:
+	line_buffer = bytearray()
+	while chunk := dataset_file.read(1024 * 1024):
+		line_buffer.extend(chunk)
+		line_start = 0
+		while (newline_index := line_buffer.find(b"\n", line_start)) != -1:
+			yield bytes(line_buffer[line_start:newline_index])
+			line_start = newline_index + 1
+		if line_start:
+			del line_buffer[:line_start]
+	if line_buffer:
+		yield bytes(line_buffer)
+
+
+def _read_s2orc_cache(paper_ids: set[str]) -> dict[str, str]:
+	if not _S2ORC_CACHE_PATH.exists() or not paper_ids:
+		return {}
+	with duckdb.connect(str(_S2ORC_CACHE_PATH), read_only=True) as connection:
+		table_exists = connection.execute(
+			"SELECT COUNT(*) FROM information_schema.tables "
+			"WHERE table_name = 's2orc_full_text'"
+		).fetchone()[0]
+		if not table_exists:
+			return {}
+		placeholders = ", ".join("?" for _ in paper_ids)
+		rows = connection.execute(
+			"SELECT corpusid, full_text FROM s2orc_full_text "
+			f"WHERE corpusid IN ({placeholders})",
+			sorted(paper_ids),
+		).fetchall()
+	return {corpus_id: full_text for corpus_id, full_text in rows}
+
+
+def _save_s2orc_cache(full_texts: dict[str, str]) -> None:
+	if not full_texts:
+		return
+	_S2ORC_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+	with duckdb.connect(str(_S2ORC_CACHE_PATH)) as connection:
+		connection.execute(
+			"CREATE TABLE IF NOT EXISTS s2orc_full_text "
+			"(corpusid VARCHAR PRIMARY KEY, full_text VARCHAR NOT NULL)"
+		)
+		connection.executemany(
+			"INSERT INTO s2orc_full_text VALUES (?, ?) "
+			"ON CONFLICT (corpusid) DO UPDATE SET full_text = excluded.full_text",
+			sorted(full_texts.items()),
+		)
+
+
+def _scan_s2orc_shard(
+	file_url: str,
+	paper_ids: set[str],
+	shard_index: int,
+	shard_count: int,
+	max_retries: int,
+	backoff_base: float,
+	backoff_max: float,
+	verbose: bool,
+) -> dict[str, str]:
+	if verbose:
+		print(f"Scanning S2ORC shard {shard_index}/{shard_count}.")
+	unresolved_ids = paper_ids.copy()
+	with _create_session_with_backoff(
+		max_retries=max_retries,
+		backoff_base=backoff_base,
+		backoff_max=backoff_max,
+	) as session:
+		for attempt in range(max_retries):
+			attempt_full_texts: dict[str, str] = {}
+			attempt_unresolved_ids = paper_ids.copy()
+			try:
+				with session.get(
+					file_url,
+					stream=True,
+					timeout=(10, 120),
+				) as file_response:
+					if file_response.status_code == 400:
+						logging.warning(
+							"Skipping S2ORC shard %s/%s after HTTP 400.",
+							shard_index,
+							shard_count,
+						)
+						return {}
+					file_response.raise_for_status()
+					with igzip.GzipFile(fileobj=file_response.raw) as dataset_file:
+						for line in _iter_s2orc_lines(dataset_file):
+							if not line.strip():
+								continue
+							record = orjson.loads(line)
+							if not isinstance(record, dict):
+								raise ValueError("Unexpected Semantic Scholar dataset record.")
+							corpus_id = record.get("corpusid", record.get("corpusId"))
+							record_id = str(corpus_id)
+							if not record_id.isdecimal():
+								raise ValueError(
+									"Semantic Scholar dataset record has an invalid CorpusId."
+								)
+							if record_id not in attempt_unresolved_ids:
+								continue
+							text = _extract_s2orc_text(record)
+							if not isinstance(text, str):
+								raise ValueError(
+									f"S2ORC record for CorpusId:{record_id} has no body text."
+								)
+							attempt_full_texts[record_id] = text
+							attempt_unresolved_ids.remove(record_id)
+							if not attempt_unresolved_ids:
+								break
+				return attempt_full_texts
+			except (igzip.BadGzipFile, isal_zlib.error, EOFError) as exc:
+				if attempt + 1 >= max_retries:
+					raise
+				delay = min(
+					backoff_base * (2 ** attempt),
+					backoff_max,
+				)
+				logging.warning(
+					"Gzip decompression failed for S2ORC shard %s/%s "
+					"(attempt %s/%s): %s; retrying in %.1fs",
+					shard_index,
+					shard_count,
+					attempt + 1,
+					max_retries,
+					exc,
+					delay,
+				)
+				if verbose:
+					print(
+						f"Gzip decompression failed for S2ORC shard "
+						f"{shard_index}/{shard_count}; retrying in {delay:.1f}s "
+						f"({attempt + 1}/{max_retries})."
+					)
+				if delay > 0:
+					time.sleep(delay)
+	raise RuntimeError("S2ORC shard retry loop exited unexpectedly.")
 
 
 def get_papers_full_text(
@@ -601,21 +701,15 @@ def get_papers_full_text(
 	backoff_base: float = 1.0,
 	backoff_max: float = 30.0,
 	verbose: bool = False,
-	fetch_missing: bool = True,
 ) -> dict[str, str]:
-	"""Get multiple papers' full texts, caching them in a Parquet file.
+	"""Return full texts for requested papers, preferring the local DuckDB cache.
 
-	An existing S2ORC parquet dataset is searched before the Datasets API is used.
-	The Datasets API only provides full dataset shards, so this streams shards
-	until all requested papers are found, scanning up to four shards in parallel.
-	Retrieved records are saved in data/S2ORC_dataset.parquet before their full
-	texts are extracted from that file, and the cache is reused on later calls.
-	Access requires a Semantic Scholar API key when requested texts are not
-	cached. Papers absent from the dataset are omitted from the returned mapping.
-	When verbose is enabled, print shard progress, retrieved bibliographic
-	metadata, and the full-text retrieval summary.
-	Set fetch_missing=False to return cached texts only and warn about
-	requested papers that are not in the local cache.
+	Shards are scanned directly from Semantic Scholar and are never saved locally.
+	Up to eight shards are scanned in parallel; no further shards are scheduled
+	once all uncached requested papers are found. Newly retrieved full texts are
+	saved to data/S2ORC_dataset.duckdb. Downloading a release requires a Semantic
+	Scholar API key only when requested papers are not cached; papers absent from
+	the dataset are omitted from the returned mapping.
 	"""
 	paper_ids = {str(corpus_id).strip() for corpus_id in corpus_ids}
 	if any(not paper_id.isdecimal() for paper_id in paper_ids):
@@ -627,85 +721,28 @@ def get_papers_full_text(
 	if not release:
 		raise ValueError("release_id must not be empty.")
 
-	cached_texts: dict[str, str] = {}
-	cached_records: dict[str, str] = {}
-	cached_dataset: list[dict[str, Any]] = []
-	if _S2ORC_CACHE_PATH.exists():
-		columns, cached_dataset = _read_s2orc_cache(_S2ORC_CACHE_PATH)
-		column_names = set(columns)
-		if "corpusid" not in column_names or not (
-			{"text", "full_text", "body", "content", "record_json"}
-			& column_names
-		):
-			raise ValueError(
-				"S2ORC parquet cache must contain 'corpusid' and either "
-				"a full-text ('text', 'full_text', 'body', or 'content') or "
-				"'record_json' column."
-			)
-		for record in cached_dataset:
-			record_id = str(record["corpusid"]).strip()
-			if not record_id.isdecimal():
-				raise ValueError("S2ORC parquet cache contains an invalid record.")
-			if "record_json" in record:
-				record_json = record["record_json"]
-				if not isinstance(record_json, str):
-					raise ValueError("S2ORC parquet cache contains an invalid record.")
-				try:
-					parsed_record = json.loads(record_json)
-				except json.JSONDecodeError as error:
-					raise ValueError(
-						"S2ORC parquet cache contains an invalid record."
-					) from error
-				if not isinstance(parsed_record, dict):
-					raise ValueError("S2ORC parquet cache contains an invalid record.")
-				cached_records[record_id] = record_json
-			else:
-				text = _extract_s2orc_text(record)
-				if text is None:
-					raise ValueError("S2ORC parquet cache contains an invalid record.")
-				cached_texts[record_id] = text
-
-	full_texts: dict[str, str] = {}
-	for record in cached_dataset:
-		record_id = str(record["corpusid"]).strip()
-		if record_id not in paper_ids:
-			continue
-		if "record_json" in record:
-			parsed_record = json.loads(record["record_json"])
-			text = _extract_s2orc_text(parsed_record)
-			if not isinstance(text, str):
-				raise ValueError(
-					f"S2ORC record for CorpusId:{record_id} has no body text."
-				)
-			full_texts[record_id] = text
-		elif record_id in cached_texts:
-			full_texts[record_id] = cached_texts[record_id]
-	if len(full_texts) == len(paper_ids):
+	full_texts = _read_s2orc_cache(paper_ids)
+	unresolved_ids = paper_ids - full_texts.keys()
+	if not unresolved_ids:
 		if verbose:
 			print(
-				f"Retrieved full text for {len(full_texts)}/{len(paper_ids)} paper(s) "
-				"from the S2ORC parquet cache."
+				f"Retrieved full text for {len(full_texts)}/{len(paper_ids)} "
+				"paper(s) from the DuckDB cache."
 			)
 		return full_texts
-
-	if not fetch_missing:
-		missing_ids = sorted(paper_ids - full_texts.keys())
-		logging.warning(
-			"Skipping retrieval of uncached S2ORC full text for CorpusId(s): %s.",
-			", ".join(missing_ids),
-		)
-		return full_texts
-
 	key = api_key or os.getenv("SEMANTIC_SCHOLAR_API_KEY")
 	if not key:
 		raise ValueError(
-			"Semantic Scholar Datasets API requires SEMANTIC_SCHOLAR_API_KEY."
+			"Semantic Scholar Datasets API requires SEMANTIC_SCHOLAR_API_KEY "
+			"for papers not found in the local cache."
 		)
 	headers = {"x-api-key": key}
 	dataset_url = (
 		f"{_DATASETS_API_URL}/release/{quote(release, safe='')}"
 		f"/dataset/{_FULL_TEXT_DATASET}"
 	)
+	retrieved_texts: dict[str, str] = {}
+	files: list[str]
 	with _create_session_with_backoff(
 		max_retries=max_retries,
 		backoff_base=backoff_base,
@@ -717,150 +754,66 @@ def get_papers_full_text(
 			print("Body:", metadata_response.text)
 		metadata_response.raise_for_status()
 		metadata = metadata_response.json()
-	if not isinstance(metadata, dict):
-		raise ValueError("Unexpected Semantic Scholar dataset response: expected an object.")
-	files = metadata.get("files")
-	if not isinstance(files, list) or not files:
-		raise ValueError("Semantic Scholar dataset response did not contain any files.")
+		if not isinstance(metadata, dict):
+			raise ValueError(
+				"Unexpected Semantic Scholar dataset response: expected an object."
+			)
+		files = metadata.get("files")
+		if not isinstance(files, list) or not files:
+			raise ValueError(
+				"Semantic Scholar dataset response did not contain any files."
+			)
+		if any(
+			not isinstance(file_url, str) or not file_url.strip()
+			for file_url in files
+		):
+			raise ValueError(
+				"Semantic Scholar dataset response contains an invalid file URL."
+			)
 
 	if verbose:
-		print(
-			f"Scanning {len(files)} S2ORC dataset shard(s) for "
-			f"{len(paper_ids) - len(full_texts)} uncached paper(s)."
-		)
-	new_records: dict[str, dict[str, Any]] = {}
-	unresolved_ids = paper_ids - full_texts.keys()
+		print(f"Scanning up to {len(files)} S2ORC dataset shard(s).")
 
-	def scan_shard(shard_index: int, file_url: Any) -> dict[str, dict[str, Any]]:
-		if not isinstance(file_url, str) or not file_url.strip():
-			raise ValueError("Semantic Scholar dataset response contains an invalid file URL.")
-		if verbose:
-			print(f"Fetching S2ORC shard {shard_index}/{len(files)}.")
-		return _scan_s2orc_shard(
-			file_url,
-			unresolved_ids,
-			max_retries,
-			backoff_base,
-			backoff_max,
-		)
-
-	if len(files) == 1:
-		new_records.update(scan_shard(1, files[0]))
-	else:
-		max_workers = min(8, len(files))
-		file_iter = iter(enumerate(files, start=1))
+	max_workers = min(8, len(files))
+	file_iterator = iter(enumerate(files, start=1))
+	with ProcessPoolExecutor(max_workers=max_workers) as executor:
 		pending = set()
-		with ProcessPoolExecutor(max_workers=max_workers) as executor:
-			def submit_next_shard() -> bool:
-				try:
-					shard_index, file_url = next(file_iter)
-				except StopIteration:
-					return False
-				if not isinstance(file_url, str) or not file_url.strip():
-					raise ValueError(
-						"Semantic Scholar dataset response contains an invalid file URL."
-					)
-				if verbose:
-					print(f"Fetching S2ORC shard {shard_index}/{len(files)}.")
-				pending.add(
-					executor.submit(
-						_scan_s2orc_shard,
-						file_url,
-						unresolved_ids,
-						max_retries,
-						backoff_base,
-						backoff_max,
-					)
-				)
-				return True
 
-			for _ in range(max_workers):
-				if not submit_next_shard():
-					break
-			while pending and len(full_texts) + len(new_records) < len(paper_ids):
-				future = next(as_completed(pending))
-				pending.remove(future)
-				for record_id, record in future.result().items():
-					new_records.setdefault(record_id, record)
-				if len(full_texts) + len(new_records) < len(paper_ids):
-					submit_next_shard()
-			for future in pending:
-				future.cancel()
-	if new_records:
-		_S2ORC_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-		cache_contents = {
-			corpus_id: record_json
-			for corpus_id, record_json in cached_records.items()
-		}
-		cache_contents.update({
-			corpus_id: json.dumps(
-				{"corpusid": corpus_id, "body": {"text": text}},
-				ensure_ascii=False,
+		def submit_next_shard() -> bool:
+			try:
+				shard_index, file_url = next(file_iterator)
+			except StopIteration:
+				return False
+			pending.add(
+				executor.submit(
+					_scan_s2orc_shard,
+					file_url,
+					unresolved_ids.copy(),
+					shard_index,
+					len(files),
+					max_retries,
+					backoff_base,
+					backoff_max,
+					verbose,
+				)
 			)
-			for corpus_id, text in cached_texts.items()
-		})
-		cache_contents.update({
-			corpus_id: json.dumps(record, ensure_ascii=False)
-			for corpus_id, record in new_records.items()
-		})
-		temporary_path: Path | None = None
-		try:
-			with tempfile.NamedTemporaryFile(
-				dir=_S2ORC_CACHE_PATH.parent,
-				prefix=f".{_S2ORC_CACHE_PATH.stem}.",
-				suffix=".parquet",
-				delete=False,
-			) as temporary_file:
-				temporary_path = Path(temporary_file.name)
-			with duckdb.connect() as connection:
-				connection.execute(
-					"CREATE TABLE s2orc_cache (corpusid VARCHAR, record_json VARCHAR)"
-				)
-				connection.executemany(
-					"INSERT INTO s2orc_cache VALUES (?, ?)",
-					sorted(cache_contents.items()),
-				)
-				connection.execute(
-					"COPY s2orc_cache TO ? (FORMAT PARQUET)",
-					[str(temporary_path)],
-				)
-			os.replace(temporary_path, _S2ORC_CACHE_PATH)
-		finally:
-			if temporary_path is not None and temporary_path.exists():
-				temporary_path.unlink()
-		_, cached_dataset = _read_s2orc_cache(_S2ORC_CACHE_PATH)
-		full_texts = {}
-		for record in cached_dataset:
-			record_id = str(record["corpusid"]).strip()
-			if record_id not in paper_ids:
-				continue
-			parsed_record = json.loads(record["record_json"])
-			text = _extract_s2orc_text(parsed_record)
-			if not isinstance(text, str):
-				raise ValueError(
-					f"S2ORC record for CorpusId:{record_id} has no body text."
-				)
-			full_texts[record_id] = text
-	if verbose:
-		for record_id, record in new_records.items():
-			body = record.get("body")
-			text = body.get("text") if isinstance(body, dict) else ""
-			authors = record.get("authors")
-			if isinstance(authors, list):
-				author_names = [
-					author.get("name", "") if isinstance(author, dict) else str(author)
-					for author in authors
-				]
-				author_names = [str(name) for name in author_names if name]
-			else:
-				author_names = []
-			print(
-				f"Retrieved CorpusId:{record_id}: "
-				f"title={record.get('title') or 'Unknown'}, "
-				f"year={record.get('year') or 'Unknown'}, "
-				f"authors={', '.join(author_names) or 'Unknown'}, "
-				f"full_text_characters={len(text)}."
-			)
+			return True
+
+		for _ in range(max_workers):
+			submit_next_shard()
+		while pending:
+			completed, pending = wait(pending, return_when=FIRST_COMPLETED)
+			for future in completed:
+				shard_texts = future.result()
+				for record_id, text in shard_texts.items():
+					retrieved_texts.setdefault(record_id, text)
+					unresolved_ids.discard(record_id)
+			if unresolved_ids:
+				for _ in range(len(completed)):
+					if not submit_next_shard():
+						break
+	full_texts.update(retrieved_texts)
+	_save_s2orc_cache(retrieved_texts)
 	if verbose:
 		missing_ids = sorted(paper_ids - full_texts.keys())
 		print(

@@ -304,11 +304,17 @@ class GeneratePreviousPdfTests(unittest.TestCase):
 		with patch.object(
 			sys,
 			"argv",
-			["generate_previous.py", "--grobid-batch-size", "4"],
+			[
+				"generate_previous.py",
+				"--grobid-batch-size",
+				"4",
+				"--overwrite-output",
+			],
 		):
 			args = generate_previous.parse_args()
 
 		self.assertEqual(args.grobid_batch_size, 4)
+		self.assertTrue(args.overwrite_output)
 
 
 if __name__ == "__main__":

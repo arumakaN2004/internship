@@ -3,11 +3,17 @@ from __future__ import annotations
 import math
 from typing import Callable, Mapping, Optional, Sequence
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from ragas.embeddings.base import BaseRagasEmbedding
 from ragas.llms.base import InstructorBaseRagasLLM
-from ragas.metrics.collections import AnswerRelevancy, ContextRelevance, Faithfulness
+from ragas.metrics.collections import ContextRelevance, Faithfulness
+from ragas.metrics.collections.answer_relevancy.util import (
+	AnswerRelevanceInput,
+	AnswerRelevanceOutput,
+	AnswerRelevancePrompt,
+)
 
 
 def pairwise_l2_distance(
@@ -253,14 +259,29 @@ async def calculate_faithfulness(
 	retrieved_contexts: Sequence[str],
 	*,
 	llm: InstructorBaseRagasLLM,
+	statement_batch_size: int = 10,
 ) -> float:
-	"""Calculate Ragas faithfulness for a response against retrieved contexts."""
-	result = await Faithfulness(llm=llm).ascore(
-		user_input=user_input,
-		response=response,
-		retrieved_contexts=list(retrieved_contexts),
-	)
-	return result.value
+	"""Calculate Ragas faithfulness with NLI verdicts evaluated in batches."""
+	if statement_batch_size < 1:
+		raise ValueError("statement_batch_size must be at least 1.")
+
+	scorer = Faithfulness(llm=llm)
+	statements = await scorer._create_statements(user_input, response)
+	if not statements:
+		return float("nan")
+
+	context = "\n".join(retrieved_contexts)
+	verdict_count = 0
+	faithful_count = 0
+	for start in range(0, len(statements), statement_batch_size):
+		batch = statements[start:start + statement_batch_size]
+		verdicts = await scorer._create_verdicts(batch, context)
+		for statement in verdicts.statements:
+			verdict_count += 1
+			if statement.verdict:
+				faithful_count += 1
+
+	return float(faithful_count) / verdict_count if verdict_count else float("nan")
 
 
 async def calculate_answer_relevance(
@@ -270,12 +291,70 @@ async def calculate_answer_relevance(
 	llm: InstructorBaseRagasLLM,
 	embeddings: BaseRagasEmbedding,
 ) -> float:
-	"""Calculate Ragas answer relevance for a response and its question."""
-	result = await AnswerRelevancy(llm=llm, embeddings=embeddings).ascore(
-		user_input=user_input,
-		response=response,
+	"""Calculate answer relevance using the original Ragas metric sequence."""
+	generated_questions, noncommittal_flags = await generate_answer_relevance_questions(
+		response,
+		llm=llm,
 	)
-	return result.value
+	return await calculate_answer_relevance_from_questions(
+		user_input,
+		generated_questions,
+		noncommittal_flags,
+		embeddings=embeddings,
+	)
+
+
+async def generate_answer_relevance_questions(
+	response: str,
+	*,
+	llm: InstructorBaseRagasLLM,
+	strictness: int = 3,
+) -> tuple[list[str], list[bool]]:
+	"""Generate answer-derived questions in the LLM-only evaluation phase."""
+	if strictness < 1:
+		raise ValueError("strictness must be at least 1.")
+
+	prompt = AnswerRelevancePrompt()
+	generated_questions: list[str] = []
+	noncommittal_flags: list[bool] = []
+	for _ in range(strictness):
+		result = await llm.agenerate(
+			prompt.to_string(AnswerRelevanceInput(response=response)),
+			AnswerRelevanceOutput,
+		)
+		if result.question:
+			generated_questions.append(result.question)
+			noncommittal_flags.append(bool(result.noncommittal))
+	return generated_questions, noncommittal_flags
+
+
+async def calculate_answer_relevance_from_questions(
+	user_input: str,
+	generated_questions: Sequence[str],
+	noncommittal_flags: Sequence[bool],
+	*,
+	embeddings: BaseRagasEmbedding,
+) -> float:
+	"""Score already-generated questions using embeddings only."""
+	if not user_input:
+		raise ValueError("user_input cannot be empty.")
+	if len(generated_questions) != len(noncommittal_flags):
+		raise ValueError("Each generated question must have a noncommittal flag.")
+	if not generated_questions:
+		return 0.0
+
+	question_vec = np.asarray(await embeddings.aembed_text(user_input)).reshape(1, -1)
+	gen_question_vec = np.asarray(
+		await embeddings.aembed_texts(list(generated_questions))
+	).reshape(len(generated_questions), -1)
+	norm = np.linalg.norm(gen_question_vec, axis=1) * np.linalg.norm(
+		question_vec, axis=1
+	)
+	cosine_sim = (
+		np.dot(gen_question_vec, question_vec.T).reshape(-1) / norm
+	)
+	score = cosine_sim.mean() * int(not all(noncommittal_flags))
+	return float(score)
 
 
 async def calculate_context_relevance(

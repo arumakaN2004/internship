@@ -51,9 +51,10 @@ reference papers using their abstracts. `--ranking-top-k` sets how many papers
 from this final ranking are used. `--batch-size 1` processes one question at a
 time; values of 2 or more batch questions for abstract ranking and full-text
 retrieval. The same pipeline handles both modes and generates an answer for
-each question. It saves transformed queries to
-`data/transformed_queries.jsonl` by default. Use `--skip-query-transform` to
-load them from that file, or `--transformed-queries PATH` to select another
+each question. The `generate_full_text` and `generate_snippets` pipelines save transformed
+queries to `data/transformed_queries.jsonl` by default. Use
+`--skip-query-transform` to reuse matching saved queries and regenerate
+missing or outdated entries, or `--transformed-queries PATH` to select another
 file. Use `--skip-search` to load existing arXiv results from `--papers`
 instead of transforming queries or searching:
 
@@ -79,6 +80,11 @@ also passes its model-length and sampling options to both stages.
 The previous and full-text pipelines process GROBID documents sequentially by
 default; set `--grobid-batch-size N` to submit up to `N` PDFs concurrently,
 independently of the question and embedding `--batch-size`.
+Full-text requests stream and scan the required shards from the latest
+Semantic Scholar S2ORC release in parallel, using at most eight worker
+processes without saving shards locally. No additional shards are scheduled
+once all requested papers are found. Each request requires a Semantic Scholar
+API key.
 
 ```sh
 python -m src.generate_full_text --batch-size 1 --verbose
@@ -269,17 +275,16 @@ abstract ranking still selects from the arXiv search results.
 `get_corpus_id_from_arxiv` resolves arXiv IDs to CorpusIds,
 `get_reference_corpus_ids` retrieves cited-paper CorpusIds, `get_abstract`
 retrieves S2AG abstracts, and `get_papers_full_text` retrieves full text from
-S2ORC. Retrieved full texts are cached in `data/S2ORC_dataset.parquet`; cached
-papers are reused, and an existing S2ORC parquet dataset in that location is
-searched before any dataset scan. DuckDB reads and writes this Parquet cache.
-Only uncached papers require the Datasets API.
+S2ORC by streaming its dataset shards and scanning for the requested CorpusIds.
+Dataset shards and retrieved full texts are not saved locally; each retrieval
+requires the Semantic Scholar Datasets API.
 The `src.generate_previous` pipeline downloads PDFs for the selected arXiv
 papers and extracts their body text with GROBID. By default, GROBID is expected
 at `http://grobid:8070`; use `--grobid-url`, `--grobid-timeout`, and
 `--grobid-retries` to configure the connection. TEI and extracted text are
 saved under `data/selected_papers/`. The `generate_full_text` pipeline also
 uses GROBID for selected arXiv papers and S2ORC for selected reference papers.
-Uncached S2ORC papers require `SEMANTIC_SCHOLAR_API_KEY`.
+S2ORC retrieval requires `SEMANTIC_SCHOLAR_API_KEY`.
 `download_paper_pdf(corpus_id)` remains available as a separate helper to
 retrieve the S2AG `openAccessPdf.url` and save a PDF as
 `data/search_results/<corpus_id>.pdf`. `get_paper_info` and
@@ -314,6 +319,15 @@ The pipeline uses the local model from `src.RAG_generator` by default. The embed
 chunks and generated answers are written to
 `data/embedded_full_text_chunks.jsonl` and `generate_result/generated_answers.jsonl`;
 use `--embedded-chunks` and `--generation-output` to change those paths.
+The `generate_previous`, `generate_full_text`, and `generate_snippets` pipelines
+append answers to `--generation-output` by default. Pass `--overwrite-output` to
+clear that file before generating, or `--resume-output` to skip questions that
+already have non-empty answers with exactly matching question text and continue
+with the remaining questions. Invalid JSONL records in the answer file are
+reported as errors. Existing similarity results are preserved and extended
+when resuming.
+`--overwrite-output` and `--resume-output` cannot be used together, and the
+generation output cannot target the questions or papers input.
 
 ## Quantized model training and loading
 
@@ -371,17 +385,80 @@ context_relevance = await calculate_context_relevance(
 Create `ragas_llm` and `ragas_embeddings` using Ragas' `llm_factory` and
 `embedding_factory` for the provider and model you use.
 
-To score QA JSONL files in `generate_result/`, run:
+To score QA JSONL files in `generate_result/` using OpenRouter, set
+`OPENROUTER_API_KEY` and run:
 
 ```sh
-OPENAI_API_KEY=... uv run python -m src.eval
+OPENROUTER_API_KEY=... uv run python -m src.eval
+# Direct script execution is also supported:
+OPENROUTER_API_KEY=... uv run python src/eval.py
 ```
 
+The evaluator uses OpenRouter's OpenAI-compatible endpoint by default,
+`https://openrouter.ai/api/v1`, with `openai/gpt-4o-mini` for LLM metrics and
+`openai/text-embedding-3-small` for embeddings. Use `--llm-model` and
+`--embedding-model` to select other OpenRouter models, or set
+`OPENROUTER_BASE_URL` / pass `--base-url` to use another compatible endpoint.
+`OPENROUTER_HTTP_REFERER` and `OPENROUTER_APP_TITLE` optionally set the
+attribution headers sent with requests.
+Use `--max-retries N` to configure the OpenAI SDK retry limit for API requests;
+the default is 2 retries, and `--max-retries 0` disables retries. The setting is
+used by both the LLM and embedding clients.
+LLM evaluation requests allow up to 4096 generated tokens by default to reduce
+truncated structured responses; a request-specific token limit takes precedence.
+The evaluation log includes the selected LLM provider, model, endpoint, retry
+limit, output-token limit, and estimated input-token counts before each LLM and
+embedding request.
+At the end of the LLM phase it also reports cumulative input/output counts
+returned by the provider and the estimated input total. The embedding phase
+reports its estimated input total; output tokens are not applicable because it
+produces vectors rather than generated text. Estimates may differ from provider
+counts, and provider-reported counts are shown as unavailable when omitted.
+
+For local evaluation, run the evaluator without an API key:
+
+```sh
+uv run python -m src.eval --provider local
+```
+
+Pass `--gpu N` to select a numeric GPU index; this overrides
+`CUDA_VISIBLE_DEVICES` from `.env` for both the managed vLLM process and the
+embedding phase:
+
+```sh
+uv run python -m src.eval --provider local --gpu 0
+```
+
+The evaluator manages its local vLLM server and runs two sequential phases:
+first it generates answer-relevance questions and computes LLM-only metrics,
+then it stops the vLLM process before loading the local embedding model. The
+embedding phase calculates answer relevance and unloads the model afterward,
+including on failure. The default models are the project's Qwen model and
+`sentence-transformers/all-MiniLM-L6-v2`; the embedding model is downloaded
+from Hugging Face on first use if not already cached. Use `--llm-model`,
+`--embedding-model`, `--base-url`, `--local-server-host`,
+`--local-server-port`, `--server-startup-timeout`, or `--max-num-seqs` to
+configure the run. `--max-num-seqs N` sets the maximum number of concurrent
+sequences processed by local vLLM and must be at least 1.
+The logs identify the processor used in each phase, including the selected GPU
+index and CUDA device name for local runs.
+The local server uses a loopback address and will not start if its port is
+already occupied; stop any manually launched server before running evaluation.
+
 The evaluator reads each `*.jsonl` file in the directory and writes per-record
-scores to `generate_result/metrics.jsonl`. It accepts `question` and `answer` fields;
+scores to `eval.jsonl` by default (or the path passed with `--output`). It accepts
+`question` and `answer` fields;
 records with a `retrieved_contexts`, `contexts`, `context`, or `chunks` field
 also receive faithfulness and context relevance scores. When a record has no
 context, those two scores are left as `null` and excluded from their averages.
-Use `--input-dir`, `--output`, `--llm-model`, `--embedding-model`, or
-`--base-url` to configure the run. `OPENAI_BASE_URL` can also set the API base
-URL for an OpenAI-compatible service.
+Use `--provider`, `--input-dir`, `--output`, `--llm-model`, `--max-retries`,
+`--embedding-model`, or `--base-url` to configure the run.
+The final summary reports metric means for each input file as well as overall
+means. Contexts tagged with `source_type=arxiv_api_search_result` or
+`source_type=citation_reference` are counted and their per-file and overall
+proportions are reported; contexts without either tag are reported as
+unclassified. Per-record scores also include the three context-source ratios
+under `metrics`.
+
+The evaluator prints progress to standard output as it processes files and
+records, including the start, each file and record, and final completion.

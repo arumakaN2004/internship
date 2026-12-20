@@ -22,10 +22,17 @@ else:
 
 if __package__:
 	from .abstract_search import (
+		load_similarity_results,
 		rank_papers_by_abstract_similarity,
 		save_similarity_results,
 	)
-	from .RAG_generator import RAGConfig, generate_response
+	from .RAG_generator import (
+		RAGConfig,
+		generate_response,
+		get_pending_question_indices,
+		load_completed_questions,
+		prepare_generation_output,
+	)
 	from .dataloader.search_papers import (
 		_arxiv_id_from_entry,
 		build_and_save_default_arxiv_results,
@@ -42,10 +49,17 @@ if __package__:
 	)
 else:
 	from abstract_search import (
+		load_similarity_results,
 		rank_papers_by_abstract_similarity,
 		save_similarity_results,
 	)
-	from RAG_generator import RAGConfig, generate_response
+	from RAG_generator import (
+		RAGConfig,
+		generate_response,
+		get_pending_question_indices,
+		load_completed_questions,
+		prepare_generation_output,
+	)
 	from dataloader.search_papers import (
 		_arxiv_id_from_entry,
 		build_and_save_default_arxiv_results,
@@ -85,6 +99,17 @@ def parse_args() -> argparse.Namespace:
 		type=Path,
 		default=project_root / "generate_result" / "generated_answers.jsonl",
 		help="Output JSONL for generated answers.",
+	)
+	output_options = parser.add_mutually_exclusive_group()
+	output_options.add_argument(
+		"--overwrite-output",
+		action="store_true",
+		help="Clear --generation-output before appending newly generated answers.",
+	)
+	output_options.add_argument(
+		"--resume-output",
+		action="store_true",
+		help="Skip questions that already have answers in --generation-output.",
 	)
 	parser.add_argument("--model-name", type=str, default=RAGConfig().model_name)
 	parser.add_argument(
@@ -505,6 +530,32 @@ def main() -> None:
 		questions,
 		getattr(args, "start_question", None),
 	)
+	resume_output = getattr(args, "resume_output", False)
+	overwrite_output = getattr(args, "overwrite_output", False)
+	if resume_output and overwrite_output:
+		raise ValueError("--resume-output and --overwrite-output cannot be combined.")
+	completed_questions = (
+		load_completed_questions(
+			args.generation_output,
+			input_paths=(args.questions, args.papers),
+		)
+		if resume_output
+		else set()
+	)
+	pending_question_indices = get_pending_question_indices(
+		questions,
+		start_question_index,
+		completed_questions,
+	)
+	if resume_output:
+		print(
+			f"Resuming from output: skipped "
+			f"{len(questions) - start_question_index - len(pending_question_indices)} "
+			"completed question(s)."
+		)
+		if not pending_question_indices:
+			print("All selected questions already have generated answers.")
+			return
 	if start_question_index:
 		print(
 			f"Starting at question {start_question_index + 1}: "
@@ -526,7 +577,9 @@ def main() -> None:
 	print(f"epoch: {getattr(embedding_model, 'checkpoint_epoch', None)}")
 	print(f"embedding_dim: {embedding_model.embedding_dim}")
 
-	similarity_results = []
+	similarity_results = (
+		load_similarity_results(args.similarity_output) if resume_output else []
+	)
 	skip_search = getattr(args, "skip_search", False)
 	skip_query_transform = getattr(args, "skip_query_transform", False)
 	transformed_queries_by_index: dict[int, dict] = {}
@@ -544,20 +597,23 @@ def main() -> None:
 			transformed_queries_by_index[saved_query["question_index"]] = saved_query
 	preloaded_papers = load_papers(args.papers) if skip_search else []
 	batch_count = (
-		len(questions) - start_question_index + args.batch_size - 1
+		len(pending_question_indices) + args.batch_size - 1
 	) // args.batch_size
-	for batch_start in range(start_question_index, len(questions), args.batch_size):
-		batch_index = (
-			(batch_start - start_question_index) // args.batch_size + 1
-		)
-		question_batch = questions[batch_start : batch_start + args.batch_size]
+	for batch_start in range(0, len(pending_question_indices), args.batch_size):
+		batch_index = batch_start // args.batch_size + 1
+		batch_question_indices = pending_question_indices[
+			batch_start : batch_start + args.batch_size
+		]
+		question_batch = [questions[index] for index in batch_question_indices]
 		print(f"Processing question batch {batch_index}/{batch_count}.")
 		searches = []
 		batch_arxiv_ids = []
-		for question_index, question in enumerate(
+		for question_index_zero, question in zip(
+			batch_question_indices,
 			question_batch,
-			start=batch_start + 1,
+			strict=True,
 		):
+			question_index = question_index_zero + 1
 			if skip_search:
 				print(f"Question {question_index}/{len(questions)}: loading saved arXiv results.")
 				transformed_query, papers = load_saved_search_results(
@@ -568,21 +624,50 @@ def main() -> None:
 			else:
 				if skip_query_transform:
 					saved_query = transformed_queries_by_index.get(question_index)
-					if saved_query is None:
-						raise ValueError(
-							f"No saved transformed query for question {question_index}: "
-							f"{question}"
+					if saved_query is not None and saved_query["question"] == question:
+						transformed_query = saved_query["transformed_query"]
+						print(
+							f"Question {question_index}/{len(questions)}: "
+							"loading saved transformed query."
 						)
-					if saved_query["question"] != question:
-						raise ValueError(
-							f"Saved transformed query does not match question "
-							f"{question_index}: {question}"
+					else:
+						if saved_query is None:
+							print(
+								f"Question {question_index}/{len(questions)}: "
+								"no saved transformed query; transforming."
+							)
+						else:
+							print(
+								f"Question {question_index}/{len(questions)}: "
+								"saved transformed query is for a different question; "
+								"regenerating."
+							)
+						transformed_query = transform_queries_with_llm(
+							question,
+							model_name=model_name,
+							max_new_tokens=args.max_new_tokens,
+							temperature=args.temperature,
+							max_model_len=max_model_len,
+							max_num_seqs=max_num_seqs,
+							gpu_memory_utilization=gpu_memory_utilization,
 						)
-					transformed_query = saved_query["transformed_query"]
-					print(
-						f"Question {question_index}/{len(questions)}: "
-						f"loading saved transformed query."
-					)
+						save_transformed_query(
+							getattr(
+								args,
+								"transformed_queries",
+								Path(__file__).resolve().parents[1]
+								/ "data"
+								/ "transformed_queries.jsonl",
+							),
+							question,
+							question_index,
+							transformed_query,
+						)
+						transformed_queries_by_index[question_index] = {
+							"question": question,
+							"question_index": question_index,
+							"transformed_query": transformed_query,
+						}
 				else:
 					print(f"Question {question_index}/{len(questions)}: transforming query.")
 					transformed_query = transform_queries_with_llm(
@@ -724,10 +809,13 @@ def main() -> None:
 			),
 			verbose=args.verbose,
 		)
-		for question_index, (question, resolved_papers) in enumerate(
-			zip(question_batch, selected_papers_by_search, strict=True),
-			start=batch_start + 1,
+		for question_index_zero, question, resolved_papers in zip(
+			batch_question_indices,
+			question_batch,
+			selected_papers_by_search,
+			strict=True,
 		):
+			question_index = question_index_zero + 1
 			question_documents = []
 			for paper in resolved_papers:
 				full_text = full_texts_by_arxiv_id.get(paper["arxiv_id"])
@@ -741,6 +829,13 @@ def main() -> None:
 			if not question_documents:
 				raise ValueError(f"No full-text papers were found for question: {question}")
 
+			if overwrite_output:
+				prepare_generation_output(
+					args.generation_output,
+					overwrite=True,
+					input_paths=(args.questions, args.papers),
+				)
+				overwrite_output = False
 			print(f"Question {question_index}/{len(questions)}: generating answer.")
 			response = generate_response(
 				question,

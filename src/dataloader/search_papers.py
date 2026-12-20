@@ -282,7 +282,7 @@ def _add_corpus_id_info(results_by_query: dict[str, list[dict]]) -> None:
 	if not arxiv_ids:
 		return
 
-	corpus_ids = get_corpus_id_from_arxiv(arxiv_ids, max_retries=30)
+	corpus_ids = get_corpus_id_from_arxiv(arxiv_ids, max_retries=10)
 	if not isinstance(corpus_ids, list) or len(corpus_ids) != len(arxiv_ids):
 		raise ValueError("Unexpected Semantic Scholar response while resolving CorpusIds.")
 	corpus_id_by_arxiv_id = dict(zip(arxiv_ids, corpus_ids))
@@ -345,7 +345,7 @@ def search_transformed_queries_on_arxiv(
 		transformed_query: _search_arxiv(
 			transformed_query,
 			max_results=arxiv_max_results,
-			max_retries=100,
+			max_retries=10,
 		)
 	}
 

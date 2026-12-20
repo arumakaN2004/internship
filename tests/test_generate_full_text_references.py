@@ -278,6 +278,86 @@ class FullTextReferenceTests(unittest.TestCase):
 			"saved transformed query",
 		)
 
+	def test_pipeline_regenerates_saved_query_for_a_different_question(self):
+		args = Namespace(
+			batch_size=1,
+			checkpoint=Path("snap"),
+			questions=Path("questions.jsonl"),
+			quantization="none",
+			ranking_top_k=1,
+			generation_top_k=1,
+			skip_search=False,
+			skip_query_transform=True,
+			transformed_queries=Path("saved_queries.jsonl"),
+			model_name="query-model",
+			max_new_tokens=16,
+			temperature=0.0,
+			max_model_len=None,
+			max_num_seqs=None,
+			gpu_memory_utilization=None,
+			papers=Path("papers.jsonl"),
+			arxiv_max_results=10,
+		)
+		model = Mock(embedding_dim=2, checkpoint_epoch=1)
+		model_class = Mock()
+		model_class.from_checkpoint.return_value = model
+		model_module = ModuleType("src.model")
+		model_module.AcademicEmbeddingModel = model_class
+		search_stop = RuntimeError("stop after search call")
+
+		with (
+			patch.object(generate_full_text, "parse_args", return_value=args),
+			patch.object(generate_full_text, "load_queries_from_jsonl", return_value=["current question"]),
+			patch.object(
+				generate_full_text,
+				"load_transformed_queries_from_jsonl",
+				return_value=[
+					{
+						"question": "stale question",
+						"question_index": 1,
+						"transformed_query": "stale query",
+					}
+				],
+			),
+			patch.object(
+				generate_full_text,
+				"transform_queries_with_llm",
+				return_value="fresh query",
+			) as transform_query,
+			patch.object(
+				generate_full_text,
+				"save_transformed_query",
+			) as save_query,
+			patch.object(
+				generate_full_text,
+				"build_and_save_default_arxiv_results",
+				side_effect=search_stop,
+			) as search,
+			patch.dict(sys.modules, {"src.model": model_module}),
+		):
+			with self.assertRaisesRegex(RuntimeError, "stop after search call"):
+				generate_full_text.main()
+
+		transform_query.assert_called_once_with(
+			"current question",
+			model_name="query-model",
+			max_new_tokens=16,
+			temperature=0.0,
+			max_model_len=None,
+			max_num_seqs=None,
+			gpu_memory_utilization=None,
+		)
+		save_query.assert_called_once_with(
+			Path("saved_queries.jsonl"),
+			"current question",
+			1,
+			"fresh query",
+		)
+		self.assertEqual(
+			search.call_args.kwargs["transformed_query"],
+			"fresh query",
+		)
+
 	def test_resolves_start_question_by_number_or_unique_text(self):
 		questions = ["first question", "second question", "third question"]
 

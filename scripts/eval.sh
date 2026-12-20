@@ -29,7 +29,12 @@ log_file="logs/eval/$(date +'%Y-%m-%d %H:%M:%S').log"
 
 PYTHONUNBUFFERED=1 \
 uv run src/eval.py \
-	--llm-model "Qwen/Qwen3-0.6B" \
-	--embedding-model "sentence-transformers/all-MiniLM-L6-v2" \
+	--input-dir "generate_result_2" \
+	--output "data/eval.json" \
+	--provider local \
+	--llm-model "Qwen/Qwen3-8B-AWQ" \
+	--embedding-model "Qwen/Qwen3-Embedding-4B" \
+	--faithfulness-statement-batch-size 1 \
+	--gpu 1 \
 	"$@" \
 	> "$log_file" 2>&1

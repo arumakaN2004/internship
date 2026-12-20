@@ -21,7 +21,10 @@ try:
 		RAGResponse,
 		RAGGenerator as APIGenerator,
 		chunk_documents,
+		load_completed_questions,
 		load_jsonl_documents,
+		get_pending_question_indices,
+		prepare_generation_output,
 		retrieve_top_k_chunks,
 		save_response,
 	)
@@ -31,7 +34,10 @@ except ImportError:
 		RAGResponse,
 		RAGGenerator as APIGenerator,
 		chunk_documents,
+		load_completed_questions,
 		load_jsonl_documents,
+		get_pending_question_indices,
+		prepare_generation_output,
 		retrieve_top_k_chunks,
 		save_response,
 	)

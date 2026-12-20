@@ -218,3 +218,28 @@ def save_similarity_results(results: list[dict], output_path: Path) -> None:
 	with output_path.open("w", encoding="utf-8") as file:
 		for result in results:
 			file.write(json.dumps(result, ensure_ascii=False) + "\n")
+
+
+def load_similarity_results(input_path: Path) -> list[dict]:
+	if not input_path.exists():
+		return []
+
+	results = []
+	with input_path.open(encoding="utf-8") as file:
+		for line_number, line in enumerate(file, start=1):
+			if not line.strip():
+				continue
+			try:
+				result = json.loads(line)
+			except json.JSONDecodeError as error:
+				raise ValueError(
+					f"Invalid similarity result JSON at "
+					f"{input_path}:{line_number}."
+				) from error
+			if not isinstance(result, dict):
+				raise ValueError(
+					f"Similarity result at {input_path}:{line_number} "
+					"must be a JSON object."
+				)
+			results.append(result)
+	return results

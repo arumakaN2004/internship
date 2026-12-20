@@ -17,6 +17,27 @@ class FullTextDispatchTests(unittest.TestCase):
 		self.assertEqual(args.model_name, config.model_name)
 		self.assertEqual(args.temperature, config.temperature)
 		self.assertEqual(args.max_new_tokens, config.max_new_tokens)
+		self.assertFalse(args.overwrite_output)
+
+	def test_parser_accepts_overwrite_output(self):
+		with patch.object(
+			sys,
+			"argv",
+			["generate_full_text.py", "--overwrite-output"],
+		):
+			args = generate_full_text.parse_args()
+
+		self.assertTrue(args.overwrite_output)
+
+	def test_parser_accepts_resume_output(self):
+		with patch.object(
+			sys,
+			"argv",
+			["generate_full_text.py", "--resume-output"],
+		):
+			args = generate_full_text.parse_args()
+
+		self.assertTrue(args.resume_output)
 
 	def test_parser_accepts_shared_vllm_configuration(self):
 		with patch.object(

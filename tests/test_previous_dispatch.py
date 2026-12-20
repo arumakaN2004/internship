@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import src.generate_previous as test_previous
@@ -73,6 +74,31 @@ class PreviousDispatchTests(unittest.TestCase):
 
 		self.assertTrue(args.skip_query_transform)
 		self.assertEqual(args.transformed_queries, Path("saved_queries.jsonl"))
+
+	def test_parse_args_accepts_resume_output(self):
+		with patch.object(
+			sys,
+			"argv",
+			["generate_previous.py", "--resume-output"],
+		):
+			args = test_previous.parse_args()
+
+		self.assertTrue(args.resume_output)
+
+	def test_parse_args_rejects_resume_and_overwrite_together(self):
+		with (
+			patch.object(
+				sys,
+				"argv",
+				[
+					"generate_previous.py",
+					"--resume-output",
+					"--overwrite-output",
+				],
+			),
+			self.assertRaises(SystemExit),
+		):
+			test_previous.parse_args()
 
 
 if __name__ == "__main__":

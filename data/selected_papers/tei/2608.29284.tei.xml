@@ -1,0 +1,598 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Cloud and On-Premises Deployment of Uzbek Legal RAG via Targeted Retriever Fine-Tuning</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-08-29">29 Aug 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Tatul</forename><surname>Danielyan</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Metric AI Lab</orgName>
+							</affiliation>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Mariam</forename><surname>Avetisyan</surname></persName>
+							<email>mariam@metricailab.com</email>
+							<affiliation key="aff0">
+								<orgName type="department">Metric AI Lab</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Hrant</forename><surname>Davtyan</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Metric AI Lab</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Cloud and On-Premises Deployment of Uzbek Legal RAG via Targeted Retriever Fine-Tuning</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-08-29">29 Aug 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">0DE1D3065949CC14B54D9020CF88FB15</idno>
+					<idno type="arXiv">arXiv:2608.29284v1[cs.CL]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-20T09:07+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Deploying large language models for legal question answering raises challenges that general-purpose leaderboards do not capture, particularly for low-resource languages and under hard operational constraints. We report on building and operating a retrieval-augmented (RAG) legal assistant for Uzbek that must run in two regimes: a managed cloud service that maximizes answer quality within a per-token cost ceiling, and an on-premises deployment for clients whose legal data may not leave their infrastructure, restricting us to open-weight models on limited local hardware under latency constraints. Because no evaluation existed for this setting, we build two domain benchmarks: a retrieval benchmark of 178 expert-annotated legal queries with gold provision spans, and an end-to-end benchmark of 504 expert-curated question-answer pairs scored by an LLM judge whose ratings we validate against human judgments and against an independent-family judge. Applying these benchmarks under each regime, we find the open-versus-proprietary gap is small and cheaply closed by fine-tuning. Therefore, we train UTE-1, which is a state-of-the-art text embedder among open models for Uzbek. We also demonstrate that closing the performance gap via fine-tuning is both impractical due to the intensive hardware demands of longcontext legal Q&amp;A and unnecessary, given that legal acts change frequently. We support this by reporting a negative result from a QLoRA experiment. We distill practical guidance for similar deployments, drawn from a system serving real users in production. We release our benchmarks, evaluation code and the fine-tuned embedder (UTE-1) <ref type="url" target="https://metric-ai-lab.github.io/Uzbek-Legal-RAG/">at this https URL</ref> to support future work on low-resource legal NLP.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Large language models (LLMs) are increasingly deployed in legal and governmental settings, where citizens and professionals ask natural-language questions and expect answers grounded in the applicable statutes. Such systems are typically built as retrieval-augmented generation (RAG) pipelines <ref type="bibr" target="#b9">(Lewis et al., 2020;</ref><ref type="bibr" target="#b4">Gao et al., 2023)</ref>: a retriever selects relevant legal text, and an LLM composes an answer conditioned on it. RAG is a natural fit for the legal domain because the law is large, frequently amended, and demands attribution to specific provisions.</p><p>Most published guidance on building such systems is implicitly written for high-resource languages and a single, unconstrained deployment target. Real deployments are neither. We describe a production legal assistant for Uzbek, a Turkic language spoken by tens of millions but under-served by NLP resources, grounded in the national legal corpus (lex.uz). The system is commercially deployed and serves real users; per the double-blind policy we omit the product and organization names.</p><p>Two facts make model selection for this system non-obvious. First, the same assistant ships in two deployment regimes with conflicting constraints. The cloud regime is a multi-tenant SaaS offering: any model is permissible, but a per-token cost ceiling rules out the most expensive frontier APIs, and the objective is to maximize quality within that budget. The on-premises regime serves enterprise and public-sector clients whose legal documents cannot leave their infrastructure; data sovereignty restricts us to open-weight models, which must then run on the client's limited local hardware under latency constraints. Second, general multilingual leaderboards poorly predict quality here: strong aggregate ability does not imply strong Uzbek legal retrieval or answer quality, and the public Uzbek leaderboards that exist measure generic language ability, not grounded legal QA. Principled model choice therefore requires task-and languagespecific evaluation that did not previously exist.</p><p>We make three contributions. (1) A deployment case study with a transfer-able decision procedure. We cast cloud and onpremises model selection as two constrained optimization problems and show how one evaluation suite drives both, yielding two deployed model stacks.</p><p>(2) Evaluation infrastructure for Uzbek legal QA. We release a 178-query retrieval benchmark with gold provision spans and a 504-item endto-end QA benchmark, plus a human-validated LLM-as-judge protocol cross-checked against an independent-family judge-the linchpin of any such study. Both benchmarks and evaluation code are released.</p><p>(3) The finding that, under deployment constraints, the retriever is where to invest. Existing legal-RAG work fine-tunes the generator <ref type="bibr" target="#b10">(Ma et al., 2025;</ref><ref type="bibr">Octadion, 2024)</ref>, and parallel work <ref type="bibr" target="#b0">(Butler and Butler, 2026)</ref> finds the retriever dominant but does not fine-tune it. We fine-tune an open embedder to a state-of-the-art open result for Uzbek (cheaply closing roughly half the in-domain gap to proprietary embeddings), and report a negative result: fine-tuning the generator under the same constraints is both costly to pursue and, given that laws change and multilingual LLMs keep improving, unnecessary. The heuristic-fine-tune the retriever, rent or swap the generator-is the paper's central, reusable lesson. The text embedder is released publicly to further facilitate NLP applications in Uzbek language.</p><p>2 System and Deployment Setting Pipeline. The assistant is a RAG questionanswering pipeline. Offline, we segment the national legal corpus into provision-level chunks, prepend each with its hierarchical headings (code/chapter/article) so locally ambiguous text stays interpretable, embed them, and index them in a vector database (Weaviate). At query time we normalize (and where needed translate) the question, then retrieve with hybrid search-dense cosine similarity <ref type="bibr" target="#b6">(Karpukhin et al., 2020)</ref> fused with lexical matching-since legal queries hinge on exact terms (article numbers, statute names) that pure semantic search misses. We prompt an LLM with the retrieved provisions and a legal-assistant instruction to generate an answer citing the provisions it used. The production path retrieves k=50 chunks, so the retriever must ensure the governing provision is present in a 50-passage window (engineering details in Appendix C).</p><p>Why two models, and why they matter unequally. A RAG pipeline has two learnable components, the embedder (retriever) and the generator. Their failure modes are asymmetric: if the embedder fails to surface the governing provision, no generator can recover-the answer is confidently wrong or unsupported-whereas a capable generator mostly needs to read, synthesize, and attribute text it is given. This asymmetry motivates treating the embedder as a first-class object of optimization, a theme we return to in Sections 5 and 6.</p><p>Constraints. The retrieved context is large: in production, the k=50 provisions for a query span roughly 55k-90k tokens. Two domain factors drive this: the same statute is cited across many articles, so a small top-k returns cross-references rather than governing text and high k is needed to capture them all; and statutory tables too large to embed as one unit are indexed as several chunks but re-expanded in full when any is retrieved. This long-context regime shapes both cost and latency. In the cloud regime, per-query cost is dominated by the generator's input tokens, so the cost ceiling effectively excludes frontier "pro"-tier APIs and admits only efficient "flash"-tier or open models. In the on-premises regime, the sovereignty constraint removes all API models, and latency is driven both by prefill over the large context and by decoding long legal answers that may require multistep reasoning over several provisions-so prompt processing and decode time shape the user-visible wait.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Benchmarks and Evaluation Methodology</head><p>Because no public benchmark targets Uzbek legal RAG, and because the central risk in this study is trusting an unreliable evaluator, we invested first in evaluation. We build two complementary benchmarks and validate the automated judge against humans.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Retrieval benchmark</head><p>We construct a retrieval benchmark of 178 humanwritten and human-annotated legal questions 1 . For each question, domain experts identified the exact provision text required to answer it and recorded those passages as gold targets. We perform inbatch evaluation and report top-5 retrieval accuracy: whether at least one gold provision appears among the five highest-ranked chunks. To situate our embedders externally, we also evaluate on the Uzbek subset of MTEB <ref type="bibr" target="#b11">(Muennighoff et al., 2023)</ref> (127 queries over 1,263 candidates, nDCG@5).</p><p>The two sets are independent in content and scoring and together cover 305 queries, measuring indomain legal and general Uzbek retrieval respectively.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">End-to-end QA benchmark</head><p>We curate 504 legal question-answer pairs spanning 22 legal domains 2 . 384 out of 504 (76%) are composed by legal experts (both questions and answers), 60 are sampled at random from search-style production queries (answers are expert-annotated), 60 are sampled at random from upvoted interactions (answers are LLM-drafted then reviewed, reformulated, and approved by experts). Each item is scored by running the entire production pipeline: the question is retrieved against the live vector index (k=50) and answered by the generator, and the generated answer is compared against the reference. We score four quality dimensions with an independent LLM judge: completeness, contextual accuracy (faithfulness to retrieved provisions), hallucination-free, and legal comprehension, and report an overall score. Because it evaluates the deployed pipeline rather than models in isolation, the benchmark directly measures the quantity we care about and lets us vary the embedder and generator independently (Section 5).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">LLM judge</head><p>Our headline QA metric is produced by an LLM judge. Using judge from the same family as responder LLM creates a risk for self-preference bias: LLM evaluators tend to favor their own family <ref type="bibr" target="#b14">(Panickssery et al., 2024;</ref><ref type="bibr" target="#b15">Zheng et al., 2023)</ref> potentially inflating the shared-family generator's score. We therefore pick a capable LLM as judge which is from a completely different family than evaluated LLMs (Muse Spark 1.1).</p><p>We compare the chosen independent judge against human ratings. On a set of 52 questions scored on a 1-10 scale by domain experts, our judge attains Spearman ρ=0.7032 and a mean absolute error of 1.29 points against the expert scores. In the cloud regime any model is admissible in principle, so selection reduces to maximizing quality subject to the cost ceiling.</p><p>Embedder.</p><p>Table 1 reports retrieval quality for fourteen embedders. The proprietary gemini-embedding-001 is best on our indomain benchmark (0.961 top-5) and on MTEB (0.906 nDCG@5), with comfortable margins. As cloud embedding costs are a small fraction of total cost, we deploy it for the cloud service. Generator. We pre-filter LLM candidates by three criteria: (i) sufficient general Uzbek ability, using a public Uzbek leaderboard (UzLib; full table in Appendix A); (ii) sufficient general capability, using public aggregate signals (e.g., arena rankings and MMLU-Pro); and (iii) price below our per-token ceiling.<ref type="foot" target="#foot_1">foot_1</ref> </p><p>This excludes the most expensive frontier APIs (e.g., the Claude, Gemini-Pro, and GPT-Pro tiers) despite their strong general scores. Among the in-budget candidates we then rank by end-to-end quality on our QA benchmark (Table <ref type="table" target="#tab_1">2</ref>). gemini-3-flash is the strongest in-budget generator (0.850 overall); the more expensive reference models we evaluate for context (e.g., claude-sonnet-4-6, gpt-5.4) do not surpass it on this task. We therefore deploy gemini-embedding-001 + gemini-3-flash for the cloud service.</p><p>Cost and quality together. The cost ceiling is not a quality sacrifice. Plotting per-model inference cost against QA quality (Appendix B, Figure <ref type="figure" target="#fig_1">1</ref>), gemini-3-flash sits at the qualitymaximizing vertex of the cost-quality Pareto frontier and strictly dominates every frontier API: it is 2.1×, 4.0×, and 6.6× cheaper than grok-4.3, gpt-5.4, and claude-sonnet-4-6 respectively, while scoring higher than all three. For this task, "rent the flash tier, not the frontier" is the costquality-optimal choice, not a budget compromise.</p><p>Production corroboration. The deployed cloud stack serves ≈30k questions per month. Over 479 in-product votes, 78% were positive (375/479), corroborating the offline QA ranking that selected this stack. The on-premises deployments surface no such telemetry by design: the same data sovereignty that motivates them withholds the feedback signal the cloud service relies on, a tradeoff we revisit in §6.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">On-Premises Deployment: Sovereignty, Open Weights, and Latency</head><p>The on-premises regime removes API models entirely. Selection becomes: among open-weight models that fit the client's hardware, maximize quality subject to a latency budget. We address the retriever and generator in turn, and then explain why we did not fine-tune the generator.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Closing the retriever gap by fine-tuning (UTE-1)</head><p>Table <ref type="table" target="#tab_0">1</ref> shows that the best open embedder out of the box (arctic-embed-l-v2.0) trails the proprietary leader by a meaningful margin on our in-domain benchmark (0.876 vs. 0.961 top-5).</p><p>Given the asymmetry argued in Section 2, we judged this gap worth closing, and embedders are cheap to adapt relative to LLMs. We fine-tuned arctic-embed-l-v2.0 into UTE-1 from two data sources: (i) ≈10k noisy synthetic translations of community QA data, following a recipe of Navasardyan et al. (2026) for adapting embedders to low-resource languages with deliberately imperfect supervision; and (ii) ≈7k question-chunk pairs mined from positively-rated production interactions of the cloud service, providing in-domain legal positives. An ablation isolates the two sources: training on the 10k synthetic pairs alone already yields a strong open embedder (in-domain top-5 0.90), and adding the 7k production-mined real pairs improves it further to 0.916 -our final UTE-1, which is state-of-the-art among open embedders on both our benchmark and MTEB[UZ] (Table <ref type="table" target="#tab_0">1</ref>), +0.040 top-5 over its base and closing roughly half the in-domain gap to the proprietary leader. This is the empirical core of our "invest in the retriever" thesis: a cheap fine-tune with synthetic data plus a little real in-domain signal recovers roughly half of the retrieval quality that separates open from proprietary.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Choosing the generator: quality, then latency</head><p>Among open generators (Table <ref type="table" target="#tab_1">2</ref>), gemma-4-31b-it is the strongest open model overall and qwen3.6-35b-a3b the second (0.724 vs. 0.671 with the UTE-1 retriever). We nonetheless deploy the Qwen model, because the on-premises objective is quality subject to a latency budget, and the two models sit at very different points on the compute frontier: gemma-4-31b is a dense model that activates all 31B parameters per token, whereas qwen3.6-35b-a3b is a mixture-of-experts model <ref type="bibr" target="#b3">(Fedus et al., 2022)</ref> that activates only ≈3B parameters per token.</p><p>We profiled the top 2 open candidates on a singletenant H200 hardware over the 504-query benchmark (Table <ref type="table">3</ref>). Both models are inferences using same vLLM ( <ref type="bibr" target="#b7">(Kwon et al., 2023)</ref>) setup paired with their official MTP speculative decoding drafter models. Results show, that the 3B-active Qwen model produces both the first token (TTFT p50) as well as the full response (Total p50) faster than dense Gemma while producing more reasoning tokens.</p><p>This matters when serving on-premises as the 3B-active model sustains higher throughput and more concurrent users at lower cost than the 31B-dense one -a large efficiency gain for a modest quality concession. We therefore deploy qwen3.6-35b-a3b on-premises.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Why we did not fine-tune the generator (a negative result)</head><p>A natural next step is to fine-tune the open generator on Uzbek legal QA. Under our resource constraints the only feasible method is QLoRA <ref type="bibr" target="#b2">(Dettmers et al., 2023;</ref><ref type="bibr" target="#b5">Hu et al., 2022)</ref>. We attempted to QLoRA-fine-tune an open MoE model (gemma-4-26b-a4b) on 8 AMD GPUs, and abandoned the effort for reasons we think are instructive.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>It is impractical.</head><p>Faithful RAG training requires conditioning on the retrieved context, but our contexts run to 55-90k tokens ( §2). The obstacle is not a hard capacity wall-one can always trade batch size, sequence packing, or checkpointing for memory-but economics: every training and evaluation step processes these very long sequences, turning each experiment into a slow, expensive run and the hyperparameter search into a low-throughput loop we could not justify. The tempting shortcut-dropping the context to shorten inputs-trains the model to answer legal questions without retrieved provisions, exactly the behavior that causes hallucination in deployment, so it is not an acceptable fix.</p><p>It is also unnecessary. Even if we could train it, what would it teach? (i) Better Uzbek: plausibly out of reach for a light QLoRA adapter and, more importantly, a depreciating investment, since base multilingual LLMs improve release over release. (ii) The content of the law: this would require continual pretraining, not a small adapter-and laws are amended, so any weights-baked legal knowledge is stale on arrival. The correct abstraction for changing law is retrieval, not memorization. This is the second half of our thesis: the generator's gap is better addressed by renting or swapping a stronger model than by fine-tuning, whereas the retriever's gap is worth closing once and reusing. As multilingual base models keep improving release over release, the case for adapter-tuning a generator for this task only weakens further.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4">Reducing latency further</head><p>Since latency is the binding on-premises constraint, it is where we spend additional effort. Both candi-date open families natively support multi-token prediction (MTP), a self-speculative scheme in which auxiliary heads propose future tokens the model verifies in parallel <ref type="bibr" target="#b8">(Leviathan et al., 2023;</ref><ref type="bibr" target="#b1">Chen et al., 2023)</ref>. We serve qwen3.6-35b-a3b with its MTP head drafting two tokens per step, a further ≈1.2× decode speedup at no quality changestacking with the active-parameter advantage.</p><p>6 Discussion: Lessons Learned In low-resource RAG, the retriever is the higherleverage investment. The open/proprietary gap was smaller for retrieval than generation and far cheaper to close-a modest embedder fine-tune ( §5.1) recovered roughly half of it, while generator fine-tuning was costly and of dubious value ( §5.3)so on a limited budget, spend it on the embedder first.</p><p>Build domain evaluation before choosing models, and validate the judge. General leaderboards did not predict in-domain legal quality, and our entire selection rests on an automated judge. Spending first on a small, expert-grounded benchmark and a human-validated judge protocol (Section 3.3) was the precondition for every subsequent decision.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Digraphia is a concrete hazard general benchmarks miss.</head><p>Uzbek is written in both Latin and Cyrillic, and our deployment surfaced script switching (e.g. a Cyrillic question drawing a Latin answer, or one answer mixing scripts) driven by Latin-skewed pretraining and a mixed-script corpus whose retrieved context can span both scripts (23 benchmark items).</p><p>The impact is more severe in citations. Script switching inside a law title or article heading can break or misdirect a citation. This affects 5.08% of law citations pre-normalization. Given that citation of the relevant legal articles is a critical component of the product, we post-process results with a deterministic rule-based Latin↔Cyrillic transliteration applied to Uzbek spans only (Russian text which also uses Cyrillic script is untouched). The postprocessing is content-preserving and resolves all such observed cases fixing broken citations.</p><p>Sovereignty is a first-class constraint-and it costs observability. For legal and public-sector clients, "open weights, on-premises" is a requirement, not a preference, and it is what made the open-model and latency work necessary. It also withholds telemetry: the cloud service gives an online signal ( §4) that agrees with the offline ranking, but on-premises deployments return none-the data that cannot leave cannot be measured-raising the stakes on getting offline evaluation right before shipping.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Conclusion</head><p>We described a production Uzbek legal RAG assistant deployed across cloud and on-premises regimes, where two benchmarks and a validated judge drove principled model selection under cost, sovereignty, and latency constraints. The transferable lesson: in low-resource legal RAG, invest in the retriever (fine-tune once, reuse) and rent or swap the generator rather than fine-tune it.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>Our study covers a single language (Uzbek), a single domain (statutory law), and a single jurisdiction; the specific model rankings will not transfer, though we believe the decision procedure and the retriever-first lesson are more general. The benchmarks are modest in size (178 retrieval queries; 504 QA items) and the judge-validation set is small (52 items); we therefore avoid over-interpreting small score differences and will release the data so others can extend it. Each item was annotated by a single domain expert, so we cannot report inter-annotator agreement; we mitigate this by using qualified legal professionals and by cross-validating the automated judge against both human scores and a family-independent judge ( §3.3), but the lack of multiply-annotated items is a genuine limitation. Our headline quality metric is produced by an LLM judge; although we chose an independent judge and validated it against humans, potential bias (e.g., shared pretraining data or stylistic preferences not captured by our held-out set) cannot be ruled out, and the human study itself is limited in scale. The negative QLoRA result is specific to our hardware, our context lengths, and the methods we could afford; it shows that this path was not worth the cost of iteration for us, not that generator fine-tuning is infeasible in general. Model identifiers refer to versions current at the time of writing; given the pace of releases, absolute numbers will date quickly, and several reported latency, cost, and judge-correlation figures are deployment-specific and should be read as characterizing our setting rather than as universal constants.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A UzLib Leaderboard (Candidate Pre-Filtering)</head><p>We use the public UzLib leaderboard of general Uzbek language ability as the first of three prefilters on LLM candidates (Section 4). UzLib measures generic language ability rather than grounded legal QA, so we treat it only as a coarse admissibility filter, not as a selection metric; final selection uses our end-to-end QA benchmark (Table <ref type="table" target="#tab_1">2</ref>). The full leaderboard, abbreviated to the entries relevant to our candidate set, is reproduced from the public source; we omit it here for space and will include it in the camera-ready appendix.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Cost-Quality Analysis</head><p>This appendix expands the cost-quality result summarized in Section 4. For each generator we measured the cost of answering the full 504-query QA benchmark through each provider's standard (nonbatch) API (Table <ref type="table" target="#tab_2">4</ref>); standard pricing is what production incurs. We use inference cost as the deployment-relevant axis. The cost of the LLM judge is a separate, roughly constant evaluation overhead (≈$22 per model, since the same judge scores every model's 504 answers) and is excluded from the deployment comparison. For the cloud regime, gemini-3-flash is the quality-maximizing vertex of the frontier and strictly dominates all three frontier APIs: each costs more and scores lower (grok-4.3 2.1×, gpt-5.4 4.0×, claude-sonnet-4-6 6.6× the cost). This is the empirical backbone of "rent the flash tier, not the frontier."</p><p>For the on-premises regime, this cost axis does not carry over. Per-token hosted pricing reflects  cloud economics; on owned hardware the binding cost is serving throughput, governed by active parameters ( §5.2)-which is why the deployed on-premises model (qwen3.6-35b-a3b, 3B active) differs from the hosted-API cost-quality pick among open models (gemma-4-31b). The figure is a cloud-regime tool; the same "hosted metrics mislead on-prem" caveat from latency ( §5.2) applies to cost.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Reproducibility Details</head><p>Production pipeline. Chunks are segmented at provision granularity and prepended with their hierarchical headings (code/chapter/article) to preserve context; oversized statutory tables are indexed as multiple chunks but re-expanded in full whenever any chunk is retrieved. Retrieval is hybrid (dense + lexical), preceded by question normalization and, where needed, translation; answers are postprocessed to normalize script (Latin/Cyrillic) to match the question ( §6). Training and evaluation sets are de-duplicated with both semantic and fuzzy lexical matching.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>2</head><figDesc>312 questions are in Uzbek with Latin script, 91 are in Cyrillic Uzbek, and 101 are in Russian 4 Cloud Deployment: Quality Within a Cost Ceiling</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 1</head><label>1</label><figDesc>plots inference cost (log scale) against overall QA score (gemini-001 retriever, for a common comparison). The Pareto frontier runs through gemma-4-26b-a4b, gemma-4-31b, gemini-3.1-flash-lite, and gemini-3-flash. Two readings matter.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Cost-quality landscape (Appendix B). Topright is better. gemini-3-flash achieves highest quality on the Pareto frontier. Among open models, the on-premises pick (qwen3.6-35b-a3b) is chosen on serving throughput, not this hosted-API cost axis ( §5.2).</figDesc><graphic coords="8,322.51,242.87,185.53,116.05" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Embedder retrieval quality on our in-domain legal benchmark (top-5 accuracy over 178 queries, §3.1) and the Uzbek MTEB subset (nDCG@5 over 127 queries / 1,263 candidates), sorted by the in-domain metric. Bold = best overall; underline = best open-weight. * Base model for UTE-1: fine-tuning lifts in-domain top-5 from 0.876 to 0.916 (+0.040) and MTEB from 0.850 to 0.863, closing roughly half of the remaining gap to the proprietary leader.</figDesc><table><row><cell></cell><cell>Embedder</cell><cell></cell><cell></cell><cell cols="4">Open Retr. Top-5 MTEB nDCG@5</cell><cell>Avg</cell></row><row><cell>1</cell><cell cols="3">gemini-embedding-001 (3072d)</cell><cell>-</cell><cell>0.961</cell><cell>0.906</cell><cell></cell><cell>0.934</cell></row><row><cell>2</cell><cell cols="3">gemini-embedding-2 (3072d)</cell><cell>-</cell><cell>0.938</cell><cell>0.900</cell><cell></cell><cell>0.919</cell></row><row><cell>3</cell><cell>UTE-1 (ours)</cell><cell></cell><cell></cell><cell>✓</cell><cell>0.916</cell><cell>0.863</cell><cell></cell><cell>0.889</cell></row><row><cell>4 5</cell><cell cols="3">Qwen3-Embedding-4B arctic-embed-l-v2.0  *</cell><cell>✓ ✓</cell><cell>0.893 0.876</cell><cell>0.795 0.850</cell><cell></cell><cell>0.844 0.863</cell></row><row><cell>6</cell><cell cols="3">multilingual-e5-large</cell><cell>✓</cell><cell>0.832</cell><cell>0.763</cell><cell></cell><cell>0.797</cell></row><row><cell>7</cell><cell cols="3">multilingual-e5-large-inst.</cell><cell>✓</cell><cell>0.815</cell><cell>0.811</cell><cell></cell><cell>0.813</cell></row><row><cell>8</cell><cell cols="3">jina-embeddings-v5-small</cell><cell>✓</cell><cell>0.803</cell><cell>0.777</cell><cell></cell><cell>0.790</cell></row><row><cell>9</cell><cell cols="3">multilingual-e5-base</cell><cell>✓</cell><cell>0.753</cell><cell>0.718</cell><cell></cell><cell>0.735</cell></row><row><cell cols="4">10 Qwen3-Embedding-0.6B</cell><cell>✓</cell><cell>0.685</cell><cell>0.743</cell><cell></cell><cell>0.714</cell></row><row><cell cols="4">11 harrier-oss-v1-0.6b</cell><cell>✓</cell><cell>0.635</cell><cell>0.758</cell><cell></cell><cell>0.696</cell></row><row><cell cols="4">12 harrier-oss-v1-270m</cell><cell>✓</cell><cell>0.612</cell><cell>0.756</cell><cell></cell><cell>0.684</cell></row><row><cell cols="4">13 geevec-embeddings-1.0-lite</cell><cell>✓</cell><cell>0.528</cell><cell>0.506</cell><cell></cell><cell>0.517</cell></row><row><cell cols="4">14 embeddinggemma-300m</cell><cell>✓</cell><cell>0.489</cell><cell>0.695</cell><cell></cell><cell>0.592</cell></row><row><cell>Generator</cell><cell></cell><cell>Open</cell><cell>Retriever</cell><cell cols="5">Overall Compl. Ctx. Acc. Halluc.-Free Legal Compr.</cell></row><row><cell cols="2">gemini-3-flash •</cell><cell>-</cell><cell>gemini-001</cell><cell>0.850</cell><cell>0.831</cell><cell>0.889</cell><cell>0.772</cell><cell>0.907</cell></row><row><cell cols="2">claude-sonnet-4-6 •</cell><cell>-</cell><cell>gemini-001</cell><cell>0.839</cell><cell>0.758</cell><cell>0.875</cell><cell>0.869</cell><cell>0.853</cell></row><row><cell cols="3">gemini-3.1-flash-lite • -</cell><cell>gemini-001</cell><cell>0.817</cell><cell>0.653</cell><cell>0.885</cell><cell>0.911</cell><cell>0.821</cell></row><row><cell>gpt-5.4 •</cell><cell></cell><cell>-</cell><cell>gemini-001</cell><cell>0.809</cell><cell>0.659</cell><cell>0.815</cell><cell>0.990</cell><cell>0.772</cell></row><row><cell cols="2">gemma-4-31b-it ⋆ gemma-4-31b-it ⋆ qwen3.6-35b-a3b ⋆ qwen3.6-35b-a3b ⋆ gemma-4-26b-a4b-it ⋆ grok-4.3 •</cell><cell>✓ ✓ ✓ ✓ ✓ -</cell><cell>gemini-001 UTE-1 gemini-001 UTE-1 gemini-001 gemini-001</cell><cell>0.803 0.724 0.721 0.671 0.665 0.593</cell><cell>0.679 0.534 0.661 0.563 0.520 0.333</cell><cell>0.849 0.788 0.774 0.728 0.687 0.635</cell><cell>0.899 0.879 0.687 0.710 0.810 0.929</cell><cell>0.786 0.694 0.762 0.681 0.643 0.476</cell></row><row><cell cols="2">gemma-4-26b-a4b-it ⋆</cell><cell>✓</cell><cell>UTE-1</cell><cell>0.570</cell><cell>0.397</cell><cell>0.589</cell><cell>0.784</cell><cell>0.510</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>End-to-end QA quality ( §3.2), scored on all 504 items by the third-family judge meta/muse-spark-1.1: no Meta model appears in the candidate set or deployed pipeline. Rows are ordered by Muse overall score.• in-budget cloud candidate; • frontier API shown as a reference point but excluded by the cost ceiling; ⋆ open-weight, on-premises candidate. The deployed stacks are gemini-3-flash+gemini-001 (cloud) and qwen3.6-35b-a3b+UTE-1 (on-premises, see §5).</figDesc><table><row><cell>Model</cell><cell>TTFT p50</cell><cell>Total p50</cell><cell>Decode tok/s</cell><cell>Out tok p50</cell></row><row><cell cols="3">qwen3.6-35b-a3b 2.4 s 29.7 s</cell><cell>171</cell><cell>4944</cell></row><row><cell>gemma-4-31b</cell><cell cols="2">14.7 s 63.9 s</cell><cell>18</cell><cell>736</cell></row><row><cell cols="5">Table 3: Latency of the top two open candidates over</cell></row><row><cell cols="5">the 504-query benchmark, measured on a single-tenant</cell></row><row><cell cols="5">H200 hardware. MoE Qwen model is favored by all</cell></row><row><cell cols="5">3 latency measures while producing more reasoning</cell></row><row><cell>tokens.</cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>Overall QA score with the gemini-001 retriever, scored on all 504 queries by the third-family judge meta/muse-spark-1.1, and generatorinference cost at each provider's standard list rate.</figDesc><table><row><cell>Generator</cell><cell cols="2">QA Inf. cost ($)</cell></row><row><cell>gemini-3-flash •</cell><cell>0.850</cell><cell>21.72</cell></row><row><cell>claude-sonnet-4-6 •</cell><cell>0.839</cell><cell>142.63</cell></row><row><cell cols="2">gemini-3.1-flash-lite • 0.817</cell><cell>11.24</cell></row><row><cell>gpt-5.4 •</cell><cell>0.809</cell><cell>87.02</cell></row><row><cell>gemma-4-31b-it ⋆</cell><cell>0.803</cell><cell>4.36</cell></row><row><cell>qwen3.6-35b-a3b ⋆</cell><cell>0.721</cell><cell>8.48</cell></row><row><cell>gemma-4-26b-a4b-it ⋆</cell><cell>0.665</cell><cell>2.37</cell></row><row><cell>grok-4.3 •</cell><cell>0.593</cell><cell>46.05</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>All questions are in Uzbek with Latin script.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_1"><p>Our ceiling is $3 per million input tokens and $15 per million output tokens-a business decision balancing answer quality against competitive end-user pricing and local purchasing power. Because retrieved legal context runs to 55-90k tokens per query ( §2), per-query cost is dominated by input tokens, so the input-token price is the binding figure; the answer itself is a small fraction.</p></note>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head>Acknowledgements</head><p>The authors would like to express their gratitude to the BalcomSoft and Tuzuk.AI teams, with special thanks to <rs type="person">Avazbek Nuriddinov</rs> and <rs type="person">Askar Djumanov</rs> for their invaluable support. This work was made possible through their generous provision of data, domain expertise, and high-quality annotations.</p></div>
+			</div>			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Ethical Considerations</head><p>The system answers legal questions but is an information-retrieval aid, not a substitute for qualified legal counsel; deployed interfaces present answers with citations to source provisions and with disclaimers to that effect, and we caution against using outputs as definitive legal advice. Hallucination is an acute risk in this domain, which is precisely why we (i) ground answers in retrieved statute, (ii) measure a dedicated hallucination-free dimension, and (iii) chose RAG over weights-baked legal knowledge so that answers track the current law. The on-premises offering exists to honor data-sovereignty and confidentiality requirements of legal and public-sector clients, keeping sensitive documents on client infrastructure. Production interaction data used to build training sets (Section 5.1) was limited to positively-rated exchanges and handled under the product's terms of service; we use it in aggregate to mine question-provision relevance, not to expose individual users. Expert annotators contributing reference answers and human judgments were compensated domain professionals. Because the legal corpus and the assistant operate in a specific national context, deployment elsewhere would require re-grounding in the relevant law.</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Abdur-Rahman</forename><surname>Butler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Umar</forename><surname>Butler</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2603.01710</idno>
+		<title level="m">Legal rag bench: An end-to-end benchmark for legal rag</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<author>
+			<persName><forename type="first">Charlie</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Borgeaud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Irving</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jean-Baptiste</forename><surname>Lespiau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laurent</forename><surname>Sifre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Jumper</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2302.01318</idno>
+		<title level="m">Accelerating large language model decoding with speculative sampling</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">QLoRA: Efficient finetuning of quantized LLMs</title>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Dettmers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Artidoro</forename><surname>Pagnoni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ari</forename><surname>Holtzman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Switch transformers: Scaling to trillion parameter models with simple and efficient sparsity</title>
+		<author>
+			<persName><forename type="first">William</forename><surname>Fedus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Barret</forename><surname>Zoph</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">23</biblScope>
+			<biblScope unit="issue">120</biblScope>
+			<biblScope unit="page" from="1" to="39" />
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yunfan</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yun</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyu</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kangxiang</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinliu</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxi</forename><surname>Bi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiawei</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haofen</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2312.10997</idno>
+		<title level="m">Retrieval-augmented generation for large language models: A survey</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelong</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Dense passage retrieval for opendomain question answering</title>
+		<author>
+			<persName><forename type="first">Vladimir</forename><surname>Karpukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Barlas</forename><surname>Oguz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sewon</forename><surname>Min</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ledell</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Edunov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danqi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen-Tau</forename><surname>Yih</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</title>
+		<meeting>the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="6769" to="6781" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Efficient memory management for large language model serving with pagedattention</title>
+		<author>
+			<persName><forename type="first">Woosuk</forename><surname>Kwon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><forename type="middle">Hao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2309.06180</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">Preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Fast inference from transformers via speculative decoding</title>
+		<author>
+			<persName><forename type="first">Yaniv</forename><surname>Leviathan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matan</forename><surname>Kalman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yossi</forename><surname>Matias</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th International Conference on Machine Learning (ICML)</title>
+		<meeting>the 40th International Conference on Machine Learning (ICML)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="19274" to="19286" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Retrieval-augmented generation for knowledgeintensive NLP tasks</title>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ethan</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aleksandra</forename><surname>Piktus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabio</forename><surname>Petroni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladimir</forename><surname>Karpukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Naman</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heinrich</forename><surname>Küttler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen-Tau</forename><surname>Yih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Rocktäschel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Riedel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Douwe</forename><surname>Kiela</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Sdd-lawllm: Advancing intelligent legal systems through synthetic data-driven fine-tuning of large language models</title>
+		<author>
+			<persName><forename type="first">Hanjie</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhang</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhengdong</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haixiang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Yu</surname></persName>
+		</author>
+		<idno type="DOI">10.3390/electronics14040742</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Electronics</title>
+		<imprint>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page">742</biblScope>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">MTEB: Massive text embedding benchmark</title>
+		<author>
+			<persName><forename type="first">Niklas</forename><surname>Muennighoff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nouamane</forename><surname>Tazi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 17th Conference of the European Chapter of the Association for Computational Linguistics (EACL)</title>
+		<meeting>the 17th Conference of the European Chapter of the Association for Computational Linguistics (EACL)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="2014" to="2037" />
+		</imprint>
+	</monogr>
+	<note>Loïc Magne, and Nils Reimers</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Less is more: Adapting text embeddings for low-resource languages with small scale noisy synthetic data</title>
+		<author>
+			<persName><forename type="first">Spartak</forename><surname>Zaruhi Navasardyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bagratuni</forename><surname>Bughdaryan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hrant</forename><surname>Minasyan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Davtyan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Workshop on Low-Resource Language Models</title>
+		<meeting>the Workshop on Low-Resource Language Models</meeting>
+		<imprint>
+			<publisher>LoResLM</publisher>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note>EACL 2026</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Asvri-legal: Fine-tuning llms with retrieval augmented generation for enhanced legal regulation</title>
+		<idno type="arXiv">arXiv:2511.03563</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+		<respStmt>
+			<orgName>One Octadion</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">LLM evaluators recognize and favor their own generations</title>
+		<author>
+			<persName><forename type="first">Arjun</forename><surname>Panickssery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Samuel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shi</forename><surname>Bowman</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Feng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Judging LLM-as-a-judge with MT-bench and chatbot arena</title>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Lin</forename><surname>Chiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhanghao</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yonghao</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zi</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dacheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><forename type="middle">P</forename><surname>Xing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -177,6 +177,85 @@ class PreviousPipelineTests(unittest.TestCase):
 		search.assert_not_called()
 		self.assertEqual(save_similarity.call_count, 2)
 
+	def test_main_regenerates_saved_query_for_a_different_question(self):
+		args = Namespace(
+			batch_size=1,
+			checkpoint=Path("snap"),
+			quantization="none",
+			questions=Path("questions.jsonl"),
+			papers=Path("papers.jsonl"),
+			ranking_top_k=1,
+			generation_top_k=1,
+			skip_search=False,
+			skip_query_transform=True,
+			transformed_queries=Path("saved_queries.jsonl"),
+			model_name="query-model",
+			max_new_tokens=16,
+			temperature=0.0,
+			max_model_len=None,
+			max_num_seqs=None,
+			gpu_memory_utilization=None,
+			arxiv_max_results=10,
+		)
+		model = Mock(embedding_dim=2, checkpoint_epoch=1)
+		model_class = Mock()
+		model_class.from_checkpoint.return_value = model
+		model_module = ModuleType("src.model")
+		model_module.AcademicEmbeddingModel = model_class
+		search_stop = RuntimeError("stop after search call")
+
+		with (
+			patch.object(test_previous, "parse_args", return_value=args),
+			patch.object(
+				test_previous,
+				"load_queries_from_jsonl",
+				return_value=["current question"],
+			),
+			patch.object(
+				test_previous,
+				"load_transformed_queries_from_jsonl",
+				return_value=[
+					{
+						"question": "stale question",
+						"question_index": 1,
+						"transformed_query": "stale query",
+					}
+				],
+			),
+			patch.object(
+				test_previous,
+				"transform_queries_with_llm",
+				return_value="fresh query",
+			) as transform_query,
+			patch.object(test_previous, "save_transformed_query") as save_query,
+			patch.object(
+				test_previous,
+				"build_and_save_default_arxiv_results",
+				side_effect=search_stop,
+			) as search,
+			patch.dict(sys.modules, {"src.model": model_module}),
+		):
+			with self.assertRaisesRegex(RuntimeError, "stop after search call"):
+				test_previous.main()
+
+		transform_query.assert_called_once_with(
+			"current question",
+			model_name="query-model",
+			max_new_tokens=16,
+			temperature=0.0,
+			max_model_len=None,
+			max_num_seqs=None,
+			gpu_memory_utilization=None,
+		)
+		save_query.assert_called_once_with(
+			Path("saved_queries.jsonl"),
+			"current question",
+			1,
+			"fresh query",
+		)
+		search.assert_called_once()
+		self.assertEqual(search.call_args.kwargs["transformed_query"], "fresh query")
+
 	def test_loads_saved_results_for_the_requested_question(self):
 		papers = [
 			{

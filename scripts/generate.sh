@@ -81,7 +81,7 @@ log_file="logs/generate/$(date +'%Y-%m-%d %H:%M:%S').log"
 PYTHONUNBUFFERED=1 uv run "${python_module}.py" \
 	--model-name "Qwen/Qwen3-4B-AWQ" \
 	--max-num-seqs 8 \
-	--max-model-len 8192 \
+	--max-model-len 20000 \
 	--gpu-memory-utilization 0.7 \
 	--grobid-batch-size 8 \
 	--grobid-retries 10 \
@@ -90,11 +90,11 @@ PYTHONUNBUFFERED=1 uv run "${python_module}.py" \
 	--generation-top-k 10 \
 	--arxiv-max-results 500 \
 	--batch-size 10 \
-	--generation-output "generate_result/${target}_generated_answers.jsonl" \
+	--generation-output "generate_result/${target}_generated_answers_2.jsonl" \
 	--checkpoint "snap/cosine_sim/epoch_2" \
 	--gpu 1 \
+	--resume-output \
 	--skip-query-transform \
-	--skip-search \
 	--verbose \
 	"${python_args[@]}" \
 	> "$log_file" 2>&1

@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import sys
 import unittest
 from argparse import Namespace
@@ -11,6 +13,29 @@ from src.generate_full_text import generate_full_text_batch as batch_pipeline
 
 
 class BatchFullTextRetrievalTests(unittest.TestCase):
+	@patch.object(batch_pipeline, "get_papers_full_text", return_value={"123": "Paper body."})
+	def test_logs_retrieved_corpus_id_for_arxiv_paper(self, _get_papers_full_text):
+		papers = [
+			{
+				"paper": {
+					"id": "https://arxiv.org/abs/2301.00001",
+					"corpusId": 123,
+				}
+			}
+		]
+		splitter = Mock()
+		splitter.split_text.return_value = ["Paper chunk."]
+		output = StringIO()
+
+		with redirect_stdout(output):
+			result = batch_pipeline.fetch_and_chunk_papers(papers, splitter)
+
+		self.assertIn(
+			"Retrieved Semantic Scholar CorpusId:123 for arXiv:2301.00001.",
+			output.getvalue(),
+		)
+		self.assertEqual(result[0]["corpus_id"], 123)
+
 	@patch.object(batch_pipeline, "get_papers_info")
 	@patch.object(batch_pipeline, "get_reference_corpus_ids")
 	def test_retrieves_reference_abstracts_only_for_initial_top_k(
