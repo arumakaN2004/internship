@@ -93,7 +93,7 @@ PYTHONUNBUFFERED=1 uv run "${python_module}.py" \
 	--generation-output "results/${target}_generated_answers.jsonl" \
 	--checkpoint "snap/qwen_cosine_sim/epoch_1" \
 	--quantization 4bit \
-	--gpu 1 \
+	--gpu 0 \
 	--skip-query-transform \
 	--overwrite-output \
 	--verbose \
