@@ -281,8 +281,8 @@ class BatchFullTextPipelineTests(unittest.TestCase):
 			patch.object(batch_pipeline, "load_queries_from_jsonl", return_value=["question"]),
 			patch.object(
 				batch_pipeline,
-				"transform_queries_with_llm",
-				return_value="transformed query",
+				"transform_queries_in_subprocess",
+				return_value=["transformed query"],
 			),
 			patch.object(
 				batch_pipeline,
@@ -307,16 +307,18 @@ class BatchFullTextPipelineTests(unittest.TestCase):
 			),
 			patch.object(
 				batch_pipeline,
-				"generate_response",
-				return_value=Mock(answer="answer"),
-			) as generate,
+				"prepare_generation_chunks",
+				return_value=[{"text": "prepared chunk"}],
+			) as prepare_chunks,
+			patch.object(batch_pipeline, "generate_answers_in_subprocess") as generate,
 			patch.object(batch_pipeline, "save_similarity_results") as save_similarities,
 			patch.dict(sys.modules, {"src.model": model_module}),
 		):
 			batch_pipeline.main()
 
 		rerank.assert_called_once()
-		self.assertEqual(generate.call_args.kwargs["top_k"], args.generation_top_k)
+		self.assertEqual(prepare_chunks.call_args.kwargs["top_k"], args.generation_top_k)
+		generate.assert_called_once()
 		self.assertEqual(
 			save_similarities.call_args.args[0][0]["results"][0]["source_type"],
 			"arxiv",

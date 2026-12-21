@@ -172,7 +172,7 @@ class FullTextReferenceTests(unittest.TestCase):
 			patch.object(generate_full_text, "load_papers", return_value=[saved_paper]),
 			patch.object(
 				generate_full_text,
-				"transform_queries_with_llm",
+				"transform_queries_in_subprocess",
 			) as transform_query,
 			patch.object(
 				generate_full_text,
@@ -206,9 +206,10 @@ class FullTextReferenceTests(unittest.TestCase):
 			),
 			patch.object(
 				generate_full_text,
-				"generate_response",
-				return_value=Mock(answer="answer"),
+				"prepare_generation_chunks",
+				return_value=[{"text": "prepared chunk"}],
 			),
+			patch.object(generate_full_text, "generate_answers_in_subprocess"),
 			patch.object(generate_full_text, "save_similarity_results"),
 			patch.dict(sys.modules, {"src.model": model_module}),
 		):
@@ -260,7 +261,7 @@ class FullTextReferenceTests(unittest.TestCase):
 			),
 			patch.object(
 				generate_full_text,
-				"transform_queries_with_llm",
+				"transform_queries_in_subprocess",
 			) as transform_query,
 			patch.object(
 				generate_full_text,
@@ -321,8 +322,8 @@ class FullTextReferenceTests(unittest.TestCase):
 			),
 			patch.object(
 				generate_full_text,
-				"transform_queries_with_llm",
-				return_value="fresh query",
+				"transform_queries_in_subprocess",
+				return_value=["fresh query"],
 			) as transform_query,
 			patch.object(
 				generate_full_text,
@@ -339,7 +340,7 @@ class FullTextReferenceTests(unittest.TestCase):
 				generate_full_text.main()
 
 		transform_query.assert_called_once_with(
-			"current question",
+			["current question"],
 			model_name="query-model",
 			max_new_tokens=16,
 			temperature=0.0,
@@ -436,8 +437,8 @@ class FullTextReferenceTests(unittest.TestCase):
 			patch.object(generate_full_text, "load_queries_from_jsonl", return_value=["question"]),
 			patch.object(
 				generate_full_text,
-				"transform_queries_with_llm",
-				return_value="transformed query",
+				"transform_queries_in_subprocess",
+				return_value=["transformed query"],
 			),
 			patch.object(
 				generate_full_text,
@@ -462,9 +463,10 @@ class FullTextReferenceTests(unittest.TestCase):
 			),
 			patch.object(
 				generate_full_text,
-				"generate_response",
-				return_value=Mock(answer="answer"),
+				"prepare_generation_chunks",
+				return_value=[{"text": "prepared chunk"}],
 			),
+			patch.object(generate_full_text, "generate_answers_in_subprocess"),
 			patch.object(generate_full_text, "save_similarity_results"),
 			patch.dict(sys.modules, {"src.model": model_module}),
 		):

@@ -146,7 +146,7 @@ class PreviousPipelineTests(unittest.TestCase):
 				return_value=["first question", "second question"],
 			),
 			patch.object(test_previous, "load_papers", return_value=saved_papers) as load_papers,
-			patch.object(test_previous, "transform_queries_with_llm") as transform,
+			patch.object(test_previous, "transform_queries_in_subprocess") as transform,
 			patch.object(test_previous, "build_and_save_default_arxiv_results") as search,
 			patch.object(test_previous, "get_abstract", return_value=["a", "b"]),
 			patch.object(
@@ -164,9 +164,10 @@ class PreviousPipelineTests(unittest.TestCase):
 			),
 			patch.object(
 				test_previous,
-				"generate_response",
-				return_value=Mock(answer="answer"),
+				"prepare_generation_chunks",
+				return_value=[{"text": "prepared chunk"}],
 			),
+			patch.object(test_previous, "generate_answers_in_subprocess") as generate,
 			patch.object(test_previous, "save_similarity_results") as save_similarity,
 			patch.dict(sys.modules, {"src.model": model_module}),
 		):
@@ -176,6 +177,7 @@ class PreviousPipelineTests(unittest.TestCase):
 		transform.assert_not_called()
 		search.assert_not_called()
 		self.assertEqual(save_similarity.call_count, 2)
+		generate.assert_called_once()
 
 	def test_main_regenerates_saved_query_for_a_different_question(self):
 		args = Namespace(
@@ -224,8 +226,8 @@ class PreviousPipelineTests(unittest.TestCase):
 			),
 			patch.object(
 				test_previous,
-				"transform_queries_with_llm",
-				return_value="fresh query",
+				"transform_queries_in_subprocess",
+				return_value=["fresh query"],
 			) as transform_query,
 			patch.object(test_previous, "save_transformed_query") as save_query,
 			patch.object(
@@ -239,7 +241,7 @@ class PreviousPipelineTests(unittest.TestCase):
 				test_previous.main()
 
 		transform_query.assert_called_once_with(
-			"current question",
+			["current question"],
 			model_name="query-model",
 			max_new_tokens=16,
 			temperature=0.0,
@@ -302,7 +304,7 @@ class PreviousPipelineTests(unittest.TestCase):
 				"load_queries_from_jsonl",
 				return_value=["first question", "second question"],
 			),
-			patch.object(test_previous, "transform_queries_with_llm") as transform,
+			patch.object(test_previous, "transform_queries_in_subprocess") as transform,
 		):
 			with self.assertRaisesRegex(ValueError, "Exactly one question"):
 				test_previous.main()
@@ -361,8 +363,9 @@ class PreviousPipelineTests(unittest.TestCase):
 			embedding_dim = 3
 
 			@staticmethod
-			def from_checkpoint(checkpoint, quantization):
+			def from_checkpoint(checkpoint, quantization, device):
 				events.append("load_model")
+				self.assertEqual(device, "cpu")
 				return embedding_model
 
 			@staticmethod

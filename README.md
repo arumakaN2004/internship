@@ -67,16 +67,26 @@ uv run python -m src.generate_full_text \
 
 When both skip options are provided, saved search results supply the
 transformed queries.
-The `generate_previous` pipeline reuses one local vLLM model for query
-transformation and answer generation. `--model-name`, `--temperature`,
-`--max-new-tokens`, `--max-model-len`, `--max-num-seqs`, and
-`--gpu-memory-utilization` configure both stages. GPU memory utilization must
-be greater than 0 and at most 1; if omitted, vLLM's default is used.
-Temperature and token-limit defaults are shared with `RAGConfig`.
+The generation pipelines run query transformation, search/ranking/embedding,
+and answer generation as sequential phases. Query transformation runs once in
+a subprocess for all pending questions; that process exits before the embedding
+model is loaded. Search, ranking, and document-body chunk embeddings run on the
+selected GPU, then the embedding model is released before a separate generation
+subprocess loads vLLM and answers all prepared questions. The embedding model
+and LLM therefore use the GPU but are never resident at the same time.
+`--model-name`, `--temperature`, `--max-new-tokens`, `--max-model-len`,
+`--max-num-seqs`, and `--gpu-memory-utilization` configure their respective
+LLM phases. GPU memory utilization must be greater than 0 and at most 1; if
+omitted, vLLM's default is used. Temperature and token-limit defaults are
+shared with `RAGConfig`.
 The `generate_full_text` and `generate_snippets` entry points use the same
 default vLLM model as `RAGConfig`; passing `--model-name` selects the model
 shared by query transformation and answer generation. The full-text pipeline
 also passes its model-length and sampling options to both stages.
+These three generation pipelines load the embedding model on the selected GPU
+for search, ranking, and document-body chunk embedding, then unload it before
+loading vLLM on that GPU for answer generation. Each model is loaded once per
+phase for all pending questions.
 The previous and full-text pipelines process GROBID documents sequentially by
 default; set `--grobid-batch-size N` to submit up to `N` PDFs concurrently,
 independently of the question and embedding `--batch-size`.
@@ -212,6 +222,8 @@ The selected model must be an AWQ-quantized checkpoint; AWQ does not quantize
 an unquantized model during loading.
 If `--quantization` is omitted, no in-flight quantization is requested and
 vLLM's default model-loading behavior is unchanged.
+The project pins Transformers to 4.57.6 alongside vLLM 0.11.0; use `uv sync`
+to keep this AWQ runtime dependency combination consistent.
 Use `--start-chunk N` to begin at the zero-based record index `N` in the input
 JSONL file (for example, `--start-chunk 100` skips the first 100 chunks).
 Existing QA output is still used to skip records that have already been

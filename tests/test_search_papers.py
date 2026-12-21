@@ -86,7 +86,6 @@ class QueryTransformationTests(unittest.TestCase):
 		)
 		self.assertEqual(result, "one two three four five six seven eight nine ten")
 
-
 class ArxivSearchTests(unittest.TestCase):
 	@patch("src.dataloader.search_papers.arxiv.Client")
 	@patch("src.dataloader.search_papers.arxiv.Search")

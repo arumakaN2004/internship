@@ -11,7 +11,7 @@ case "${1:-}" in
 		python_module="src/generate_snippets"
 		;;
 	*)
-		echo "Usage: ${BASH_SOURCE[0]} {previous|full_text|snippets} [--gpu GPU_ID] [python arguments...]" >&2
+		echo "Usage: ${BASH_SOURCE[0]} {previous|full_text|snippets} [--gpu GPU_ID] [--quantization none|8bit|4bit] [python arguments...]" >&2
 		exit 2
 esac
 
@@ -89,12 +89,13 @@ PYTHONUNBUFFERED=1 uv run "${python_module}.py" \
 	--ranking-top-k 100 \
 	--generation-top-k 10 \
 	--arxiv-max-results 500 \
-	--batch-size 10 \
+	--batch-size 50 \
 	--generation-output "results/${target}_generated_answers.jsonl" \
 	--checkpoint "snap/qwen_cosine_sim/epoch_1" \
+	--quantization 4bit \
 	--gpu 1 \
-	--resume-output \
 	--skip-query-transform \
+	--overwrite-output \
 	--verbose \
 	"${python_args[@]}" \
 	> "$log_file" 2>&1

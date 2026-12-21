@@ -14,9 +14,9 @@ if not __package__:
 	sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 if __package__:
-	from .gpu import configure_gpu_argument
+	from .gpu import clear_cuda_cache, configure_gpu_argument, describe_device
 else:
-	from gpu import configure_gpu_argument
+	from gpu import clear_cuda_cache, configure_gpu_argument, describe_device
 
 if __package__:
 	from .abstract_search import (
@@ -26,10 +26,14 @@ if __package__:
 	)
 	from .RAG_generator import (
 		RAGConfig,
-		generate_response,
 		get_pending_question_indices,
 		load_completed_questions,
+		prepare_generation_chunks,
 		prepare_generation_output,
+	)
+	from .generation_workers import (
+		generate_answers_in_subprocess,
+		transform_queries_in_subprocess,
 	)
 	from .dataloader.search_papers import (
 		_arxiv_id_from_entry,
@@ -38,7 +42,6 @@ if __package__:
 		load_queries_from_jsonl,
 		load_transformed_queries_from_jsonl,
 		resolve_start_question_index,
-		transform_queries_with_llm,
 	)
 	from .dataloader.get_from_S2 import (
 		get_papers_full_text,
@@ -55,10 +58,14 @@ else:
 	)
 	from RAG_generator import (
 		RAGConfig,
-		generate_response,
 		get_pending_question_indices,
 		load_completed_questions,
+		prepare_generation_chunks,
 		prepare_generation_output,
+	)
+	from generation_workers import (
+		generate_answers_in_subprocess,
+		transform_queries_in_subprocess,
 	)
 	from dataloader.search_papers import (
 		_arxiv_id_from_entry,
@@ -67,7 +74,6 @@ else:
 		load_queries_from_jsonl,
 		load_transformed_queries_from_jsonl,
 		resolve_start_question_index,
-		transform_queries_with_llm,
 	)
 	from dataloader.get_from_S2 import (
 		get_papers_full_text,
@@ -713,6 +719,7 @@ def embed_and_save(
 
 def main() -> None:
 	args = parse_args()
+	print(f"[INFO] LLM device: {describe_device()}", flush=True)
 	if args.batch_size < 1:
 		raise ValueError("--batch-size must be at least 1.")
 	ranking_top_k = getattr(args, "ranking_top_k", getattr(args, "top_k", 5))
@@ -765,13 +772,85 @@ def main() -> None:
 	else:
 		from model import AcademicEmbeddingModel
 
+	skip_query_transform = getattr(args, "skip_query_transform", False)
+	transformed_queries_path = getattr(
+		args,
+		"transformed_queries",
+		Path(__file__).resolve().parents[1]
+		/ "data"
+		/ "transformed_queries.jsonl",
+	)
+	transformed_queries_by_index: dict[int, dict] = {}
+	reused_query_indices: set[int] = set()
+	if skip_query_transform:
+		for saved_query in load_transformed_queries_from_jsonl(
+			transformed_queries_path
+		):
+			transformed_queries_by_index[saved_query["question_index"]] = saved_query
+	query_indices_to_transform = []
+	for index in pending_question_indices:
+		question_index = index + 1
+		saved_query = transformed_queries_by_index.get(question_index)
+		if (
+			skip_query_transform
+			and saved_query is not None
+			and saved_query["question"] == questions[index]
+		):
+			reused_query_indices.add(question_index)
+			continue
+		if skip_query_transform and saved_query is None:
+			print(
+				f"Question {question_index}/{len(questions)}: "
+				"no saved transformed query; transforming."
+			)
+		elif skip_query_transform:
+			print(
+				f"Question {question_index}/{len(questions)}: "
+				"saved transformed query is for a different question; "
+				"regenerating."
+			)
+		else:
+			print(f"Question {question_index}/{len(questions)}: transforming query.")
+		query_indices_to_transform.append(index)
+	if query_indices_to_transform:
+		print("Starting query transformation process.")
+		transformed_queries = transform_queries_in_subprocess(
+			[questions[index] for index in query_indices_to_transform],
+			model_name=args.model_name,
+			max_new_tokens=args.max_new_tokens,
+			temperature=args.temperature,
+			max_model_len=args.max_model_len,
+			max_num_seqs=args.max_num_seqs,
+			gpu_memory_utilization=args.gpu_memory_utilization,
+		)
+		for index, transformed_query in zip(
+			query_indices_to_transform,
+			transformed_queries,
+			strict=True,
+		):
+			question_index = index + 1
+			question = questions[index]
+			save_transformed_query(
+				transformed_queries_path,
+				question,
+				question_index,
+				transformed_query,
+			)
+			transformed_queries_by_index[question_index] = {
+				"question": question,
+				"question_index": question_index,
+				"transformed_query": transformed_query,
+			}
+
 	print(f"Loading embedding checkpoint from {args.checkpoint}.")
 	embedding_model = AcademicEmbeddingModel.from_checkpoint(
 		args.checkpoint,
+		device="cuda",
 		quantization=args.quantization,
 		batch_size=args.batch_size,
 	)
 	print("Embedding checkpoint loaded.")
+	print(f"[INFO] Embedding device: {embedding_model.model.device}")
 	print(f"checkpoint: {args.checkpoint}")
 	print(f"epoch: {getattr(embedding_model, 'checkpoint_epoch', None)}")
 	print(f"embedding_dim: {embedding_model.embedding_dim}")
@@ -779,20 +858,7 @@ def main() -> None:
 	similarity_results = (
 		load_similarity_results(args.similarity_output) if resume_output else []
 	)
-	skip_query_transform = getattr(args, "skip_query_transform", False)
-	transformed_queries_by_index: dict[int, dict] = {}
-	if skip_query_transform:
-		transformed_queries_path = getattr(
-			args,
-			"transformed_queries",
-			Path(__file__).resolve().parents[1]
-			/ "data"
-			/ "transformed_queries.jsonl",
-		)
-		for saved_query in load_transformed_queries_from_jsonl(
-			transformed_queries_path
-		):
-			transformed_queries_by_index[saved_query["question_index"]] = saved_query
+	generation_jobs = []
 	batch_count = (
 		len(pending_question_indices) + args.batch_size - 1
 	) // args.batch_size
@@ -811,57 +877,16 @@ def main() -> None:
 		):
 			question_index = question_index_zero + 1
 			saved_query = transformed_queries_by_index.get(question_index)
-			if (
-				skip_query_transform
-				and saved_query is not None
-				and saved_query["question"] == question
-			):
-				transformed_query = saved_query["transformed_query"]
+			if saved_query is None or saved_query["question"] != question:
+				raise ValueError(
+					f"Missing transformed query for question index {question_index}."
+				)
+			transformed_query = saved_query["transformed_query"]
+			if question_index in reused_query_indices:
 				print(
 					f"Question {question_index}/{len(questions)}: "
 					"loading saved transformed query."
 				)
-			else:
-				if skip_query_transform:
-					if saved_query is None:
-						print(
-							f"Question {question_index}/{len(questions)}: "
-							"no saved transformed query; transforming."
-						)
-					else:
-						print(
-							f"Question {question_index}/{len(questions)}: "
-							"saved transformed query is for a different question; "
-							"regenerating."
-						)
-				else:
-					print(f"Question {question_index}/{len(questions)}: transforming query.")
-				transformed_query = transform_queries_with_llm(
-					question,
-					model_name=args.model_name,
-					max_new_tokens=args.max_new_tokens,
-					temperature=args.temperature,
-					max_model_len=args.max_model_len,
-					max_num_seqs=args.max_num_seqs,
-					gpu_memory_utilization=args.gpu_memory_utilization,
-				)
-				save_transformed_query(
-					getattr(
-						args,
-						"transformed_queries",
-						Path(__file__).resolve().parents[1]
-						/ "data"
-						/ "transformed_queries.jsonl",
-					),
-					question,
-					question_index,
-					transformed_query,
-				)
-				transformed_queries_by_index[question_index] = {
-					"question": question,
-					"question_index": question_index,
-					"transformed_query": transformed_query,
-				}
 			print(f"Question {question_index}/{len(questions)}: searching arXiv.")
 			papers_path = build_and_save_default_arxiv_results(
 				transformed_query=transformed_query,
@@ -979,29 +1004,42 @@ def main() -> None:
 				)
 				overwrite_output = False
 			print(f"Question {question_index}/{len(questions)}: generating answer.")
-			response = generate_response(
+			selected_chunks = prepare_generation_chunks(
 				question,
 				question_documents,
 				embedding_model,
-				config=RAGConfig(
-					model_name=args.model_name,
-					temperature=args.temperature,
-					max_new_tokens=args.max_new_tokens,
-					max_input_tokens=args.max_input_tokens,
-					max_model_len=args.max_model_len,
-					max_num_seqs=args.max_num_seqs,
-					gpu_memory_utilization=args.gpu_memory_utilization,
-				),
 				top_k=generation_top_k,
 				batch_size=args.batch_size,
-				output_path=args.generation_output,
 			)
-			print(f"answer: {response.answer}")
-			print(f"Question {question_index}/{len(questions)}: completed.")
+			generation_jobs.append(
+				{
+					"question": question,
+					"chunks": selected_chunks,
+					"completion_message": (
+						f"Question {question_index}/{len(questions)}: completed."
+					),
+				}
+			)
 
 	print(f"Saving similarity results to {args.similarity_output}.")
 	save_similarity_results(similarity_results, args.similarity_output)
 	print(f"similarity_output: {args.similarity_output}")
+	if generation_jobs:
+		print("Embedding and search process completed; releasing GPU memory.")
+		del embedding_model
+		clear_cuda_cache()
+		print("Starting answer generation process.")
+		generate_answers_in_subprocess(
+			generation_jobs,
+			model_name=args.model_name,
+			temperature=args.temperature,
+			max_new_tokens=args.max_new_tokens,
+			max_input_tokens=args.max_input_tokens,
+			max_model_len=args.max_model_len,
+			max_num_seqs=args.max_num_seqs,
+			gpu_memory_utilization=args.gpu_memory_utilization,
+			output_path=args.generation_output,
+		)
 	print("Pipeline completed.")
 
 

@@ -80,7 +80,10 @@ class PreviousLoopTests(unittest.TestCase):
 		)
 		model.encode_passages.return_value = np.array([[1.0, 0.0]], dtype=np.float32)
 		model_class = Mock()
-		model_class.from_checkpoint.return_value = model
+		stage_events = []
+		model_class.from_checkpoint.side_effect = (
+			lambda *args, **kwargs: stage_events.append("embedding_loaded") or model
+		)
 		model_module = ModuleType("src.model")
 		model_module.AcademicEmbeddingModel = model_class
 		questions = ["original question one", "original question two"]
@@ -98,8 +101,11 @@ class PreviousLoopTests(unittest.TestCase):
 			patch.object(test_previous, "load_queries_from_jsonl", return_value=questions),
 			patch.object(
 				test_previous,
-				"transform_queries_with_llm",
-				side_effect=["query one", "query two"],
+				"transform_queries_in_subprocess",
+				side_effect=lambda *args, **kwargs: (
+					stage_events.append("query_process_complete")
+					or ["query one", "query two"]
+				),
 			) as transform,
 			patch.object(
 				test_previous,
@@ -124,8 +130,23 @@ class PreviousLoopTests(unittest.TestCase):
 			) as get_full_text,
 			patch.object(
 				test_previous,
-				"generate_response",
-				side_effect=[Mock(answer="answer one"), Mock(answer="answer two")],
+				"prepare_generation_chunks",
+				side_effect=lambda *args, **kwargs: stage_events.append(
+					"document_embedding"
+				)
+				or [],
+			) as prepare_chunks,
+			patch.object(
+				test_previous,
+				"clear_cuda_cache",
+				side_effect=lambda: stage_events.append("embedding_unloaded"),
+			),
+			patch.object(
+				test_previous,
+				"generate_answers_in_subprocess",
+				side_effect=lambda *args, **kwargs: stage_events.append(
+					"generation_process_started"
+				),
 			) as generate,
 			patch.object(test_previous, "save_similarity_results") as save_similarities,
 			patch.dict(sys.modules, {"src.model": model_module}),
@@ -137,26 +158,18 @@ class PreviousLoopTests(unittest.TestCase):
 		self.assertIn("Question 2/2: generating answer.", progress_output.getvalue())
 		self.assertIn("Pipeline completed.", progress_output.getvalue())
 		self.assertEqual(search.call_count, 2)
-		self.assertEqual(
-			[call.args[0] for call in transform.call_args_list],
+		transform.assert_called_once_with(
 			questions,
+			model_name="query-model",
+			max_new_tokens=48,
+			temperature=0.35,
+			max_model_len=8192,
+			max_num_seqs=4,
+			gpu_memory_utilization=None,
 		)
 		self.assertEqual(
 			[call.kwargs["transformed_query"] for call in search.call_args_list],
 			["query one", "query two"],
-		)
-		self.assertEqual(
-			[call.kwargs for call in transform.call_args_list],
-			[
-				{
-					"model_name": "query-model",
-					"max_new_tokens": 48,
-					"temperature": 0.35,
-					"max_model_len": 8192,
-					"max_num_seqs": 4,
-				}
-			]
-			* 2,
 		)
 		self.assertTrue(
 			all(call.kwargs["include_citations"] is False for call in search.call_args_list)
@@ -181,30 +194,31 @@ class PreviousLoopTests(unittest.TestCase):
 			test_previous.GrobidConfig(),
 			verbose=True,
 		)
-		self.assertEqual([call.args[0] for call in generate.call_args_list], questions)
+		self.assertEqual(prepare_chunks.call_count, 2)
 		self.assertTrue(
-			all(
-				call.args[1] == [{"text": "full paper", "source": "A paper"}]
-				for call in generate.call_args_list
-			)
+			all(call.args[:2] == (question, [{"text": "full paper", "source": "A paper"}])
+				for call, question in zip(prepare_chunks.call_args_list, questions, strict=True))
 		)
-		self.assertTrue(all(call.args[2] is model for call in generate.call_args_list))
-		self.assertTrue(
-			all(
-				call.kwargs
-				== {
-					"config": test_previous.RAGConfig(
-						model_name="query-model",
-						temperature=0.35,
-						max_new_tokens=48,
-						max_model_len=8192,
-						max_num_seqs=4,
-					),
-					"top_k": args.generation_top_k,
-					"batch_size": args.batch_size,
-					"output_path": args.generation_output,
-				}
-				for call in generate.call_args_list
-			)
+		generate.assert_called_once()
+		self.assertEqual(
+			[job["question"] for job in generate.call_args.args[0]],
+			questions,
+		)
+		self.assertEqual(
+			stage_events,
+			[
+				"query_process_complete",
+				"embedding_loaded",
+				"document_embedding",
+				"document_embedding",
+				"embedding_unloaded",
+				"generation_process_started",
+			],
+		)
+		model_class.from_checkpoint.assert_called_once_with(
+			args.checkpoint,
+			device="cuda",
+			quantization="none",
+			batch_size=args.batch_size,
 		)
 		self.assertEqual(save_similarities.call_args.args[0][1]["question"], questions[1])

@@ -90,8 +90,10 @@ class SnippetQueryTransformTests(unittest.TestCase):
 			),
 			patch.object(
 				generate_snippets,
-				"transform_queries_with_llm",
-				transform_query,
+				"transform_queries_in_subprocess",
+				side_effect=lambda queries, **kwargs: [
+					transform_query(query, **kwargs) for query in queries
+				],
 			),
 			patch.object(
 				generate_snippets,

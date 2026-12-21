@@ -1,0 +1,1663 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Positive Difference Distribution for Image Outlier Detection using Normalizing Flows and Contrastive Data</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2023-04-26">26 Apr 2023</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Robert</forename><surname>Schmier</surname></persName>
+							<email>robert.schmier@de.bosch.com</email>
+							<affiliation key="aff1">
+								<orgName type="institution">University of Heidelberg</orgName>
+								<address>
+									<country key="DE">Germany</country>
+								</address>
+							</affiliation>
+							<affiliation key="aff0">
+								<orgName type="department">Bosch Center for Artificial Intelligence</orgName>
+								<orgName type="institution">University of Heidelberg</orgName>
+								<address>
+									<settlement>Renningen</settlement>
+									<country key="DE">Germany</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Christoph-Nikolas</forename><surname>Straehle</surname></persName>
+							<email>christoph-nikolas.straehle@de.bosch.com</email>
+							<affiliation key="aff1">
+								<orgName type="institution">University of Heidelberg</orgName>
+								<address>
+									<country key="DE">Germany</country>
+								</address>
+							</affiliation>
+							<affiliation key="aff2">
+								<orgName type="department">Bosch Center for Artificial Intelligence</orgName>
+								<address>
+									<settlement>Renningen</settlement>
+									<country key="DE">Germany</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Positive Difference Distribution for Image Outlier Detection using Normalizing Flows and Contrastive Data</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2023-04-26">26 Apr 2023</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">392ED20B0933BD9C583617500A828A1C</idno>
+					<idno type="arXiv">arXiv:2208.14024v2[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-20T23:11+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Detecting test data deviating from training data is a central problem for safe and robust machine learning. Likelihoods learned by a generative model, e.g., a normalizing flow via standard log-likelihood training, perform poorly as an outlier score. We propose to use an unlabelled auxiliary dataset and a probabilistic outlier score for outlier detection. We use a self-supervised feature extractor trained on the auxiliary dataset and train a normalizing flow on the extracted features by maximizing the likelihood on in-distribution data and minimizing the likelihood on the contrastive dataset. We show that this is equivalent to learning the normalized positive difference between the in-distribution and the contrastive feature density. We conduct experiments on benchmark datasets and compare to the likelihood, the likelihood ratio and state-of-the-art anomaly detection methods.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>If an image at test time is not similar to the training images, but stems from another distribution, classical neural networks may classify the image incorrectly with high confidence <ref type="bibr" target="#b21">(Heaven et al., 2019;</ref><ref type="bibr" target="#b5">Boult et al., 2019)</ref>. The detection of potential anomalies, also called out-of-distribution detection or outlier detection, is a central problem in modern machine learning and is crucial for safe and trustworthy neural networks: At test time, we want to know if a given input stems from the same distribution as the training data, in order to know if we can trust our trained net on that input. This may not significantly influence the prediction performance at test time, either because anomalous events are that rare, or because the test data is similar to the training data, but introduces a major security risk: If the camera of a self-driving car has a malfunction or something is occluding the view, the car should be able to detect the situation as anomalous and should not use the input of the camera. The use of outlier detection to improve performance for rare events or unseen data is manifold: One can use outlier detection while training to purify the data set <ref type="bibr">(Zhao et al., 2019b)</ref>, at train time to give rare training data points a stronger training signal <ref type="bibr" target="#b47">(Steininger et al., 2021)</ref>, or at test time to find and react to anomalies <ref type="bibr" target="#b49">(Wang et al., 2021)</ref>. In contrast to discriminative networks, where the texture <ref type="bibr" target="#b16">(Geirhos et al., 2020)</ref> or the background <ref type="bibr" target="#b2">(Beery et al., 2018)</ref> can be sufficient to get a satisfactory performance, for outlier detection the network must distinguish between the in-distribution data and all other -unknown-data. The network therefore must "understand" what the in-distribution data characterizes and following Richard Feynman's famous saying "What I cannot create, I do not understand", we believe that generative models are therefore the most promising approach to outlier detection. We turn to the fast growing field of normalizing flows <ref type="bibr" target="#b28">(Kobyzev et al., 2020)</ref>, which allow exact density estimation, fast sampling, and suffer (almost) no mode collapse. While an important line of research deals with detecting small anomalies within an image, so-called defects, in industrial settings (e.g., <ref type="bibr" target="#b41">Roth et al. (2022)</ref>), we focus in this work on semantic single-shot outlier detection:</p><p>Figure <ref type="figure">1</ref>: Histogram of the outlier scores of all CIFAR-10 classes under models trained with the inlier class deer. The semantically similar classes deer and horse are difficult to separate for all methods, our method "contrastive normalizing flow" (right) achieves good separation for the other classes. We group the other CIFAR-10 classes for this figure into an animal (frog, cat, dog and bird) and a non-animal super-class (truck, car, plane and ship) for better readability. We abbreviate log + (•) as the logarithm of the positive difference for the outlier score of the contrastive normalizing flow.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Task</head><p>The goal is to find outliers on image level: An outlier is an image of a different semantic class, which is not known at training time. We train e.g., solely on images of the class deer of the CIFAR-10 dataset and want to distinguish between images of the in-distribution class deer and the other CIFAR-10 classes at test time. In contrast to distribution-based outlier detection where a set of many test-samples/measurements is compared to the training distribution (see e.g. <ref type="bibr" target="#b11">Coluccia et al. (2013)</ref>; <ref type="bibr" target="#b6">Bouyeddou et al. (2018)</ref>) we focus on the single-shot setting, where the inlier vs. outlier decision must be made independently for individual data points. Finding semantic outlier images is a common task definition in the outlier detection literature, e.g., <ref type="bibr" target="#b39">Ren et al. (2019)</ref>; <ref type="bibr" target="#b45">Schirrmeister et al. (2020)</ref>; <ref type="bibr">Nalisnick et al. (2019b;</ref><ref type="bibr">a)</ref>; <ref type="bibr" target="#b27">Kirichenko et al. (2020)</ref>; <ref type="bibr" target="#b8">Choi et al. (2018)</ref>.</p><p>Approach Inspired by the work of <ref type="bibr" target="#b39">Ren et al. (2019)</ref> and <ref type="bibr" target="#b45">Schirrmeister et al. (2020)</ref>, who used the ratio of likelihoods for outlier detection, we modify the training objective for normalizing flows to learn the positive difference of two distributions: An inlier distribution p and an contrastive distribution q. We prove that this is achieved by maximizing the log-likelihood on data which stems from p while minimizing the log-likelihood on data stemming from q. We use the negative log-likelihood under this usually intractable difference distribution given by our normalizing flow as outlier score and demonstrate that this new score is especially suited for outlier detection. We argue and demonstrate experimentally that the difference p -q is much more robust than the ratio p/q: In regions where p and q are small, there are only few training instances, and the estimators of p and q will accordingly be very noisy. The quotient between two noisy small numbers can become very big, whereas their difference remains small. Moreover, we run experiments comparing different contrastive datasets and show that our method is robust under the choice of the contrastive distribution. We show that our method works well with an contrastive distribution broader than the inlier distribution, and it does not harm the performance if the contrastive distribution contains inlier data. We do not use label information, but see the contrastive dataset as a collection of unlabeled images. We motivate the use of such an auxiliary dataset twofold: Collecting unlabeled images is easy and cheap, but labeling them would be expensive. Since applying normalizing flows on images is computationally intensive, we do not train directly on images but employ MoCo <ref type="bibr" target="#b20">He et al. (2020)</ref>, a dimensionality reducing feature extractor trained in a self-supervised manner on IMAGENET <ref type="bibr" target="#b13">(Deng et al., 2009)</ref>. This fits the ongoing development of employing pretrained models to exploit prior knowledge <ref type="bibr">(Bergman et al., 2020)</ref>. A schematic overview of our method is shown in figure <ref type="figure" target="#fig_0">2</ref>. To give an introductory example, we compare the outlier scores for all CIFAR-10 classes given by a standard normalizing flow, the ratio method and our proposed method trained on the deer class of the CIFAR-10 dataset as in-distribution data and IMAGENET as contrastive dataset in figure 1. Our method separates semantically distant classes better than existing methods.</p><p>We focus on normalizing flows as density estimators, since they are universal approximators with stable training procedure. However, the new objective and theory is applicable to any density estimator trainable with explicit maximum likelihood, as is required for our new objective in equation 3. This includes Mixtureof-Gaussian density estimators or binning methods in lower dimensional settings.</p><p>Our method "Positive Difference Distribution for Image Outlier Detection using Normalizing Flows and Contrastive Data" combines a generative model with exact density estimation (normalizing flow) and a new training objective for density estimators. We employ a pre-trained feature extractor for further performance improvement. Our contributions are:</p><p>• A new likelihood-based outlier score</p><p>• A new objective to train density estimators</p><p>• Theoretical results relating our new objective to negative log-likelihood training of an intractable difference distribution</p><p>• Experimental validation of the theoretical advantages compared to the likelihood-ratio method</p><p>• State-of-the-art results in experiments on standard semantic outlier detection benchmarks</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Related work</head><p>Outlier detection Outlier detection, also known as out-of-distribution or anomaly detection, is the task of detecting unknown images at test time. See <ref type="bibr" target="#b44">Salehi et al. (2021)</ref> for a extensive discussion of the field.</p><p>In this work, we will focus on semantic outlier detection, by either using one class of a given dataset as inliers and all other classes as anomalies (one-vs-rest setting) or by using a complete dataset as inliers and comparing against other datasets (dataset-vs-dataset setting).</p><p>Most related work can be categorized as either reconstruction based or using a representation ansatz: In a reconstruction approach, the model tries to reconstruct a given image, and the score relies on the difference between the reconstruction and the original image. This idea goes back to <ref type="bibr" target="#b24">Japkowicz et al. (1995)</ref> and has been applied to various domains, e.g. time series <ref type="bibr" target="#b53">(Zhang et al., 2019)</ref>, medical diagnosis <ref type="bibr" target="#b31">(Lu and Xu, 2018)</ref> and flight data <ref type="bibr" target="#b32">(Memarzadeh et al., 2020)</ref>. Recent models used for image data are reconstruction with a memory module in the latent space <ref type="bibr" target="#b17">(Gong et al., 2019)</ref> or combinations of VAE and GAN <ref type="bibr" target="#b38">(Perera et al., 2019)</ref>. An interesting new idea is the combination of VAE and energy-based models by <ref type="bibr" target="#b51">Yoon et al. (2021)</ref>, where the reconstruction loss is interpreted as the energy of the model. For the representation approach the model tries to learn a feature space representation and introduces a measure for the outlierness in this representation: <ref type="bibr" target="#b43">Ruff et al. (2018)</ref> map all data inside a hypersphere and define the score as the distance to the center. Another approach uses transformations to either define negatives for contrastive learning <ref type="bibr" target="#b48">(Tack et al., 2020)</ref> or to directly train a classifier <ref type="bibr">(Bergman and Hoshen, 2020)</ref>. <ref type="bibr" target="#b57">Zong et al. (2018)</ref> fit a gaussian mixture model to the latent space of an autoencoder.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Normalizing flows</head><p>While most generative models are either able to easily generate new samples (like GANs or VAEs) or give an exact (possible unnormalized) density estimation (like energy-based models), Normalizing flows, first introduced by <ref type="bibr" target="#b40">Rezende and Mohamed (2015)</ref> are able to perform both tasks. Normalizing flows rely on the change of variables formula to compute the likelihood of the the data and therefore need a tractable Jacobian determinant: Most normalizing flows achieve this by either using mathematical "tricks" (e.g., <ref type="bibr" target="#b40">Rezende and Mohamed (2015)</ref>), as autoregressive models which restrict the Jacobian to a triangular shape (e.g., Kingma et al. ( <ref type="formula">2016</ref>)) or by special architectures which allow invertibility (e.g., RealNVP by <ref type="bibr" target="#b14">Dinh et al. (2017)</ref>). RealNVP makes use of coupling blocks to apply an affine transformation on a subset of the features conditioned on the subset's complement.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Density of normalizing flows for outlier detection</head><p>The use of generative models seems like a perfect fit for outlier detection: While Classifiers tend to focus on features to distinguish the given classes, generative models need to include all relevant information to be able to generate new samples. Methods with exact density estimation (e.g., normalizing flows, energy-based methods) directly offer a good outlier score via the learned density. Unfortunately, normalizing flows work poorly in the case of outlier detection when employed directly on images: Various works showed that the likelihood is dominated by low-level statistics <ref type="bibr">(Nalisnick et al., 2019a)</ref> and pixel-correlations <ref type="bibr" target="#b27">(Kirichenko et al., 2020)</ref> and fail to detect anomalies (see also <ref type="bibr" target="#b54">Zhang et al. (2021)</ref>). There have been multiple attempts to improve the outlier score directly by introducing a complexity measure <ref type="bibr" target="#b46">(Serrà et al., 2020)</ref>, using typicality <ref type="bibr">(Nalisnick et al., 2019b)</ref>, using hierarchies <ref type="bibr" target="#b45">(Schirrmeister et al., 2020)</ref> or employing ensembles <ref type="bibr" target="#b8">(Choi et al., 2018)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Likelihood ratio for outlier detection</head><p>Another line of research is using the ratio of two likelihood models p/q as outlier score: <ref type="bibr" target="#b39">Ren et al. (2019)</ref> use an augmented version of the in-distribution as contrastive distribution and computed the likelihood ratio with Pixel-CNN, an autoregressive generative model. <ref type="bibr" target="#b45">Schirrmeister et al. (2020)</ref> train separate normalizing flows on the in-distribution data and Tiny Images as contrastive dataset. They require the in-distribution dataset to be included in the contrastive dataset to meet their hierarchical principle.</p><p>Feature extractor With the broad availability of trained deep models and their good generalization capacity, the use of such models as feature extractor has gained popularity: Most implementations use the output of intermediate layers of a model trained as a discriminator on an auxiliary dataset (e.g. IMAGENET by <ref type="bibr" target="#b13">Deng et al. (2009)</ref>) as features: Prominent examples are ResNet <ref type="bibr" target="#b19">(He et al., 2016)</ref>, used by e.g., <ref type="bibr" target="#b10">Cohen and Hoshen (2020)</ref> and <ref type="bibr" target="#b41">Roth et al. (2022)</ref>, or ViT <ref type="bibr" target="#b15">(Dosovitskiy et al., 2021)</ref>, used by <ref type="bibr" target="#b9">Cohen and Avidan (2022)</ref> for outlier detection. We use a feature extractor trained in a self-supervised fashion via a contrastive learning objective <ref type="bibr" target="#b7">(Chen et al., 2020)</ref>. Their and the improved method by <ref type="bibr" target="#b20">He et al. (2020)</ref> showed remarkable results on down-stream tasks without relying on label information.</p><p>Combining feature extractors and normalizing flows An existing line of work uses the representations given by pretrained feature extractors to detect outliers: Cohen and Hoshen (2020) use the intermediate layer of a pretrained ResNet as the feature representation and use the sum of distances to the k-nearest Neighbours as their outlier score. Yu et al. (2021) and Rudolph et al. (2021) train a unconditioned normalizing flow on a feature space of a pretrained feature extractor trained on IMAGENET, while Gudovskiy et al. (2022) use conditional normalizing flows (Ardizzone et al. <ref type="bibr">, 2019)</ref>. All of these methods focus mainly on defect detection and localization, while our paper works on the task of semantic outlier or anomaly detection. In contrast to MoCo <ref type="bibr" target="#b20">(He et al., 2020)</ref>, which is used in this work for the feature extraction, all their feature extractors are trained in a supervised fashion.</p><p>3 Background</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Normalizing flows</head><p>Normalizing flows are a class of generative models, which allow exact density estimation and fast sampling.</p><p>A comprehensive guide to normalizing flows can be found in <ref type="bibr">Papamakarios et al. (2021b)</ref>. A normalizing flow maps the given data via an invertible transformation T -<ref type="foot" target="#foot_0">foot_0</ref> to a chosen base distribution of the same dimensionality, e.g., a multivariate normal distribution by minimizing the empirical KL-Divergence between the transformed data distribution in the latent space and the base distribution. This is equivalent to minimizing the negative log-likelihood of the training data under the model. This likelihood can be calculated by the change of variable formula. Therefore, the Jacobian of the transformation needs to be tractable. For the normal distribution as base distribution, the likelihood can be computed:</p><formula xml:id="formula_0">L(θ) = - x∈X log p θ (x) = x∈X ||T -1 θ (x)|| 2 2 2 -log |Jac T θ (x)| + C, (<label>1</label></formula><formula xml:id="formula_1">)</formula><p>where X is the training data, θ are the parameters of the invertible transformation T , Jac T denotes the determinant of the Jacobian and C is a constant independent of θ. To apply the change of variable formula in equation 1 the transformation has to be invertible and needs a tractable determinant of the Jacobian. We achieve this by using the realNVP architecture established by <ref type="bibr" target="#b14">Dinh et al. (2017)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Application of a feature extractor and MoCo</head><p>Standard normalizing flows, e.g.</p><p>, Ardizzone et al. (2019); Dinh et al. (2017); Kingma and Dhariwal (2018), are directly applied on the data space to allow exact density estimating and sampling of new data following the in-distribution. As we are interested in outlier detection and do not need new samples generated by the model, we follow a different approach: We employ our density estimation on a pretrained feature space. The outlier detection capability of a normalizing flow is improved in this case, as demonstrated by Kirichenko et al. (2020). We verify this by running experiments without the use of a feature extractor in the appendix for standard outlier methods (section A.3) and flow methods (section A.9). Additionally, using a feature extractor leads to lower computational costs: While for a GLOW normalizing flow (Kingma and Dhariwal, 2018) 1 a simple forward task with a single IMAGENET sample takes 162 ms ± 1.91 ms, our method (a frozen MoCo feature extractor and a Freia (Ardizzone et al., 2018-2023) AllInOne normalizing flow in 128 dimensions) takes only 11.4 ms ± 0.25 ms. This difference increases for a training loop (ours 15.5 ms ± 0.721 ms versus GLOW 338 ms ± 2.45 ms).</p><p>We use a pretrained MoCo <ref type="bibr" target="#b20">(He et al., 2020</ref>) feature extractor, which has been trained with a self-supervised objective on IMAGENET. Self-supervised contrastive methods learn a representation by maximizing the similarity of different views of the same image in the feature space. For a training step, every training image is augmented twice, by augmentations consisting of color distortions, horizontal flipping, and random cropping. These augmented images are fed into an encoder network and for a positive pair z 0 , z 1 and negative representations z 2 , ..., z N (other augmented images) the infoNCE loss is optimized for all augmented images:</p><formula xml:id="formula_2">l 0 = -log exp(sim(z 0 , z 1 )/τ ) N k=1 exp(sim(z 0 , z i )/τ ) . (<label>2</label></formula><formula xml:id="formula_3">)</formula><p>τ is a temperature scalar and sim(x, y) denotes the cosine similarity (cosine of the angle) between x and y. <ref type="bibr" target="#b35">Oord et al. (2018)</ref> proved that optimizing this infoNCE loss is maximizing a lower bound to the mutual information between the input data and the learned representation. As we are interested in semantic anomalies of the data distribution, this maximal informative representation is well suited for our method. While MoCo is trained without any label information, one could also use e.g., a classifier trained on a labeled auxiliary dataset as feature extractor. To show the advantage of the MoCo feature extrator over a supervised feature extractor trained without the infoNCE, we run an ablation experiment on inceptionV3 and report the results in the appendix in A.4.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Method: Contrastive normalizing flow</head><p>We introduce our method "contrastive normalizing flow" as a novel way to train normalizing flows: We adapt the training of normalizing flows by maximizing the log-likelihood on in-distribution data x ∼ p and minimizing the log-likelihood on a broader contrastive dataset y ∼ q. The intuition behind this approach is simple: We want the model to learn high likelihoods on in-distribution data and low likelihoods everywhere else. We use the negative log likelihood given by the model trained with this novel training objective as outlier score. We train our model with the following objective:</p><formula xml:id="formula_4">L = min θ E x∼p [-log p θ (x)] -E y∼q [-log p θ (y)].<label>(3)</label></formula><p>Rearranging the loss shows that instead of learning p, we learn a truncated version of p -q to the region where p &gt; q:</p><formula xml:id="formula_5">L = min θ -log p θ (x)[p(x) -q(x)]dx (4) = min θ - supp(p&gt;q) log p θ (x)[p(x) -q(x)]dx + min θ supp(q&gt;p) log p θ (x)[q(x) -p(x)]dx (5) = 1 C min θ E x∼C(p-q)1 {p&gt;q} [-log p θ (x)] + min θ supp(q&gt;p) log p θ (x)[q(x) -p(x)]dx, .<label>(6)</label></formula><p>In the second term, q &gt; p. In this case, L is minimized by p θ → 0. In words: The learnt probability tries to put no mass to the learned distributions in regions where there is more contrastive data than in-distribution data.</p><p>The first term in equation 6 is the negative log-likelihood objective for the normalized positive difference distribution p = C(p -q)1 {p&gt;q} , with new normalizing constant C. This term is maximized by θ with p θ (x) = C(p -q) ∀x ∈ supp(p &gt; q) <ref type="bibr">(Papamakarios et al., 2021a)</ref>.</p><p>By training our model with equation 3, we learn the normalized positive difference between in-distribution and contrastive distribution. This is in contrast to a standard normalizing flow, where we learn the distribution of the in-distribution samples. We use the negative logarithm of this new -otherwise intractabledifference density as outlier score. The pseudocode for our training procedure is given in the appendix in section A.1. We clamp log p θ (x) on the contrastive dataset during training by a threshold in eq 1, see appendix A.2.1 for a discussion.</p><p>When separating the probability density into a semantic part and a low-level pixel correlation part, <ref type="bibr" target="#b39">Ren et al. (2019)</ref> argue that the common low-level correlations are the same for all natural images. This strong assumption is not necessary for our theory to hold but can motivate the method and give the reader some intuition. Using this reasoning, we separate the feature dimensions of our data in a high level semantic representation s(x) and a low-level feature representation f (x), where the low level pixel feature conditional distribution p(f |s) is the same for all natural images and (f , s) are a volume preserving transformation such that p(x) = p(f (x), s(x)). We can now rewrite the difference between the in-distribution p and the contrastive distribution q as</p><formula xml:id="formula_6">p(x) -q(x) = p(f |s)p(s) -q(f |s)q(s) = p(f |s)(p(s) -q(s)).</formula><p>This results in a low score when either the low-level features have a low density given the semantic content of the image or the semantic likelihood of the image is higher for the broader contrastive distribution than for the inlier distribution. We find both cases important classes of anomalies.</p><p>Outlier score The outlier score is the negative log density given by our model, which is equivalent to the negative log-likelihood of the positive difference density described in equation 6. By setting a threshold δ, all inputs with a outlier score greater than δ are classified as anomalies. For evaluating, we use area under the receiver operating characteristic (AUROC).  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>1D Toy example</head><p>We conduct a qualitative 1D experiment to demonstrate that our derived theory holds by training a contrastive normalizing flow on samples x ∼ p = N (0, 1) as in-distribution and y ∼ q = N (1, 2) as contrastive dataset. We show in figure <ref type="figure" target="#fig_1">3</ref>, that the density learned by the model exactly matches the positive difference density as described in equation 6. We do an ablation study on the role of the clampinghyperparameter in the appendix A.4.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Outlier detection and comparison to ratio method</head><p>We argue that our learned difference distribution is especially suited for outlier detection: When using a broader distribution as contrastive distribution we can assume that p(x) &gt; q(x) holds for in-distribution data. In regions where the contrastive distribution q(x) has a high density the learned positive difference will be small or zero. This behaviour is similar to the likelihood ratio method of <ref type="bibr" target="#b39">Ren et al. (2019)</ref>: They train two density estimators, one on the inlier distribution, the other one on the contrastive distribution and use their ratio as outlier score. An advantage of our method compared to the likelihood ratio is that our learned density p θ (x) is robust in areas where p(x) and q(x) are very small, i.e., where the in-distribution data and the contrastive distribution data are sparse. The learned density p θ is normalized and therefore integrates to 1. Thus, in the areas where both distributions p and q have no support the difference density is zero or almost zero. When comparinglog p θ (x) at test time to a threshold to see whether it is an inlier (less than threshold) or outlier (greater than threshold) data points outside of the support of p and q will be reliably detected as outliers. In contrast, the density ratio p(x)/q(x) is ill-defined in regions where both p(x) and q(x) have little or no support. The division of two small numbers can either be very large or very small. This leads to problems demonstrated by the experiments in section 5, because the data which one might want to detect as outliers can be very far from the contrastive distribution which was used during training -the likelihood method fails due to spurious high ratios in the noisy tails of the learned distribution. We show in a 2D toy experiment, that the likelihood ratio has the highest inlier score far away from the inlier and contrastive distribution while our model is able to capture the in-distribution well. We show in table 1 an overview of the properties of our method in comparison to the ratio method and the standard normalizing flow. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>2D Toy Example</head><p>To show the theoretical advantage of the learned difference density over the density ratio method, we conduct a 2D toy experiment: We learn a contrastive normalizing flow on a normal distribution centered at [1,1] as in-distribution and a normal distribution centered on the origin as contrastive distribution.</p><p>For the ratio method, we train a separate normalizing flow on each distribution, and take the ratio at inference time. As we see in figure <ref type="figure" target="#fig_2">4</ref>, our contrastive normalizing captures the in-distribution data, while the ratio method has the highest in-distribution scores far from both distributions. This is not surprising, as the analytic log ratio of the two Gaussian distributions goes to infinity for x → [-∞, -∞].</p><p>We also show this behaviour in a real world setting in section 5.2.2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Experiments</head><p>Experimental outline First we investigate the performance of our new difference method for different choices of the contrastive dataset and compare to the likelihood ratios method. We study the case of inliers in the contrastive dataset, the behavior for dissimilar in-distribution and contrastive datasets and the supervised setting, where the contrastive dataset contains some examples of test time outliers. To compare our method to other semantic outlier detection methods, we conduct experiments on CIFAR-10, CIFAR-100 and CelebA.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Implementation details</head><p>To extract useful features, we use a MoCo encoder pretrained on IMAGENET <ref type="bibr" target="#b20">(He et al., 2020)</ref>. We show the inferior performance for another feature extractor in the appendix in section A.4. As features we use the output of the network, this is in contrast to the original MoCo implementation, where classification is done via an MLP head on the penultimate layer. Working with the last layer results in a better performance for outlier detection. Because the contrastive MoCo objective is invariant under changes of the norm of the features, we normalize all features to a hypersphere and add small noise afterwards to obtain a nondegenerated density, we discuss the normalization in the appendix in section A.4. For the normalizing flow implementation, we use the "Framework for Easily Invertible Architectures" <ref type="bibr">(Ardizzone et al., 2018</ref><ref type="bibr">(Ardizzone et al., -2023))</ref>. Unless otherwise specified, we use eight of their "AllinOne"-blocks for our architecture. We list all hyperparameter for training in section A.2.3 in the appendix. As mentioned in the method section 4, we clamp the contrastive likelihood to prevent the loss from diverging. We discuss the clamping in the appendix in subsection A.2.1. We finetuned the pretrained MoCo feature as discussed in the appendix in A.2.2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Investigation of the contrastive distribution and comparison to ratio method</head><p>To investigate the role of the contrastive distribution and to get insights on the difference between our method and the ratio method proposed by <ref type="bibr" target="#b39">Ren et al. (2019)</ref>, we run ablation studies on different dataset mixtures as contrastive distribution. We run most of our ablation experiments on the deer and the horse class, as our model and the baselines struggle to distinguish these two classes (see table <ref type="table" target="#tab_2">3</ref> for the full confusion matrix), and experiments are most informative here.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.1">Contrastive distribution containing in-distribution data</head><p>In this ablation experiment the performance for a contrastive distribution containing in-distribution samples is measured. When including inliers in the contrastive dataset, we expect to see no change in performance following our theoretical derivation: With in-distribution data p and pure contrastive data q (and learned positive difference p = C(p -q)1 p&gt;q ), we get for the mixed contrastive data q new = (1 -µ)p + µq:</p><formula xml:id="formula_7">pnew = C(p -q new )1 p&gt;qnew (7) = C(p -(1 -µ)p -µq)1 p&gt;(1-µ)p+µq (8) = C(µp -µq)1 µp&gt;µq (9) = Cµ(p -q)1 p&gt;q (<label>10</label></formula><formula xml:id="formula_8">) = p,<label>(11)</label></formula><p>with Cµ = C. To show this qualitatively, we use the horse class of the CIFAR-10 dataset as inlier class and a mixture of IMAGENET and in-distribution data as contrastive dataset. We denote the mixture fraction of IMAGENET for the contrastive dataset as µ = number of IMAGENET samples contrastive dataset size , so for µ = 1 the contrastive dataset consists only of imagenet samples and for µ = 0 the contrastive dataset contains only in-distribution data. We report the AUROC scores for different mixing fractions µ in figure <ref type="figure">5</ref>. One can see that the performance of our method stays constant for µ &gt; 0 and reliably beats the standard normalizing flow, where the ratio method drops in performance as µ approaches zero and the contrastive distribution contains more and more inliers. For µ = 0, as in-distribution and contrastive distribution coincide, both models do not get a useful training or detection signal and outlier detection fails for both (AUROC score approx. 50).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.2">Use of a narrow contrastive distribution</head><p>In this ablation study, we want to investigate the performance for a contrastive dataset with a small semantic variety, e.g., a single semantic class. We call such a contrastive dataset narrow. We use the deer class of CIFAR-10 as in-distribution data and a mixture of IMAGENET and the horse class of CIFAR-10 as contrastive dataset. We denote the mixture fraction of IMAGENET as µ = number of IMAGENET samples dataset size , so for µ = 1 the contrastive dataset consists only of imagenet samples and for µ = 0 the contrastive dataset contains only samples from the CIFAR-10 horse class. We plot in figure <ref type="figure">6</ref> the AUROC scores for the horse class included in the mixture and the other CIFAR-10 classes. While the performance of the ratio method drops significantly (AUROC 96.5 to 75.6) when using a single narrow CIFAR-10 class as contrastive dataset (µ = 0), our method only drops slightly (AUROC of 96.7 to 93). We plot in figure <ref type="figure">7</ref> the histograms for in-distribution, contrastive and out-of-distribution data for only the horse class as contrastive dataset. We see that the ratio method fails and assigns a lower outlier score to out-of-distribution examples than to in-distribution data, especially for the setting of no IMAGENET samples in the contrastive distribution. Our difference method stays almost constant for reasonable mixtures of IMAGENET and the contrastive class. For a small mixture fraction µ, our model is outperformed by the standard normalizing flow by a small margin because of the overlap of in-distribution and contrastive class in the MoCo feature space. We conclude that our method is more robust than the ratio method for outliers far from the inlier and contrastive distribution as discussed in section 4 and the results of the toy experiment in section 4 transfer to real world data.</p><p>Figure <ref type="figure">5</ref>: Performance for our model, a standard normalizing flow and the ratio method trained on the CIFAR-10 horse class as in-distribution and of a mixture of IMAGENET and in-distribution data as contrastive dataset. µ denotes the fraction of imagenet samples in the contrastive dataset, so for µ = 1 the contrastive dataset consists only of imagenet samples and for µ = 0 the contrastive dataset contains only samples from the CIFAR-10 horse class. On the right we plot the AUROC score against difficult out-ofdistribution cases (deer class of CIFAR-10), on the left against all other CIFAR-10 classes (without horse and deer). Errors are computed over three different seeds.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.3">Use of test time anomalies at training time</head><p>In this ablation study, the performance in a partially supervised setting is examined, where the contrastive data is a mixture of a broad data distribution and anomalous data. We use the same setting as in the previous experiment: the deer class of CIFAR-10 as inlier and a mixture of IMAGENET and the horse class of CIFAR-10 as contrastive dataset. We measure the outlier performance between the inlier class and the horse class -this is in contrast to all other outlier detection experiments in the paper, as we explicitly use splits of the same distribution as contrastive data and training time and anomalous data at test time. We show the performance for different mixture fractions of our method, a ratio method and a normalizing flow as comparison in figure <ref type="figure">6</ref>. We see that the performance of our model increases already with a small percentage of anomalous data in the mixture. Both methods saturate at an AUROC score of about 95, we conclude that both classes have a significant overlap in the MoCo feature space and perfect separation is even in the fully supervised case not possible.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.4">Findings</head><p>Using the results of the previous experiments, we formulate the following findings and use them to select a suitable contrastive distribution for the benchmark experiments:</p><p>Difference method improves on previous flow methods In all conducted experiments our difference method is on par or outperforms the ratio method and improves on standard normalizing flows for broad contrastive distributions or when the test-time outlier distribution is known at training time. Especially for narrow contrastive distributions, our difference model shows a significant improvement. When contaminating the contrastive data with in-distribution data, our method is able to use a small fraction of unknown contrastive datapoints for a stable performance, where the ratio method shows a strong performance degradation. Additionally, our model has another interesting advantage: While both methods can use the same architecture, our difference method only needs one model at test time, whereas the ratio method needs separate in-distribution and contrastive models.</p><p>Figure <ref type="figure">6</ref>: Performance for our model, the ratio method and a standard normalizing flow trained on the CIFAR-10 deer class as in-distribution and a mixture of IMAGENET and the horse class of CIFAR-10 as contrastive dataset. On the left we plot the AUROC score against the horse class included in the mixture (which correspond to a fully supervised setting when µ = 0.0), on the right against all other CIFAR-10 classes (without horse and deer). For a contrastive dataset containing only images of the CIFAR-10 horse class (µ = 0.0), the ratio methods fails, when our method only slightly drops in performance. Standard deviations are computed over three different seeds. Please note that although both graphs use the same trained model, the experimental setting is vastly different: On the left the distribution of the outliers is already known at training time, where on the right we stay in the uniformed outlier detection setting.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Do not use narrow contrastive distributions for uniformed outlier detection</head><p>When choosing a narrow dataset (e.g., a single other semantic class) as contrastive distribution, the performance of our method and the ratio method drops significantly when the contrastive samples differ from the test time outliers (µ = 0.0 in the right plot of figure <ref type="figure">6</ref>). In this setting, both methods are outperformed by a standard normalizing flow trained without the use of a contrastive dataset.</p><p>How to choose a good contrastive dataset The performance of our method neither improves nor declines when including inlier data in the contrastive dataset. Even for contrastive datasets consisting of ninety percent inlier data, the performance of our difference method stays almost constant. In the uninformed outlier detection setting, a broad contrastive distribution works best, even if it contains some inlier data. Including known outliers in the contrastive distribution helps in the informed outlier detection setting. However, only using a set of narrow known outliers as contrastive data would hamper the performance on other unknown outliers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Contrastive distribution for benchmark experiments</head><p>Following our findings, we use IMAGENET as a broad contrastive dataset for our benchmark experiments on CIFAR-10, CIFAR-100 and CelebA. IM-AGENET is the same dataset used in the training of the MoCo feature extractor.</p><p>We use the same experimental setup but without the use of a feature extrator to train directly on images to disentangle the effect of the feature extractor and the contrastive normalizing flow and report the results in the appendix in section A.9. We see a similar behaviour for the dependence of the outlier detection performance on the mixture fraction µ with and without the use of a feature extractor, but a performance decrease in uninformed outlier detection performance without a feature extractor. The results support our findings in this section and confirm our choice of employing a feature extractor before applying the contrastive normalizing flow.</p><p>Figure <ref type="figure">7</ref>: Histograms of the outlier scores for in-distribution, contrastive and ood data for our model (right) and the ratio method (left) trained on the CIFAR-10 deer class as in-distribution and the horse class of CIFAR-10 as contrastive dataset. The out-of-distribution data are all other CIFAR-10 classes. The models coincide with the models for µ = 0.0 in figure <ref type="figure">6</ref>. While for the contrastive flow in-distribution samples have the lowest outlier scores, the tail of the out-of-distribution data (highlighted with a red circle in the figure ) 
+surpasses the in-distribution data for the ratio method and out-of-distribution samples have the lowest outlier score.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Benchmark experiments</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Our methods</head><p>We run experiments for two versions of our contrastive normalizing flow: For the contrastive normalizing flow (CF), we train solely with our new objective. We also run experiments using a finetuning training procedure (CF-FT), where we train a standard normalizing flow first and then use our new objective to finetune for two epochs.</p><p>Baseline methods We used the PyOD library <ref type="bibr">(Zhao et al., 2019a)</ref> to compare our results to standard outlier detection techniques. We present results for PCA, KDE, and KNN conducted on the MoCo feature space, and show additional results for other methods and training directly on the image data (without feature extractor) in the appendix (see A.3). As a simple baseline, we use the mean squared error (MSE) to the mean of the feature space representations of the training set as an outlier score. This is equivalent to fitting a normal distribution to the feature space around the mean of the training data. This simple baseline already gives good results with the finetuned MoCo feature extractor. We extend the MSE to also employ the contrastive distribution by taking the difference of the MSE to the mean of the inlier set and the contrastive set as outlier score. This corresponds to the likelihood ratio of two normal distributions. We call this method MSE-ratio. As a third method (Flow), we train an unconditioned flow with the same architecture as our model on the MoCo feature representation and use the negative log-likelihood under the learned distribution as an outlier measure. As fourth baseline method (Flow-ratio), we train an additional flow (with the same architecture as our model) on the contrastive dataset and use the likelihood ratio of the learned inlier flow and the learned flow on the contrastive data using the hierarchies of distribution method of <ref type="bibr" target="#b45">Schirrmeister et al. (2020)</ref>. In contrast to their work, the normalizing flows are trained on the MoCo feature space and not on the images directly. We also employ the outlier exposure method of <ref type="bibr">Hendrycks et al. (2019a)</ref> on our architecture by training a standard normalizing flow on the inlier data and finetune afterwards with their likelihood margin objective using the contrastive dataset. Finally, we compare our method to "CSI: Novelty Detection via Contrastive Learning on Distributionally Shifted Instances" <ref type="bibr" target="#b48">(Tack et al., 2020)</ref>. This method is the unsupervised state of the art method for one-class outlier detection on CIFAR-10. They train their model via contrastive learning, with transformed (shifted) instances of an image itself as additional negatives. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Benchmark datasets</head><p>We conduct experiments using CIFAR-10, CIFAR-100 and CelebA as indistribution. First, we run experiments on single classes of our datasets and compare at test time to the other classes not seen in training. We also conduct experiments in the dataset-vs-dataset setting, where we train on the whole CIFAR-10 dataset and compare to other datasets at test time.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.1">One-vs-rest -results</head><p>We run experiments on CIFAR-10, CIFAR-100 <ref type="bibr" target="#b29">(Krizhevsky, 2009)</ref> and celebA <ref type="bibr" target="#b30">(Liu et al., 2015)</ref>. We work in the one-vs-rest setting, where one class is used as inlier data, and all the other classes of the same dataset are used as anomalies at test time. For CIFAR-100, we show results for superclasses. For celebA, we divide the dataset into two classes by the given gender attribute and use one of the classes as inlier distribution and the other one as anomalies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>CIFAR-10 and CIFAR-100 superclasses</head><p>We evaluate our method on the CIFAR-10 and CIFAR-100 datasets as inlier distribution with the IMAGENET dataset as contrastive distribution. Note that all CIFAR-10 and -100 classes are a subset of the IMAGENET dataset. The discussion in Section 4 holds also in practice: The broader contrastive IMAGENET distribution with overlap of the CIFAR inlier distributions does not negatively affect the performance, in contrary our method achieves state of the art results on almost all classes when evaluated under a One-vs-Rest setting. The quantative results of our model shown in figure <ref type="figure" target="#fig_3">8</ref> are sensible from a human perspective: The IN-DIST images with the highest outlier score show differ from typical IN-DIST images and some might be missclassified images of the CIFAR-10 dataset (e.g., the most anomalous frog and horse image in the figure). The OOD with the lowest outlier scores share semantic similarities with the IN-DIST class, e.g., cars and trucks or dogs and cat. We show quantitative results in table 2: One can see that our method is one of the best performing models in all settings, while the flow-ratio ablation method struggles in some settings and performs similarly to the simple flow approach. We think the latter is a result of the training on the intermediate MoCo feature space. To further investigate our method, we show the confusion matrix for all classes in table 3: By looking at the failure cases, we can verify that the model focuses on semantic features: the two worst pairs are deer-horse and cat-dog, which are semantic similar classes. Truck and car have nearly perfect scores; only truck versus car fails (AUROC of about 90). This is also shown in figure <ref type="figure">1</ref>, where we show the scores of all CIFAR-10 images for a model trained on the deer class as IN-DIST. We conduct the same experiments on the twenty CIFAR-100 superclasses and verify the CIFAR-10 results: The contrastive normalizing flow outperforms or is on par with the benchmarks and the baseline methods and reaches state of the art outlier detection performance. Our fine-tuned method CF-FT outperforms the benchmark methods. This advantage is statistically significant, we show a table of p-values in appendix A.6. The CIFAR-100 results for all superclasses and methods can be found in table <ref type="table" target="#tab_9">13</ref> in the appendix. -FT (ours) † 97.4 ± 0.2 98.9 ± 0.2 94.9 ± 0.5 93.5 ± 0.6 94.8 ± 0.6 method dog frog horse ship truck mean KDE 92.1 96.2 94.7 98.5 98.2 94.7 PCA 93.0 96.6 95.0 98.6 98.3 94.9 KNN 95.7 98.0 95.8 98.5 97.3 95.6 GOAD 84.4 82.9 93.9 92.9 89.5 85.1 Rot+T 90.2 90.9 96.5 95.2 93.3 90.1 CSI 93.2 95.1 98.7 97.9 95.5 94.3 MSE 91.4 96.3 95.2 98.7 98.2 94.8 MSE-ratio † 92.5 95.4 94.3 98.3 97.6 94.1 Flow 95.7 ± 0.4 98.0 ± 0.4 94.7 ± 0.4 97.8 ± 0.0 96.6 ± 0.1 95.2 ± 0.2 Flow-ratio † 95.9 ± 0.1 98.2 ± 0.0 95.2 ± 0.3 97.5 ± 0.4 96.6 ± 0.5 95.4 ± 0.2 OE † 93.8 ± 0.3 97.6 ± 0.4 96.6 ± 0.5 98.4 ± 0.1 98.6 ± 0.3 96.0 ± 0.2 CF (ours) † 96.1 ± 0.4 98.2 ± 0.0 96.3 ± 0.2 98.6 ± 0.1 98.5 ± 0.0 96.5 ± 0.1 CF-FT (ours) † 96.2 ± 0.1 98.5 ± 0.1 96.9 ± 0.3 98.7 ± 0.1 98.4 ± 0.3 96.8 ± 0.1 99.6 99.9 99.8 99.9 99.9 99.8 99.8 99.2 93.0 99.0 bird 94.9 99.9 94.6 83.5 97.3 88.8 93.3 99.3 99.8 94.6 cat 97.9 99.7 93.9 88.7 72.3 90.9 92.0 99.1 99.7 92.8 deer 97.7 99.4 92.3 93.8 96.1 93.2 70.5 98.8 99.7 93.5 dog 99.5 99.6 98.3 82.9 95.8 98.6 91.2 99.4 99.8 96.1 frog 98.8 99.7 96.8 95.9 95.9 98.8 99.4 99.1 99.9 98.2 horse 98.6 99.8 97.1 96.4 82.3 94.4 99.0 99.4 99.8 96.3 ship 93.8 98.3 99.6 99.4 99.5 99.6 99.5 99.5 98.4 98.6 truck 98.4 91.2 99.8 99.6 99.7 99.8 99.7 99.5 98.7 98.5</p><p>CelebA In the following experiment we want to measure the performance for a contrastive distribution dissimilar to the in-distribution data on real world data: We evaluate our model on the CelebA dataset. We use the gender attribute given in the dataset to divide the dataset in two classes, and use each individually as inlier distribution and the other class as test-time outlier distribution. Even though our contrastive distribution for training the contrastive normalizing flow and the flow-ratio method is the IMAGENET dataset, which does not contain close-up pictures of human faces, our method beats the baselines. However, the lacking overlap of the contrastive distribution with the test-time outlier distribution explains why the contrastive approaches such as the flow-ratio method and our contrastive flow do not outperform the other baselines by a clear margin and the overall performance leaves room for improvement. The fine-tuned method CF-FT does not show the same performance improvement as in the CIFAR-10 and CIFAR-100 experiments.</p><p>We report the results in table <ref type="table">4</ref>.</p><p>Table <ref type="table">4</ref>: AUROC scores of models trained on the celebA dataset split into the provided gender attribute and evaluated against the other class using contrastive normalizing, CSI, and our ablation methods. MCD and KNN are taken from the PyOD library <ref type="bibr">(Zhao et al., 2019a)</ref>. All models within one standard deviation of the best performing model are highlighted. We neglect the small standard deviation of the deterministic methods introduced by the MoCo preprocessing. Please note that the model only sees images of the in-distribution class and the unlabeled contrastive IMAGENET dataset at training time.</p><p>IN-DIST MCD KNN CSI Flow Ratio OE CF (our) CF-FT (our) female 69.7 74.1 68.3 75.8 ± 2.1 76.7 ± 1.8 80.3 ± 1.2 83.8 ± 3.2 77.3 ± 1.5 male 76.6 82.3 79.1 86.7 ± 0.8 86.4 ± 2.3 88.2 ± 1.4 87.1 ± 2.6 86.9 ± 1.8 average 73.2 78.2 73.7 81.3 ± 1.1 81.5 ± 1.5 84.3 ± 0.9 85.3 ± 2.1 82.1 ± 1.2</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.2">Dataset-vs-dataset</head><p>Next we investigate the setting of multi-modal in-distribution data and distant OOD samples. For the dataset-vs-dataset setting, the complete unlabeled dataset is used as the inlier distribution at training time. We train a contrastive normalizing flow on CIFAR-10 and use CIFAR-100, celebA and SVHN as outlier distributions at test time. We report the AUROC scores in table <ref type="table" target="#tab_3">5</ref>. This setting is well studied, e.g., by <ref type="bibr">Nalisnick et al. (2019a)</ref>. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.3">Discussion of benchmark experiments</head><p>We investigate the performance of our difference method in benchmark experiments on CIFAR-10, CIFAR-100 and CelebA. We find that our model is for almost all settings the best performing or within one standard deviation of the best performing method. We report a confusion matrix in table 3, where we see that most difficult pairs of inlier and outlier data are semantically similar classes (e.g., horse-deer or cat-dog). We show in the appendix in section A.10 in-distribution images with high outlier score and out-of-distribution images with low outlier score. We argue that these images are also for humans hard to decide and some of them may be missclassified in the original CIFAR-10 dataset. We see for the CIFAR-10 and CIFAR-100 single-class experiments a significant performance gain for our fine-tuned method CF-FT, for the larger and more diverse in-distribution datasets (CelebA and dataset setting) the contrastive flow fully trained with our new objective shows the best performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>We propose a novel method to train density estimators. The method relies on the use of a contrastive dataset for training: The training objective maximizes the log-likelihood of in-distribution data while minimizing the log-likelihood on the contrastive dataset. We show that using our training objective, the density estimator learns the normalized positive difference of the in-distribution and the contrastive distribution. We use the new objective to train normalizing flows and show its application to outlier detection. To increase the performance of the method and reduce the computational cost, we employ a pretrained feature extractor on which the contrastive normalizing flow operates. We study the influence of the constrastive distribution in several experiments and compare to the ratio method <ref type="bibr" target="#b39">Ren et al. (2019)</ref> and the standard normalizing flow without contrastive dataset. We find that our model is robust for sensible choices of the contrastive distribution and alleviates theoretical problems of the ratio method also in the experiments. Furthermore, we show that our method outperforms state-of-the-art methods from the literature on several benchmark datasets. In this study, we utilized the contrastive normalizing field solely for outlier detection. However, contrastive normalizing flows have diverse potential applications such as dataset reduction and learning the difference distribution between two datasets. To comprehend the high-dimensional difference distributions, more research is necessary. We run additional experiments for methods from the PyOD library <ref type="bibr">(Zhao et al., 2019a)</ref> without feature extractor and with feature extractor with and without normalization of the features (the results in the main paper are with feature extractor and normalization). The results are reported in table 7, 8, 9, and 10. The small standard deviations for the deterministic models (COPOD, LOF, MCD, ABOD, KDE, PCA and KNN) are introduced by the MoCo preprocessing and upsampling. The experiments show that using the MoCo feature space significantly improves the outlier detection performance for all models. Normalizing the features improves the score for most models.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.4 Ablation studies</head><p>Tuning the Threshold To show the dependence of our model on the clamping threshold , we run two ablation studies: First, we learn one-dimensional contrastive normalizing flows on the experimental setup of our toy experiment in section 4. As we know the ground truth difference, we choose different thresholds Table 9: AUROC for different methods of the PyOD <ref type="bibr">(Zhao et al., 2019a)</ref> library on the celebA class-vs-class setting with standard deviation over three runs. The first column shows the results on the unnormalized MoCo features and the second on normalized MoCo features.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>FE + No Normalization FE + Normalization</head><p>Method male female male female LOF 67.6 ± 0.5 61.6 ± 0.1 53.7 ± 0.3 55.1 ± 0.1 ABOD 82.1 ± 0.3 63.7 ± 0.1 68.9 ± 0.4 76.4 ± 0.1 MCD 79.0 ± 0.2 67.6 ± 0.0 69.7 ± 0.0 76.6 ± 0.2 LODA 74.8 ± 2.9 57.9 ± 5.8 81.2 ± 1.5 77.9 ± 4.0 KNN 77.2 ± 0.1 70.1 ± 0.2 74.0 ± 0.1 82.3 ± 0.0</p><p>Table 10: AUROC for different methods of the PyOD <ref type="bibr">(Zhao et al., 2019a</ref>) library on the CIFAR-10 vs. dataset setting with standard deviation over three runs. The first column shows the results on the unnormalized MoCo features and the second on normalized MoCo features.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>FE + No Normalization FE + Normalization</head><p>Method CIFAR-100 SVHN celebA CIFAR-100 SVHN celebA KNN 76.4 ± 0.1 29.5 ± 0.6 98.91 ± 0.0 83.8 ± 0.1 89.6 ± 0.3 99.9 ± 0.0 LOF 81.4 ± 0.0 44.2 ± 2.6 99.8 ± 0.2 71.3 ± 0.0 33.7 ± 1.2 95.3 ± 0.2 iForest 52.0 ± 1.0 8.5 ± 0.0 70.4 ± 0.4 68.6 ± 0.7 56.0 ± 10.4 65.9 ± 2.5 LODA 51.2 ± 2.5 12.2 ± 2.8 61.3 ± 4.7 60.5 ± 2.3 51.8 ± 3.2 81.2 ± 8.7 MCD 71.8 ± 2.5 66.0 ± 1.9 97.1 ± 2.2 64.5 ± 7.7 74.5 ± 12.0 83.4 ± 17.0  ranging from values larger than the ground truth log like-likelihood ( = 0.0) to values orders of magnitude smaller ( = 100.0). We show the learned densities of our models in figure <ref type="figure" target="#fig_4">9</ref>. As one can see, the models approximate the ground truth density. If the thresholds gets too small, no contrastive data is used in the objective and the in-distribution density is learned. If the threshold is too large, the approximation for high likelihoods worsens as the model needs to model the tails of the distribution.</p><p>We also run an ablation study on the cat class of the CIFAR-10 dataset. We plot in figure <ref type="figure" target="#fig_5">10</ref> histograms for the in-distribution and out-of-distribution (all other CIFAR-10-classes) outlier scores for models trained with different thresholds . As simple ood-cases are pushed above the threshold, but hard ood-cases overlap with the in-distribution scores for all thresholds, the performance stays constant for all four models.  No normalization of the features Because of the cosine similarity in the contrastive learning objective, the contrastive loss is invariant under changes of the norm of the feature vectors. For the normalizing flow, the norm of the input vector has an important influence on the likelihood; therefore we decided to normalize all feature vectors to account for this mismatch. While this changes the topology of the feature space drastically, the normalization improves the performance of our method. The results can be found in table <ref type="table" target="#tab_8">12</ref>. We show the performance for the contrastive normalizing flow and the MSE ablation method because it directly shows the clustering of the features.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>MoCo finetuning</head><p>The original MoCo is trained on IMAGENET, with image input sizes of 244*244 pixels. When using the feature extractor on smaller images like the CIFAR-10 or CIFAR-100 dataset, the MoCo features are dominated by upsampling artifacts: The feature dimensions of upsampled images have a strong correlation and are mostly independent of the semantic content. To improve the performance of the model, we finetuned the feature extractor with additional MoCo training on first down-and then upsampled IMAGENET data. The resulting features are less correlated and the performance of models trained on the resulting feature spaces is significantly improved. Examples for both feature spaces are shown in figure <ref type="figure" target="#fig_6">11</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Use of a different feature extractor</head><p>We use the inceptionV3 feature extractor, used for the calculation of FID-scores, to investigate the dependence of our model on the MoCo feature extractor used in all our experiments. As inceptionV3 is trained as a classifier, we use the penultimate layer for feature extraction. We use the celebA dataset for comparison, as the inceptionV3 model only works for inputs of size 299 by 299 pixels or larger. To use the same architecture as for our MoCo experiments, we project the 2048 dimensional inceptionV3 feature space on 128 dimensions by summing over fixed groups of 16 features. We show the results in table <ref type="table" target="#tab_7">11</ref> and compare to the performance on the MoCo feature space. The performance drops for all methods by about 4 AUROC compared to the experiments on the MoCo feature space. This experiment demonstrates that the advantage of our method is not feature space dependent and that the MoCo feature extractor is a good choice for all methods.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.5 CIFAR-100 results and standard deviations</head><p>We report in table <ref type="table" target="#tab_9">13</ref> the AUROCS for all CIFAR-100 clases for all methods and in table <ref type="table" target="#tab_0">14</ref> the standard deviations for our methods.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.6 Significance tests</head><p>Following the procedure in <ref type="bibr" target="#b12">Demšar (2006)</ref>, we test the significance of our method against the benchmark methods with the Wilcoxon signed ranks test <ref type="bibr" target="#b50">(Wilcoxon, 1945)</ref>. We use the means over three runs to compare the different methods. The p-values for the null-hypothesis "our model does not outperform the benchmark method" are shown in figure <ref type="figure" target="#fig_7">12</ref> (CIFAR-10) and figure 13 (CIFAR-100). The fine-tuned methods outperforms  Table 14: Standard deviations over three runs for our method Contrastive normalizing flow (CF) and the baseline methods 'Flow' and 'Flow-ratio' for all CIFAR-100 classes.</p><p>class Flow Flow-ratio CF (ours) CF-FT (ours) 0 91.7 ± 0.3 93.1 ± 0.6 92.6 ± 0.4 93.8 ± 0.0 1 92.7 ± 0.9 92.9 ± 0.9 94.1 ± 0.2 94.9 ± 0.4 2 91.7 ± 0.3 96.0 ± 0.1 97.3 ± 0.2 97.9 ± 0.0 3 92.7 ± 0.4 96.5 ± 1.0 95.9 ± 0.5 97.1 ± 0.2 4 91.7 ± 0.5 97.0 ± 0.3 96.8 ± 0.2 97.4 ± 0.4 5 92.7 ± 0.4 94.5 ± 0.3 95.0 ± 0.1 95.4 ± 0.2 6 91.7 ± 0.2 97.2 ± 0.2 97.3 ± 0.6 97.6 ± 0.4 7 92.7 ± 0.2 94.5 ± 0.5 94.3 ± 0.2 95.3 ± 0.4 8 91.7 ± 0.3 95.1 ± 0.8 95.0 ± 0.1 95.8 ± 0.1 9 92.7 ± 0.0 95.9 ± 0.3 97.1 ± 0.6 97.8 ± 0.3 10 96.3 ± 0.6 96.1 ± 0.6 97.0 ± 0.6 97.1 ± 0.1 11 93.2 ± 0.0 93.6 ± 0.7 94.5 ± 0.2 94.4 ± 0.4 12 90.1 ± 1.4 89.7 ± 0.5 91.4 ± 0.6 92.4 ± 0.2 13 91.9 ± 0.4 91.7 ± 0.5 91.7 ± 0.7 91.7 ± 0.3 14 97.9 ± 0.5 92.6 ± 0.5 97.9 ± 0.7 98.6 ± 0.4 15 88.8 ± 0.7 89.1 ± 0.2 90.9 ± 0.5 92.0 ± 0.3 16 90.3 ± 0.9 91.0 ± 0.5 91.4 ± 0.5 92.2 ± 0.3 17 97.4 ± 0.3 98.0 ± 0.2 98.4 ± 0.1 98.5 ± 0.2 18 96.7 ± 0.3 96.8 ± 0.5 96.1 ± 0.6 97.2 ± 0.6 19 94.7 ± 0.4 95.0 ± 0.3 95.6 ± 0.5 96.5 ± 0.1 mean 93.0 ± 0.2 94.6 ± 0.2 95.0 ± 0.1 95.7 ± 0.1 Figure 13: p-values for null-hypothesis "our model does not outperform the benchmark method" for all methods on CIFAR-100 all baseline methods significantly for a significance level of 0.05. For CelebA and the dataset setting, the number of samples (n=2 and n=3) is too small for the wilcoxon test. However, in the dataset-vs-dataset setting, our methods outperform the baselines by a clear margin of more than two standard deviations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.7 Compute resources</head><p>Our experiments were performed on a GPU cluster using one cluster node with one Nvidia V100-32GB GPU and 2 CPU using 16 GB RAM. A training run of our contrastive normalizing flow took approximately 30 minutes. In this publication we show the results of about 200 training runs of the contrastive normalizing flow. Not included in this estimate are baseline method runs and research runs. Our organization is carbon neutral so that all its activities including research activities do not leave a carbon footprint. This includes our GPU clusters on which the experiments have been performed.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.8 Beyond the Image Domain</head><p>To further investigate our method we apply the contrastive normalizing flow to another data modality: We use the credit card fraud dataset from <ref type="url" target="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud</ref>, and apply our contrastive normalizing flow. As a contrastive distribution we use the uncorrelated marginal distributions by permuting all samples in a batch per feature dimension. We show the results in figure <ref type="figure" target="#fig_2">14</ref>. The contrastive normalizing flow and the standard normalizing flow perform on par (AUROC of 97.5), where the ratio method fails for outlier detection (AUROC of 41). Our contrastive normalizing flow does not outperform the standard normalizing flow, which is not surprising: <ref type="bibr" target="#b27">Kirichenko et al. (2020)</ref> show that low-dimensional image features dominate the likelihood of the normalizing flow and thus lead to problems on image data. This behaviour is not expected on tabular data, where the standard normalizing flow is already a good outlier detection method. We think that the contrastive normalizing flow could be useful for other applications in the tabular and other domains: As shown in our ablation study in 5.2.3, the contrastive normalizing flow can be used for outlier detection with known anomalies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.8.1 Discussion</head><p>For non-image settings, where no broad contrastive dataset like IMAGENET is readily available, the best choice is a set of known outliers. If necessary, this outlier dataset can be enlarged by data augmentation.</p><p>If no outliers are known at training time, a potential fallback is to construct the contrastive distribution as a transformed inlier distribution, e.g., by adding Gaussian noise or using the product of the marginal distributions removing all correlations. However, we found in the tabular data experiment in section A.8</p><p>Figure <ref type="figure" target="#fig_2">14</ref>: Standard Normalizing Flow, Ratio method and Contrastive Normalizing Flow applied on a tabular fraud detection dataset. While the ratio method completely fails in the tabular domain, the contrastive normalizing flow performs on par with the standard normalizing flow. We think that the contrastive normalizing flow can be used beyond the scope of image outlier detection in various data domains.</p><p>Figure <ref type="figure">15</ref>: Training directly on images without a feature extractor: Performance for our model, the ratio method and a standard normalizing flow trained on the CIFAR-10 deer class as in-distribution and a mixture of IMAGENET and the horse class of CIFAR-10 as contrastive dataset. On the left we plot the AUROC score against the horse class included in the mixture (which correspond to a fully supervised setting when µ = 0.0), on the right against all other CIFAR-10 classes (without horse and deer). Standard deviations are computed over three different seeds. Please note that although both graphs use the same trained model, the experimental setting is vastly different: On the left the distribution of the outliers is already known at training time, where on the right we stay in the uniformed outlier detection setting.</p><p>that this did not improve performance compared to a standard normalizing flow. We leave the choice of the contrastive distribution in the challenging setting without known outliers or broad contrastive distribution for future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.9 Applying contrastive normalizing flows on images without a feature extractor</head><p>In this section, we applied the contrastive normalizing flow directly on image data, utilizing the GLOW pytorch implementation from <ref type="url" target="https://github.com/rosinality/glow-pytorch">https://github.com/rosinality/glow-pytorch</ref> with the same experimental setup as our ablation studies in section 5.2. Due to longer compute times, we only conducted experiments on</p><p>Figure <ref type="figure">16</ref>: Training directly on images without a feature extractor: Performance for our model, a standard normalizing flow and the ratio method trained on the CIFAR-10 horse class as in-distribution and of a mixture of IMAGENET and in-distribution data as contrastive dataset. µ denotes the fraction of imagenet samples in the contrastive dataset, so for µ = 1 the contrastive dataset consists only of imagenet samples and for µ = 0 the contrastive dataset contains only samples from the CIFAR-10 horse class. On the right we plot the AUROC score against difficult out-of-distribution cases (deer class of CIFAR-10), on the left against all other CIFAR-10 classes (without horse and deer). Errors are computed over three different seeds.</p><p>a lower resolution of µ (in steps of 0.2). The results shown in Figures 15 and 16 support our findings in section 5.2 using a MoCo feature extractor: The contrastive normalizing flow reliably outperforms the ratio method and the standard normalizing flow. In the informed case, the performance of the contrastive flow without use of a feature extractor is superior to using MoCo, which supports our finding in the paper that the MoCo features have some overlap for semantically similar classes. In the uninformed cases, the performance of all three methods drops compared to the use of the MoCo feature extractor. As we are primarily interested in the uninformed outlier detection setting, the results confirm our choice of the MoCo feature extractor. This performance improvement can also be observed for standard outlier detection methods reported in table <ref type="table" target="#tab_6">8</ref>.</p><p>However, there are still several open questions and areas for improvement when employing contrastive normalizing flow on image data, e.g., sampling from the difference distribution trained on full images produces NaNs in the backward pass, which still needs to be investigated. It is possible that the training process requires further refinement and hyperparameter tuning, or we need a better understanding of high-dimensional (difference) distributions. Additionally, the contrastive normalizing flow could benefit from architectural improvements, as we observed that training using GLOW architecture on full images was unstable in comparison to training on MoCo features. In conclusion, further research is necessary to effectively apply contrastive normalizing flows directly on image data for outlier detection and other applications.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.10 Qualitative examples for inlier and anomalies</head><p>We show additional visual examples from the IN-DIST and OOD test set. IN-DIST test images with a low outlier score are shown in figure <ref type="figure" target="#fig_8">17</ref>, IN-DIST test images with a high outlier score in figure <ref type="figure" target="#fig_9">18</ref> and OOD test images with a low outlier score shown in figure <ref type="figure" target="#fig_10">19</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.11 Receiver Operating Characteristic</head><p>To further illustrate our method, we investigate ROC curves for the CIFAR-10 deer class. We use the same experimental setting as in figure <ref type="figure">1</ref>: the deer class of CIFAR-10 is used as inlier distribution and IMAGENET is used for all contrastive methods as contrastive dataset. To see the performance for two corner cases, we    use two CIFAR-10 classes separately as anomalies: Our model showed for the pair of deer and horse class the worst performance over all CIFAR-10 pairs (when trained on deer as inlier), even in the supervises case (section 5.2.3) our model and the likelihood ratio model reach only an AUROC of 95. In contrast, for the deer class as inlier and truck class as outlier, our model shows almost perfect separation. See table <ref type="table" target="#tab_2">3</ref> for the confusion matrix over all classes. The ROC curves for both outlier classes and various methods are shown in figure <ref type="figure" target="#fig_11">20</ref>. When plotting the outlier detection performance for the horse class of CIFAR-10 (hard outliers), our contrastive normalizing flow (cnf) and the fine-tuned normalizing flow (cf-ft) show the best performance with an AUROC of 73 respectively 75. For the truck class (easy outliers) almost all models can separate nearly perfectly between inliers and anomalies.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Schematic overview of our method. Standard normalizing flow in black. The feature extractor is an optional extension, which further improves the performance for image data. We do not use an feature extractor for tabular data and for our toy experiments.</figDesc><graphic coords="4,72.00,81.86,468.00,117.12" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Example of an 1D contrastive normalizing flow: We train on samples x ∼ p = N (0, 1) as indistribution and y ∼ q = N (1, 2) as contrastive dataset. The training distributions p and q are shown on the left. The learned distribution of our contrastive normalizing flow method and the analytic normalised positive difference between the ground truth densities are shown on the right. The black lines connect equivalent points in both diagrams.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Learned in-distribution scores for the density ratio method and our contrastive normalizing flow on a 2D toy examples. For better visualisation, we plot the exponential of the in-distribution score (equivalent to the exponential of the negative outlier score used throughout the paper). On the left the ground truth samples for the in-distribution and the contrastive data are shown. While the ratio method has the highest in-distribution scores far away from both distributions in the lower left, the contrastive flow in-distribution score captures the inliers well.</figDesc><graphic coords="8,72.00,81.86,468.00,175.91" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 8 :</head><label>8</label><figDesc>Figure 8: Visual examples from selected CIFAR-10 classes of the IN-DIST and OOD test sets. Every row shows a CIFAR-10 class as IN-DIST. From left to right: the three images with the lowest outlier score of the IN-DIST test set, the three images with the lowest outlier score of the OOD test set and the three images of the IN-DIST test set with the highest outlier score.</figDesc><graphic coords="13,72.00,81.86,468.02,271.82" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 9 :</head><label>9</label><figDesc>Figure9: Density plots for models trained on samples x ∼ p = N (0, 1) as in-distribution and y ∼ q = N (1, 2) as contrastive dataset for different thresholds . On the right, the densities and thresholds are plotted in log space. Because = 0.0 is larger than the in-distribution log density, the contrastive dataset is ignored while training and the in-distribution density is learned. For large the approximation of the in-distribution suffers.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 10 :</head><label>10</label><figDesc>Figure10: Histograms for in-distribution and out-of-distribution outlier scores for contrastive normalizing flows trained on the CIFAR-10 cat class as in-distribution, with different thresholds . The AUROC score is constant over all models (92.8 ± 0.4)</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 11 :</head><label>11</label><figDesc>Figure 11: Qualitative comparison of the original and finetuned MoCo feature space. In the original MoCo feature space, the dimensions have a strong correlation for images of different classes, while in the finetuned MoCo feature space the feature dimensions are not correlated across different classes.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 12 :</head><label>12</label><figDesc>Figure12: p-values for null-hypothesis "our model does not outperform the benchmark method" for all methods on CIFAR-10</figDesc><graphic coords="28,95.40,81.86,421.20,65.85" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 17 :</head><label>17</label><figDesc>Figure 17: Examples of images with low outlier score of the IN-DIST test set for all CIFAR-10 classes. Every row shows examples for a model trained on one CIFAR-10 class as IN-DIST.</figDesc><graphic coords="31,149.22,83.09,313.56,611.67" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 18 :</head><label>18</label><figDesc>Figure 18: Examples of images with high outlier score of the IN-DIST test set for all CIFAR-10 classes. Every row shows examples for a model trained on one CIFAR-10 class as IN-DIST.</figDesc><graphic coords="32,149.22,83.09,313.56,611.67" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>Figure 19 :</head><label>19</label><figDesc>Figure 19: Examples of images with low outlier score of the OOD test set for all CIFAR-10 classes. Every row shows examples for a model trained on one CIFAR-10 class as IN-DIST.</figDesc><graphic coords="33,149.22,83.09,313.56,611.67" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 20 :</head><label>20</label><figDesc>Figure 20: ROC curves for the CIFAR-10 deer class as in-distribution, IMAGENET as contrastive dataset and the horse class as difficult OOD cases and the truck class as easy OOD cases. We plot MSE and MSEratio with the flow models. We see that our contrastive normalizing flow method has an advantage over all other methods for low outlier scores in the case of difficult OOD samples. The fine-tuned contrastive normalizing flow improves for allmost all scores.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Comparison of our contrastive normalizing flow with the standard normalizing flow and the ratio method.</figDesc><table><row><cell>Method</cell><cell>Normalized score Single model</cell><cell>Use of contrastive data</cell><cell>Behaviour for p,q«1</cell><cell>Reduces influence of low-level features</cell></row><row><cell>Standard NF</cell><cell></cell><cell></cell><cell>stable for p«1</cell><cell></cell></row><row><cell>Ratio method</cell><cell></cell><cell></cell><cell>unstable</cell><cell></cell></row><row><cell>Contrastive NF</cell><cell></cell><cell></cell><cell>stable</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>AUROC scores on CIFAR-10 classes for the One-Vs-Rest setting. PCA, KDE and KNN are taken from the PyOD library(Zhao et al., 2019a). GOAD from Bergman and Hoshen (2020), CSI from<ref type="bibr" target="#b48">Tack et al. (2020)</ref>, and Rot+T(rans) fromHendrycks et al. (2019b). MSE, MSE-ratio, and Flow are three ablation methods of our method contrastive normalizing flow (CF). Flow-ratio is the 'Hierarchies of Distributions'method by<ref type="bibr" target="#b45">Schirrmeister et al. (2020)</ref>, but applied on the MoCo feature space. OE denotes the outlier exposure method byHendrycks et al. (2019a). All methods within one standard deviation of the best AUROC score per class are highlighted. † denotes methods using an contrastive dataset.</figDesc><table><row><cell>method</cell><cell>plane</cell><cell>car</cell><cell>bird</cell><cell>cat</cell><cell>deer</cell></row><row><cell>KDE</cell><cell>94.4</cell><cell>99.1</cell><cell>90.4</cell><cell>90.4</cell><cell>93.3</cell></row><row><cell>PCA</cell><cell>94.2</cell><cell>98.9</cell><cell>90.6</cell><cell>90.4</cell><cell>93.2</cell></row><row><cell>KNN</cell><cell>96.0</cell><cell>98.7</cell><cell>92.3</cell><cell>90.4</cell><cell>93.6</cell></row><row><cell>GOAD</cell><cell>75.5</cell><cell>94.1</cell><cell>81.8</cell><cell>72.0</cell><cell>83.7</cell></row><row><cell>Rot+T</cell><cell>77.5</cell><cell>96.9</cell><cell>87.3</cell><cell>80.9</cell><cell>92.7</cell></row><row><cell>CSI</cell><cell>89.9</cell><cell>99.1</cell><cell>93.1</cell><cell>86.4</cell><cell>93.9</cell></row><row><cell>MSE</cell><cell>94.6</cell><cell>99.1</cell><cell>90.4</cell><cell>90.5</cell><cell>93.7</cell></row><row><cell>MSE-ratio  †</cell><cell>92.8</cell><cell>98.5</cell><cell>89.8</cell><cell>89.7</cell><cell>91.8</cell></row><row><cell>Flow</cell><cell>96.1 ± 0.2</cell><cell>97.5 ± 0.2</cell><cell>92.6 ± 0.2</cell><cell>89.8 ± 0.4</cell><cell>93.3 ± 0.3</cell></row><row><cell>Flow-ratio  †</cell><cell>95.9 ± 0.2</cell><cell>97.7 ± 0.4</cell><cell>93.5 ± 0.5</cell><cell>90.0 ± 0.1</cell><cell>93.2 ± 0.5</cell></row><row><cell>OE †</cell><cell cols="4">96.5 ± 0.8 99.2 ± 0.1 92.9 ± 1.7 92.6 ± 0.6</cell><cell>93.8 ± 0.3</cell></row><row><cell>CF (ours)  †</cell><cell cols="4">96.9 ± 0.3 99.0 ± 0.1 94.6 ± 0.1 92.8 ± 0.4</cell><cell>93.5 ± 0.4</cell></row><row><cell>CF</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Confusion matrix on CIFAR-10 for the contrastive normalizing flow (CF). Every row shows results for a model trained on one Cifar-10 class as inlier distribution and evaluated against all other CIFAR-10 classes. Hard cases (AUROC&lt;90) are printed bold.</figDesc><table><row><cell></cell><cell>plane car bird</cell><cell>cat</cell><cell>deer</cell><cell>dog</cell><cell cols="2">frog horse ship truck</cell><cell>mean</cell></row><row><cell>plane</cell><cell cols="5">98.3 96.5 98.7 98.2 99.4 98.1</cell><cell>98.2 88.3 97.2</cell><cell>96.9</cell></row><row><cell>car</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 5 :</head><label>5</label><figDesc>AUROC scores in the dataset-vs-dataset setting. We train on CIFAR-10 as IN-DIST and IMA-GENET as contrastive distribution. Additional results are reported in table 10. The standard deviations are taken over three runs. All models within one standard deviation of the best performing model are highlighted.</figDesc><table><row><cell>method</cell><cell cols="3">CIFAR10 vs CIFAR100 CIFAR10 vs SVHN CIFAR10 vs celebA</cell><cell>mean</cell></row><row><cell>MSE</cell><cell>70.0 ± 0.0</cell><cell>20.0 ± 0.0</cell><cell>92.2 ± 0.0</cell><cell>60.7 ± 0.0</cell></row><row><cell>MSE-Ratio †</cell><cell>74.8 ± 0.0</cell><cell>42.0 ± 0.0</cell><cell>91.5 ± 0.0</cell><cell>69.4 ± 0.0</cell></row><row><cell>Flow</cell><cell>82.9 ± 0.6</cell><cell>65.4 ± 3.3</cell><cell>100 ± 0.1</cell><cell>82.8 ± 1.1</cell></row><row><cell>Flow-ratio  †</cell><cell>84.7 ± 0.3</cell><cell>68.3 ± 6.6</cell><cell>100 ± 0.0</cell><cell>83.3 ± 2.2</cell></row><row><cell>OE †</cell><cell>81.3 ± 0.9</cell><cell>65.0 ± 2.3</cell><cell>99.9 ± 0.1</cell><cell>82.8 ± 0.8</cell></row><row><cell>CF (ours)  †</cell><cell>84.4 ± 0.3</cell><cell>90.3 ± 1.5</cell><cell>99.8 ± 0.3</cell><cell>91.5 ± 0.5</cell></row><row><cell>CF-FT (ours)  †</cell><cell>84.7 ± 0.2</cell><cell>84.7 ± 1.4</cell><cell>99.7 ± 0.4</cell><cell>89.6 ± 0.5</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 6 :</head><label>6</label><figDesc>Hyperparameter settings for all contrastive normalizing flow experiments. CF stands for our contrastive normalizing flow model.</figDesc><table><row><cell>Hyperparameter</cell><cell></cell></row><row><cell>Batchsize</cell><cell>256</cell></row><row><cell>Optimizer</cell><cell>Adam</cell></row><row><cell>Learning rate</cell><cell>10 -3</cell></row><row><cell>CF implementation</cell><cell>Freia (Ardizzone et al., 2018-2023)</cell></row><row><cell>CF architecture</cell><cell>8 Freia AllInOneBlocks</cell></row><row><cell>CF subnetwork</cell><cell>MLP with 512 hidden layers and ReLU act.</cell></row><row><cell>CF affine clamping</cell><cell>3.</cell></row><row><cell>CF dimensions</cell><cell>128 (MoCo output)</cell></row><row><cell>Contrastive loss clamping</cell><cell>0.</cell></row><row><cell>MoCo implementation</cell><cell>He et al. (2020)</cell></row><row><cell>MoCo finetuning</cell><cell>Added 32*32 downsampling to preprocessing</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 7 :</head><label>7</label><figDesc>AUROC for different methods of the PyOD(Zhao et al., 2019a) library on the CIFAR-10 one-vsrest setting with standard deviation over three runs. The first column shows the results on the image data, the second on unnormalized MoCo features and the last on normalized MoCo features. Using normalized MoCo features gives the best results for most methods. The three best performing methods KDE, PCA and KNN were reported in table 2. The small standard deviations for the deterministic models (COPOD, LOF, MCD, ABOD, KDE, PCA and KNN) are introduced by the MoCo preprocessing and upsampling. They are reduced by the normalization, such that the rounded values are 0.0 for the last four methods.</figDesc><table><row><cell>Method</cell><cell cols="3">No Feature extractor FE + No Normalization FE + Normalization</cell></row><row><cell>COPOD</cell><cell>54.8 ± 0.0</cell><cell>63.0 ± 0.1</cell><cell>86.3 ± 0.1</cell></row><row><cell>INNE</cell><cell>57.6 ± 0.7</cell><cell>77.9 ± 0.7</cell><cell>88.6 ± 0.6</cell></row><row><cell>LOF</cell><cell>57.5 ± 0.0</cell><cell>94.2 ± 0.1</cell><cell>89.9 ± 0.1</cell></row><row><cell>MCD</cell><cell>-</cell><cell>92.6 ± 0.0</cell><cell>91.6 ± 0.1</cell></row><row><cell>iForest</cell><cell>59.8 ± 0.2</cell><cell>79.5 ± 0.6</cell><cell>92.2 ± 0.2</cell></row><row><cell>Sampling</cell><cell>58.8 ± 1.2</cell><cell>82.0 ± 1.6</cell><cell>93.5 ± 0.3</cell></row><row><cell>ABOD</cell><cell>58.7 ± 0.0</cell><cell>92.9 ± 0.1</cell><cell>94.0 ± 0.0</cell></row><row><cell>KDE</cell><cell>54.3 ± 0.0</cell><cell>77.3 ± 0.1</cell><cell>94.7 ± 0.0</cell></row><row><cell>PCA</cell><cell>58.7 ± 0.0</cell><cell>79.4 ± 0.1</cell><cell>94.9 ± 0.0</cell></row><row><cell>KNN</cell><cell>59.1 ± 0.0</cell><cell>91.5 ± 0.1</cell><cell>95.6 ± 0.0</cell></row><row><cell>CF (ours)</cell><cell>-</cell><cell>95.8 ± 0.2</cell><cell>96.5 ± 0.1</cell></row><row><cell cols="2">A.3 PyOD Experiments</cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 8 :</head><label>8</label><figDesc>AUROC for different methods of the PyOD(Zhao et al., 2019a) library on the CIFAR-100 one-vsrest setting with standard deviation over three runs. The first column shows the results on the image data, the second on unnormalized MoCo features and the last on normalized MoCo features. Using normalized MoCo features gives the best results most methods. The three best performing methods KDE, PCA and KNN were reported in table 2. The small standard deviations for the deterministic models (COPOD, LOF, MCD, ABOD, KDE, PCA and KNN) are introduced by the MoCo preprocessing and upsampling. They are reduced by the normalization, such that the rounded values are 0.0 for the last three methods.</figDesc><table><row><cell>Method</cell><cell cols="3">No Feature Extractor FE + No Normalization FE + Normalization</cell></row><row><cell>COPOD</cell><cell>53.0 ± 0.0</cell><cell>54.0 ± 0.1</cell><cell>73.4 ± 0.2</cell></row><row><cell>INNE</cell><cell>57.2 ± 0.7</cell><cell>69.9 ± 0.4</cell><cell>83.3 ± 1.0</cell></row><row><cell>LOF</cell><cell>59.9 ± 0.0</cell><cell>90.1 ± 0.1</cell><cell>87.2 ± 0.1</cell></row><row><cell>iForest</cell><cell>59.5 ± 0.3</cell><cell>71.2 ± 0.4</cell><cell>89.3 ± 0.2</cell></row><row><cell>Sampling</cell><cell>58.4 ± 0.4</cell><cell>77.1 ± 0.7</cell><cell>91.2 ± 0.5</cell></row><row><cell>MCD</cell><cell>-</cell><cell>91.5 ± 0.0</cell><cell>91.5 ± 0.2</cell></row><row><cell>ABOD</cell><cell>60.2 ± 0.0</cell><cell>89.9 ± 0.1</cell><cell>92.8 ± 0.1</cell></row><row><cell>KDE</cell><cell>54.0 ± 0.0</cell><cell>67.9 ± 0.0</cell><cell>93.0 ± 0.0</cell></row><row><cell>PCA</cell><cell>57.0 ± 0.0</cell><cell>70.5 ± 0.1</cell><cell>93.2 ± 0.0</cell></row><row><cell>KNN</cell><cell>60.0 ± 0.0</cell><cell>86.4 ± 0.0</cell><cell>94.8 ± 0.0</cell></row><row><cell>CF (ours)</cell><cell>-</cell><cell>93.8 ± 0.2</cell><cell>95.1 ± 0.1</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 11 :</head><label>11</label><figDesc>Performance of our model and ablation methods on the (projected) inceptionV3 feature space.</figDesc><table><row><cell cols="5">IN-DIST Flow (inceptionV3) Ratio (inceptionV3) CF (ours, inceptionV3) CF (ours, MoCo)</cell></row><row><cell>male</cell><cell>74.4 ± 1.1</cell><cell>75.1 ± 2.7</cell><cell>78.2 ± 3.8</cell><cell>83.8 ± 3.2</cell></row><row><cell>female</cell><cell>82.0 ± 2.4</cell><cell>82.0 ± 2.8</cell><cell>83.1 ± 2.4</cell><cell>87.1 ± 2.6</cell></row><row><cell>average</cell><cell>78.7 ± 1.3</cell><cell>78.6 ± 2.0</cell><cell>80.7 ± 2.2</cell><cell>85.3 ± 2.1</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 12 :</head><label>12</label><figDesc>Ablation for normalization of the MoCo features. Normalization the features improves clustering, as one can see by the improvement on our MSE baseline.</figDesc><table><row><cell></cell><cell cols="4">Without Norm. With Norm.</cell></row><row><cell>dataset</cell><cell cols="2">MSE CF</cell><cell cols="2">MSE CF</cell></row><row><cell>CIFAR-10</cell><cell>77.1</cell><cell>95.8</cell><cell>94.3</cell><cell>96.5</cell></row><row><cell cols="2">CIFAR-100 67.6</cell><cell>93.8</cell><cell>92.2</cell><cell>95.1</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 13 :</head><label>13</label><figDesc>AUROC scores on CIFAR-100 superclasses for the One-Vs-Rest setting. Our method contrastive normalizing flow (CF) hast the best outlier detection performance over all classes. Best AUROC scores per class are bold. † denotes methods using a contrastive dataset.</figDesc><table><row><cell>method</cell><cell>0</cell><cell>1</cell><cell>2</cell><cell>3</cell><cell>4</cell><cell>5</cell><cell>6</cell><cell>7</cell><cell>8</cell><cell>9</cell><cell></cell></row><row><cell>KDE</cell><cell>90.7</cell><cell>91.0</cell><cell>96.4</cell><cell>95.2</cell><cell>95.7</cell><cell>90.9</cell><cell>96.4</cell><cell>92.7</cell><cell>92.6</cell><cell>96.5</cell><cell></cell></row><row><cell>PCA</cell><cell>91.2</cell><cell>91.0</cell><cell>96.6</cell><cell>95.9</cell><cell>95.6</cell><cell>90.9</cell><cell>96.1</cell><cell>93.2</cell><cell>92.9</cell><cell>96.7</cell><cell></cell></row><row><cell>KNN</cell><cell>91.6</cell><cell>92.7</cell><cell cols="5">96.3 97.1 97.2 95.4 97.2</cell><cell>94.5</cell><cell>95.6</cell><cell>96.5</cell><cell></cell></row><row><cell>CSI</cell><cell>86.3</cell><cell>84.8</cell><cell>88.9</cell><cell>85.7</cell><cell>93.7</cell><cell>81.9</cell><cell>91.8</cell><cell>83.9</cell><cell>91.6</cell><cell>95.0</cell><cell></cell></row><row><cell>MSE</cell><cell>90.0</cell><cell>90.5</cell><cell>96.4</cell><cell>94.5</cell><cell>94.9</cell><cell>89.3</cell><cell>96.0</cell><cell>92.0</cell><cell>91.7</cell><cell>96.0</cell><cell></cell></row><row><cell>MSE-ratio  †</cell><cell>90.5</cell><cell>89.5</cell><cell>95.8</cell><cell>95.3</cell><cell>94.7</cell><cell>90.6</cell><cell>95.9</cell><cell>92.6</cell><cell>93.4</cell><cell>96.5</cell><cell></cell></row><row><cell>Flow</cell><cell>91.7</cell><cell>92.7</cell><cell>91.7</cell><cell>92.7</cell><cell>91.7</cell><cell>92.7</cell><cell>91.7</cell><cell>92.7</cell><cell>91.7</cell><cell>92.7</cell><cell></cell></row><row><cell>Flow-ratio  †</cell><cell>93.1</cell><cell>92.9</cell><cell>96.0</cell><cell>96.5</cell><cell>97.0</cell><cell>94.5</cell><cell>97.2</cell><cell>94.5</cell><cell>95.1</cell><cell>95.9</cell><cell></cell></row><row><cell>OE  †</cell><cell>93.3</cell><cell>94.2</cell><cell>94.8</cell><cell>96.8</cell><cell>97.1</cell><cell>94.4</cell><cell>95.5</cell><cell>94.9</cell><cell>95.3</cell><cell>97.2</cell><cell></cell></row><row><cell>CF (ours)  †</cell><cell>92.6</cell><cell>94.1</cell><cell>97.3</cell><cell>95.9</cell><cell>96.8</cell><cell>95.0</cell><cell>97.3</cell><cell>94.3</cell><cell>95.0</cell><cell>97.1</cell><cell></cell></row><row><cell cols="11">CF-FT (ours)  † 93.8 94.9 97.9 97.1 97.4 95.4 97.6 95.3 95.8 97.8</cell><cell></cell></row><row><cell>method</cell><cell>10</cell><cell>11</cell><cell>12</cell><cell>13</cell><cell>14</cell><cell>15</cell><cell>16</cell><cell>17</cell><cell>18</cell><cell>19</cell><cell>mean</cell></row><row><cell>KDE</cell><cell>96.1</cell><cell>92.0</cell><cell>88.7</cell><cell>88.3</cell><cell>96.7</cell><cell>88.8</cell><cell>85.9</cell><cell>97.8</cell><cell>96.4</cell><cell>91.5</cell><cell>93.0</cell></row><row><cell>PCA</cell><cell>96.3</cell><cell>92.0</cell><cell>89.5</cell><cell>88.0</cell><cell>96.7</cell><cell>88.6</cell><cell>86.9</cell><cell>97.8</cell><cell>96.0</cell><cell>91.3</cell><cell>93.2</cell></row><row><cell>KNN</cell><cell cols="3">97.4 94.6 92.3</cell><cell>90.6</cell><cell>98.5</cell><cell>88.8</cell><cell>90.7</cell><cell cols="3">97.8 97.3 94.0</cell><cell>94.8</cell></row><row><cell>CSI</cell><cell>94.0</cell><cell>90.1</cell><cell>90.3</cell><cell>81.5</cell><cell>94.4</cell><cell>85.6</cell><cell>83.0</cell><cell>97.5</cell><cell>95.9</cell><cell>95.1</cell><cell>89.6</cell></row><row><cell>MSE</cell><cell>95.8</cell><cell>90.7</cell><cell>88.0</cell><cell>87.0</cell><cell>95.5</cell><cell>87.0</cell><cell>85.5</cell><cell>97.6</cell><cell>95.2</cell><cell>89.4</cell><cell>92.2</cell></row><row><cell>MSE-ratio †</cell><cell>95.3</cell><cell>92.7</cell><cell>88.8</cell><cell>87.9</cell><cell>96.7</cell><cell>88.7</cell><cell>85.7</cell><cell>96.1</cell><cell>95.9</cell><cell>90.2</cell><cell>92.3</cell></row><row><cell>Flow</cell><cell>96.3</cell><cell>93.2</cell><cell>90.1</cell><cell>91.9</cell><cell>97.9</cell><cell>88.8</cell><cell>90.3</cell><cell>97.4</cell><cell>96.7</cell><cell>94.7</cell><cell>93.0</cell></row><row><cell>Flow-ratio †</cell><cell>96.1</cell><cell>93.6</cell><cell>89.7</cell><cell>91.7</cell><cell>92.6</cell><cell>89.1</cell><cell>91.0</cell><cell>98.0</cell><cell>96.8</cell><cell>95.0</cell><cell>94.6</cell></row><row><cell>OE  †</cell><cell cols="2">97.4 94.2</cell><cell cols="3">92.0 92.0 98.4</cell><cell>91.5</cell><cell>91.3</cell><cell>98.4</cell><cell>97.0</cell><cell>95.2</cell><cell>95.0</cell></row><row><cell>CF (ours) †</cell><cell>97.0</cell><cell>94.5</cell><cell>91.4</cell><cell>91.7</cell><cell>97.9</cell><cell>90.9</cell><cell>91.4</cell><cell>98.4</cell><cell>96.1</cell><cell>95.6</cell><cell>95.0</cell></row><row><cell>CF-FT (ours) †</cell><cell>97.1</cell><cell cols="9">94.4 92.4 91.7 98.6 92.0 92.2 98.5 97.2 96.5</cell><cell>95.7</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>We use the GLOW pytorch implementation of https://github.com/rosinality/glow-pytorch and used the default hyperparameters.</p></note>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head>Acknowledgments</head><p>We want to thank all our TMLR reviewers, in particular Reviewer wnbF from the first submission for the comments and questions which helped to significantly strengthen the paper. Furthermore we want to thank <rs type="person">Felix Draxler</rs>, <rs type="person">Dan Zhang</rs> and <rs type="person">Philipp Geiger</rs> for proofreading the manuscript and their helpful suggestions. We would like to acknowledge the TMLR editorial team for their efficient and professional handling of the submission process.</p></div>
+			</div>			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Appendix A.1 Training Pseudocode</head><p>To clarify how the model is trained, we report the training process in pseudocode in algorithm 1.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Algorithm 1 Training process</head><p>With MoCo feature extractor, density estimator T θ and nll θ (x) = -log probability T θ (x) for all epochs do for all batches x ∼ inlier data and y ∼ contrastive data do for all x i ∼ x and</p><formula xml:id="formula_9">y j ∼ y do xi = MoCo(x i ), ŷj = MoCo(y j ) lossPos i = nll θ ( xi ) lossNeg j = nll θ ( ŷj ) lossNeg i = clamp(lossNeg i , None, tsh) end for loss = 1 N N i lossPos i -1 M M j lossNeg j GradientStep(θ, loss) end for end for A.2 Implementation details A.</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Contrastive Loss Clamping</head><p>For our loss, we apply a small deviation from the theory: The second term in equation 6 results in the theoretical optimum p θ (x) = 0 ∀x ∈ supp(q &gt; p), but the loss diverges because lim x→0 log x is unbounded. To handle this mismatch, we clamp log p(x) at a threshold as a lower bound on the likelihood. Therefore the objective leads to log p(x) &lt; ∀x ∈ supp(q &gt; p), which we find to be sufficient for successful outlier detection. For our experiments, we found = 0 sufficient for a good outlier detection performance. For unknown datasets, we recommend to train a standard normalizing flow first and using the distribution of the in-distribution likelihoods to determine a constant clamping parameter, e.g. the 10% quantile of the indistribution log density plus a fixed offset (e.g., ln(10) = 2.3) . We investigate the influence of the threshold in the appendix in A.4 and find that the outlier detection performance is constant under reasonable changes of .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2.2 MoCo Finetuning</head><p>For datasets with image sizes significantly smaller than the images used in the MoCo implementation with 224 by 224 pixels, the features are dominated by upsampling artefacts and are highly correlated between different images. To reduce this problem without changing the setup, we finetuned a MoCo trained on 244*244 images on smaller images by shrinking IMAGENET images to 32 by 32 pixels and then using upsamling to 224 by 224 pixels again. We discuss this in appendix A.4.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2.3 Hyperparameter settings</head><p>As our contrastive normalizing flow, a standard normalizing flow and the ratio method use the same architecture and similar training procedures, we decided to use a standard architecture similiar to the architecture proposed in <ref type="url" target="https://vislearn.github.io/FrEIA/_build/html/tutorial/examples/fully_connected.html">https://vislearn.github.io/FrEIA/_build/html/tutorial/examples/fully_connected.  html</ref>. We used the AUROC score between in-distribution validation set and imagenet validation set (contrastive) as proxy for the outlier performance and tuned our method and all our ablation methods. For our contrastive normalizing flow, the reported hyperparameter worked best over all real world data experiments. All tested models showed to be robust on small hyperparameter changes. We also used this proxy AUROC to implement early stopping and prevent overfitting.</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Till</forename><surname>Lynton Ardizzone</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Bungert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ullrich</forename><surname>Draxler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Köthe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Kruse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Schmier</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Sorrenson</surname></persName>
+		</author>
+		<ptr target="https://github.com/VLL-HD/FrEIA" />
+		<title level="m">Framework for Easily Invertible Architectures (FrEIA)</title>
+		<imprint>
+			<biblScope unit="page" from="2018" to="2023" />
+		</imprint>
+		<respStmt>
+			<orgName>Computer Vision and Learning Lab, University of Heidelberg</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">Technical report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<author>
+			<persName><forename type="first">Carsten</forename><surname>Lynton Ardizzone</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Lüth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carsten</forename><surname>Kruse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ullrich</forename><surname>Rother</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Köthe</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1907.02392</idno>
+		<title level="m">Guided image generation with conditional invertible neural networks</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Recognition in terra incognita</title>
+		<author>
+			<persName><forename type="first">Sara</forename><surname>Beery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Grant</forename><surname>Van Horn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pietro</forename><surname>Perona</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the European conference on computer vision (ECCV)</title>
+		<meeting>the European conference on computer vision (ECCV)</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="456" to="473" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Classification-based anomaly detection for general data</title>
+		<author>
+			<persName><forename type="first">Liron</forename><surname>Bergman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yedid</forename><surname>Hoshen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<author>
+			<persName><forename type="first">Liron</forename><surname>Bergman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niv</forename><surname>Cohen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yedid</forename><surname>Hoshen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2002.10445</idno>
+		<title level="m">Deep nearest neighbor anomaly detection</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Learning and the unknown: Surveying steps toward open world recognition</title>
+		<author>
+			<persName><forename type="first">Terrance</forename><forename type="middle">E</forename><surname>Boult</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steve</forename><surname>Cruz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raj</forename><surname>Akshay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manuel</forename><surname>Dhamija</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Gunther</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Walter</forename><forename type="middle">J</forename><surname>Henrydoss</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Scheirer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the AAAI conference on artificial intelligence</title>
+		<meeting>the AAAI conference on artificial intelligence</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="9801" to="9807" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">An effective network intrusion detection using hellinger distance-based monitoring mechanism</title>
+		<author>
+			<persName><forename type="first">Benamar</forename><surname>Bouyeddou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fouzi</forename><surname>Harrou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benamar</forename><surname>Kadri</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2018 International Conference on Applied Smart Systems (ICASS)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="1" to="6" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">A simple framework for contrastive learning of visual representations</title>
+		<author>
+			<persName><forename type="first">Ting</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simon</forename><surname>Kornblith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Norouzi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Hinton</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="1597" to="1607" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">Hyunsun</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Jang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><forename type="middle">A</forename><surname>Alemi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1810.01392</idno>
+		<title level="m">Waic, but why? generative ensembles for robust anomaly detection</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Transformaly-two (feature spaces) are better than one</title>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Matan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shai</forename><surname>Cohen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Avidan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="4060" to="4069" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Sub-image anomaly detection with deep pyramid correspondences</title>
+		<author>
+			<persName><forename type="first">Niv</forename><surname>Cohen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yedid</forename><surname>Hoshen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2005.02357</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Distribution-based anomaly detection in network traffic</title>
+		<author>
+			<persName><forename type="first">Angelo</forename><surname>Coluccia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alessandro</forename><forename type="middle">D</forename><surname>'alconzo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabio</forename><surname>Ricciato</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Classification, and Anomaly Detection to Quality of Experience</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="202" to="216" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Statistical comparisons of classifiers over multiple data sets</title>
+		<author>
+			<persName><forename type="first">Janez</forename><surname>Demšar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Journal of Machine learning research</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page" from="1" to="30" />
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Imagenet: A large-scale hierarchical image database</title>
+		<author>
+			<persName><forename type="first">Jia</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li-Jia</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Fei-Fei</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2009 IEEE conference on computer vision and pattern recognition</title>
+		<imprint>
+			<publisher>Ieee</publisher>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="248" to="255" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Density estimation using real nvp</title>
+		<author>
+			<persName><forename type="first">Laurent</forename><surname>Dinh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jascha</forename><surname>Sohl-Dickstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samy</forename><surname>Bengio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">An image is worth 16x16 words: Transformers for image recognition at scale</title>
+		<author>
+			<persName><forename type="first">Alexey</forename><surname>Dosovitskiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lucas</forename><surname>Beyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Kolesnikov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dirk</forename><surname>Weissenborn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaohua</forename><surname>Zhai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Unterthiner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mostafa</forename><surname>Dehghani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Minderer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Georg</forename><surname>Heigold</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sylvain</forename><surname>Gelly</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Shortcut learning in deep neural networks</title>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Geirhos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jörn-Henrik</forename><surname>Jacobsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Claudio</forename><surname>Michaelis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Zemel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wieland</forename><surname>Brendel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Bethge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><forename type="middle">A</forename><surname>Wichmann</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Nature Machine Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<biblScope unit="page" from="665" to="673" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Moussa Reda Mansour, Svetha Venkatesh, and Anton van den Hengel. Memorizing normality to detect anomaly: Memory-augmented deep autoencoder for unsupervised anomaly detection</title>
+		<author>
+			<persName><forename type="first">Dong</forename><surname>Gong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lingqiao</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vuong</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Budhaditya</forename><surname>Saha</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF International Conference on Computer Vision</title>
+		<meeting>the IEEE/CVF International Conference on Computer Vision</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1705" to="1714" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Cflow-ad: Real-time unsupervised anomaly detection with localization via conditional normalizing flows</title>
+		<author>
+			<persName><forename type="first">Denis</forename><surname>Gudovskiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shun</forename><surname>Ishizaka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kazuki</forename><surname>Kozuka</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Winter Conference on Applications of Computer Vision</title>
+		<meeting>the IEEE/CVF Winter Conference on Applications of Computer Vision</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="98" to="107" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Deep residual learning for image recognition</title>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoqing</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="770" to="778" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Momentum contrast for unsupervised visual representation learning</title>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haoqi</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxin</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saining</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ross</forename><surname>Girshick</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE/CVF conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="9729" to="9738" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Why deep-learning ais are so easy to fool</title>
+		<author>
+			<persName><forename type="first">Douglas</forename><surname>Heaven</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Nature</title>
+		<imprint>
+			<biblScope unit="volume">574</biblScope>
+			<biblScope unit="issue">7777</biblScope>
+			<biblScope unit="page" from="163" to="166" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Deep anomaly detection with outlier exposure</title>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Hendrycks</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mantas</forename><surname>Mazeika</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Dietterich</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Using self-supervised learning can improve model robustness and uncertainty</title>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Hendrycks</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mantas</forename><surname>Mazeika</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saurav</forename><surname>Kadavath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dawn</forename><surname>Song</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">A novelty detection approach to classification</title>
+		<author>
+			<persName><forename type="first">Nathalie</forename><surname>Japkowicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Catherine</forename><surname>Myers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Gluck</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IJCAI</title>
+		<imprint>
+			<publisher>Citeseer</publisher>
+			<date type="published" when="1995">1995</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="518" to="523" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Glow: Generative flow with invertible 1x1 convolutions</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Durk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prafulla</forename><surname>Kingma</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Dhariwal</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in neural information processing systems</title>
+		<imprint>
+			<biblScope unit="page">31</biblScope>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Improved variational inference with inverse autoregressive flow</title>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Durk P Kingma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rafal</forename><surname>Salimans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xi</forename><surname>Jozefowicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Max</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Welling</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in neural information processing systems</title>
+		<imprint>
+			<biblScope unit="volume">29</biblScope>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Why normalizing flows fail to detect out-ofdistribution data</title>
+		<author>
+			<persName><forename type="first">Polina</forename><surname>Kirichenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pavel</forename><surname>Izmailov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">G</forename><surname>Wilson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="20578" to="20589" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Normalizing flows: An introduction and review of current methods</title>
+		<author>
+			<persName><forename type="first">Ivan</forename><surname>Kobyzev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simon Jd</forename><surname>Prince</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marcus</forename><forename type="middle">A</forename><surname>Brubaker</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">43</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<biblScope unit="page" from="3964" to="3979" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">Learning multiple layers of features from tiny images</title>
+		<author>
+			<persName><surname>Krizhevsky</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+		</imprint>
+		<respStmt>
+			<orgName>University of Tront</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">Master&apos;s thesis</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Deep learning face attributes in the wild</title>
+		<author>
+			<persName><forename type="first">Ziwei</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ping</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaogang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoou</forename><surname>Tang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE international conference on computer vision</title>
+		<meeting>the IEEE international conference on computer vision</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="3730" to="3738" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<title level="m" type="main">Anomaly detection for skin disease images using variational autoencoder</title>
+		<author>
+			<persName><forename type="first">Yuchen</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Xu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1807.01349</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Unsupervised anomaly detection in flight data using convolutional variational auto-encoder</title>
+		<author>
+			<persName><forename type="first">Milad</forename><surname>Memarzadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bryan</forename><surname>Matthews</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Avrekh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Aerospace</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="issue">8</biblScope>
+			<biblScope unit="page">115</biblScope>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Do deep generative models know what they don&apos;t know?</title>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Nalisnick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akihiro</forename><surname>Matsukawa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yee</forename><forename type="middle">Whye</forename><surname>Teh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dilan</forename><surname>Gorur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balaji</forename><surname>Lakshminarayanan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<title level="m" type="main">Detecting out-ofdistribution inputs to deep generative models using typicality</title>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Nalisnick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akihiro</forename><surname>Matsukawa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yee</forename><forename type="middle">Whye</forename><surname>Teh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balaji</forename><surname>Lakshminarayanan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1906.02994</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<author>
+			<persName><forename type="first">Aaron</forename><surname>Van Den Oord</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yazhe</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oriol</forename><surname>Vinyals</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1807.03748</idno>
+		<title level="m">Representation learning with contrastive predictive coding</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Normalizing flows for probabilistic modeling and inference</title>
+		<author>
+			<persName><forename type="first">George</forename><surname>Papamakarios</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Nalisnick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danilo</forename><surname>Jimenez Rezende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shakir</forename><surname>Mohamed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balaji</forename><surname>Lakshminarayanan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="2617" to="2680" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Normalizing flows for probabilistic modeling and inference</title>
+		<author>
+			<persName><forename type="first">George</forename><surname>Papamakarios</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Nalisnick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danilo</forename><surname>Jimenez Rezende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shakir</forename><surname>Mohamed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balaji</forename><surname>Lakshminarayanan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">The Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="2617" to="2680" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Ocgan: One-class novelty detection using gans with constrained latent representations</title>
+		<author>
+			<persName><forename type="first">Pramuditha</forename><surname>Perera</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ramesh</forename><surname>Nallapati</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bing</forename><surname>Xiang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="2898" to="2906" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Likelihood ratios for out-of-distribution detection</title>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Peter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emily</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jasper</forename><surname>Fertig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Snoek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Poplin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joshua</forename><surname>Depristo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balaji</forename><surname>Dillon</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Lakshminarayanan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Variational inference with normalizing flows</title>
+		<author>
+			<persName><forename type="first">Danilo</forename><surname>Rezende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shakir</forename><surname>Mohamed</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="1530" to="1538" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">Towards total recall in industrial anomaly detection</title>
+		<author>
+			<persName><forename type="first">Karsten</forename><surname>Roth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Latha</forename><surname>Pemula</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joaquin</forename><surname>Zepeda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bernhard</forename><surname>Schölkopf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Brox</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Gehler</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE/CVF Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="14318" to="14328" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Same same but differnet: Semi-supervised defect detection with normalizing flows</title>
+		<author>
+			<persName><forename type="first">Marco</forename><surname>Rudolph</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bastian</forename><surname>Wandt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bodo</forename><surname>Rosenhahn</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE/CVF winter conference on applications of computer vision</title>
+		<meeting>the IEEE/CVF winter conference on applications of computer vision</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="1907" to="1916" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Deep one-class classification</title>
+		<author>
+			<persName><forename type="first">Lukas</forename><surname>Ruff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Vandermeulen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nico</forename><surname>Goernitz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lucas</forename><surname>Deecke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ahmed</forename><surname>Shoaib</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Siddiqui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emmanuel</forename><surname>Binder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marius</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kloft</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="4393" to="4402" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">A unified survey on anomaly, novelty, open-set, and out of-distribution detection: Solutions and future challenges</title>
+		<author>
+			<persName><forename type="first">Mohammadreza</forename><surname>Salehi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hossein</forename><surname>Mirzaei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Hendrycks</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixuan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Hossein Rohban</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Sabokrou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Transactions of Machine Learning Research</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Understanding anomaly detection with deep invertible networks through hierarchies of distributions and features</title>
+		<author>
+			<persName><forename type="first">Robin</forename><surname>Schirrmeister</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxuan</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tonio</forename><surname>Ball</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="21038" to="21049" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Input complexity and out-of-distribution detection with likelihood-based generative models</title>
+		<author>
+			<persName><forename type="first">Joan</forename><surname>Serrà</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Álvarez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vicenç</forename><surname>Gómez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olga</forename><surname>Slizovskaia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">José</forename><forename type="middle">F</forename><surname>Núñez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jordi</forename><surname>Luque</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Density-based weighting for imbalanced regression</title>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Steininger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Konstantin</forename><surname>Kobs</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Padraig</forename><surname>Davidson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anna</forename><surname>Krause</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Hotho</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Machine Learning</title>
+		<imprint>
+			<biblScope unit="volume">110</biblScope>
+			<biblScope unit="page" from="2187" to="2211" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Csi: Novelty detection via contrastive learning on distributionally shifted instances</title>
+		<author>
+			<persName><forename type="first">Jihoon</forename><surname>Tack</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sangwoo</forename><surname>Mo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jongheon</forename><surname>Jeong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinwoo</forename><surname>Shin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="11839" to="11852" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<monogr>
+		<title level="m" type="main">Anomaly detection of test-time evasion attacks using class-conditional generative adversarial networks</title>
+		<author>
+			<persName><forename type="first">Hang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">J</forename><surname>Miller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Kesidis</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2105.10101</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">Individual comparisons by ranking methods</title>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Wilcoxon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Biometrics</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="issue">6</biblScope>
+			<biblScope unit="page" from="80" to="83" />
+			<date type="published" when="1945">1945</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<analytic>
+		<title level="a" type="main">Autoencoding under normalization constraints</title>
+		<author>
+			<persName><forename type="first">Sangwoong</forename><surname>Yoon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yung-Kyun</forename><surname>Noh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Park</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="12087" to="12097" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<monogr>
+		<title level="m" type="main">Fastflow: Unsupervised anomaly detection and localization via 2d normalizing flows</title>
+		<author>
+			<persName><forename type="first">Jiawei</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ye</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yushuang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liwei</forename><surname>Wu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2111.07677</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<monogr>
+		<title level="m" type="main">Velc: A new variational autoencoder based model for time series anomaly detection</title>
+		<author>
+			<persName><forename type="first">Chunkai</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaocong</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongye</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yingyang</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1907.01702</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<analytic>
+		<title level="a" type="main">Understanding failures in out-of-distribution detection with deep generative models</title>
+		<author>
+			<persName><forename type="first">Lily</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Goldstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rajesh</forename><surname>Ranganath</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="12427" to="12436" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<analytic>
+		<title level="a" type="main">Pyod: A python toolbox for scalable outlier detection</title>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zain</forename><surname>Nasrullah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">20</biblScope>
+			<biblScope unit="page" from="1" to="7" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<monogr>
+		<author>
+			<persName><forename type="first">Zilong</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Birke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bogdan</forename><surname>Robu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sara</forename><surname>Bouchenak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sonia</forename><surname>Ben Mokhtar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lydia</forename><forename type="middle">Y</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rad</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1911.04383</idno>
+		<title level="m">On-line anomaly detection for highly unreliable data</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<analytic>
+		<title level="a" type="main">Deep autoencoding gaussian mixture model for unsupervised anomaly detection</title>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Zong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Renqiang Min</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cristian</forename><surname>Lumezanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daeki</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haifeng</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on learning representations</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

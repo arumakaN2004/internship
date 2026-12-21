@@ -233,8 +233,8 @@ class GeneratePreviousPdfTests(unittest.TestCase):
 			),
 			patch.object(
 				generate_previous,
-				"transform_queries_with_llm",
-				return_value="query",
+				"transform_queries_in_subprocess",
+				return_value=["query"],
 			) as transform_query,
 			patch.object(
 				generate_previous,
@@ -255,9 +255,10 @@ class GeneratePreviousPdfTests(unittest.TestCase):
 			) as retrieve_text,
 			patch.object(
 				generate_previous,
-				"generate_response",
-				return_value=Mock(answer="answer"),
-			) as generate,
+				"prepare_generation_chunks",
+				return_value=[{"text": "prepared chunk"}],
+			),
+			patch.object(generate_previous, "generate_answers_in_subprocess") as generate,
 			patch.object(generate_previous, "save_similarity_results"),
 			patch.dict(sys.modules, {"src.model": model_module}),
 		):
@@ -275,29 +276,31 @@ class GeneratePreviousPdfTests(unittest.TestCase):
 				retries=3,
 			),
 		)
-		self.assertEqual(
-			generate.call_args.args[1],
-			[{"text": "GROBID body text.", "source": "A paper"}],
-		)
-		self.assertEqual(transform_query.call_args.kwargs["model_name"], "query-model")
-		self.assertEqual(transform_query.call_args.kwargs["temperature"], 0.35)
-		self.assertEqual(transform_query.call_args.kwargs["max_new_tokens"], 48)
-		self.assertEqual(transform_query.call_args.kwargs["max_model_len"], 8192)
-		self.assertEqual(transform_query.call_args.kwargs["max_num_seqs"], 4)
-		self.assertEqual(
-			transform_query.call_args.kwargs["gpu_memory_utilization"],
-			0.65,
+		transform_query.assert_called_once_with(
+			["question"],
+			model_name="query-model",
+			temperature=0.35,
+			max_new_tokens=48,
+			max_model_len=8192,
+			max_num_seqs=4,
+			gpu_memory_utilization=0.65,
 		)
 		self.assertEqual(
-			generate.call_args.kwargs["config"],
-			generate_previous.RAGConfig(
-				model_name="query-model",
-				temperature=0.35,
-				max_new_tokens=48,
-				max_model_len=8192,
-				max_num_seqs=4,
-				gpu_memory_utilization=0.65,
-			),
+			generate.call_args.args[0][0]["question"],
+			"question",
+		)
+		self.assertEqual(
+			generate.call_args.kwargs,
+			{
+				"model_name": "query-model",
+				"temperature": 0.35,
+				"max_new_tokens": 48,
+				"max_input_tokens": None,
+				"max_model_len": 8192,
+				"max_num_seqs": 4,
+				"gpu_memory_utilization": 0.65,
+				"output_path": args.generation_output,
+			},
 		)
 
 	def test_cli_accepts_grobid_batch_size(self):

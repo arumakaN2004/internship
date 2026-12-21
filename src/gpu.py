@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import os
 
 
@@ -27,3 +28,25 @@ def configure_gpu_argument(arguments: list[str]) -> list[str]:
 		os.environ["CUDA_VISIBLE_DEVICES"] = str(int(gpu_id))
 
 	return remaining_arguments
+
+
+def describe_device() -> str:
+	import torch
+
+	selector = os.getenv("CUDA_VISIBLE_DEVICES")
+	if not torch.cuda.is_available():
+		return f"CPU (CUDA unavailable; CUDA_VISIBLE_DEVICES={selector or 'all'})"
+
+	device_index = torch.cuda.current_device()
+	description = f"cuda:{device_index} ({torch.cuda.get_device_name(device_index)})"
+	if selector:
+		description += f" [CUDA_VISIBLE_DEVICES={selector}]"
+	return description
+
+
+def clear_cuda_cache() -> None:
+	import torch
+
+	gc.collect()
+	if torch.cuda.is_available():
+		torch.cuda.empty_cache()

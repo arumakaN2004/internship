@@ -113,7 +113,6 @@ def transform_queries_with_llm(
 		max_model_len: Maximum model context length passed to vLLM.
 		max_num_seqs: Maximum number of sequences processed concurrently by vLLM.
 		gpu_memory_utilization: Fraction of GPU memory available to vLLM.
-
 	Returns:
 		A concise transformed query.
 	"""

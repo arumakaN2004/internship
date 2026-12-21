@@ -165,7 +165,6 @@ class RAGGenerator:
 			chunks=normalized_chunks,
 		)
 
-
 def generate_response(
 	prompt: str,
 	documents: Sequence[str | Mapping[str, object]],
@@ -180,6 +179,41 @@ def generate_response(
 	output_path: Path | None = None,
 ) -> RAGResponse:
 	"""Chunk documents, retrieve relevant passages, and answer one query locally."""
+	if not isinstance(prompt, str) or not prompt.strip():
+		raise ValueError("prompt must not be empty.")
+	if top_k < 1:
+		raise ValueError("top_k must be at least 1.")
+	if batch_size < 1:
+		raise ValueError("batch_size must be at least 1.")
+
+	selected_chunks = prepare_generation_chunks(
+		prompt,
+		documents,
+		embedding_model,
+		top_k=top_k,
+		batch_size=batch_size,
+		min_sentences_per_chunk=min_sentences_per_chunk,
+		max_sentences_per_chunk=max_sentences_per_chunk,
+		similarity_threshold=similarity_threshold,
+	)
+	response = RAGGenerator(config).generate(prompt, selected_chunks)
+	if output_path is not None:
+		save_response(prompt, response, output_path)
+	return response
+
+
+def prepare_generation_chunks(
+	prompt: str,
+	documents: Sequence[str | Mapping[str, object]],
+	embedding_model: EmbeddingModel,
+	*,
+	top_k: int = 5,
+	batch_size: int = 32,
+	min_sentences_per_chunk: int = 3,
+	max_sentences_per_chunk: int = 8,
+	similarity_threshold: float = 0.45,
+) -> list[dict[str, object]]:
+	"""Chunk and embed documents, then select passages without loading an LLM."""
 	if not isinstance(prompt, str) or not prompt.strip():
 		raise ValueError("prompt must not be empty.")
 	if top_k < 1:
@@ -215,10 +249,7 @@ def generate_response(
 		top_k=top_k,
 		batch_size=batch_size,
 	)
-	response = RAGGenerator(config).generate(prompt, selected_chunks)
-	if output_path is not None:
-		save_response(prompt, response, output_path)
-	return response
+	return selected_chunks
 
 
 def parse_args() -> argparse.Namespace:
