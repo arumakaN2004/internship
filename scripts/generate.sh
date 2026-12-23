@@ -89,12 +89,13 @@ PYTHONUNBUFFERED=1 uv run "${python_module}.py" \
 	--ranking-top-k 100 \
 	--generation-top-k 10 \
 	--arxiv-max-results 500 \
-	--batch-size 50 \
+	--batch-size 10 \
 	--generation-output "results/${target}_generated_answers.jsonl" \
 	--checkpoint "snap/qwen_cosine_sim/epoch_1" \
 	--quantization 4bit \
 	--gpu 0 \
 	--skip-query-transform \
+	--start-question 11 \
 	--overwrite-output \
 	--verbose \
 	"${python_args[@]}" \

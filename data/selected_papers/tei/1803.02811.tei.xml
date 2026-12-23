@@ -1,0 +1,794 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">ACCELERATED METHODS FOR DEEP REINFORCEMENT LEARNING</title>
+				<funder ref="#_q2cMjDt">
+					<orgName type="full">Theano development team (Theano Development Team</orgName>
+				</funder>
+				<funder>
+					<orgName type="full">Fannie &amp; John Hertz Foundation</orgName>
+				</funder>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Adam</forename><surname>Stooke</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Pieter</forename><surname>Abbeel</surname></persName>
+						</author>
+						<title level="a" type="main">ACCELERATED METHODS FOR DEEP REINFORCEMENT LEARNING</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">0D9904678D87E843EA1ADD0AF5FE4230</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-21T20:01+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Deep reinforcement learning (RL) has achieved many recent successes, yet experiment turn-around time remains a key bottleneck in research and in practice. We investigate how to optimize existing deep RL algorithms for modern computers, specifically for a combination of CPUs and GPUs. We confirm that both policy gradient and Q-value learning algorithms can be adapted to learn using many parallel simulator instances. We further find it possible to train using batch sizes considerably larger than are standard, without negatively affecting sample complexity or final performance. We leverage these facts to build a unified framework for parallelization that dramatically hastens experiments in both classes of algorithm. All neural network computations use GPUs, accelerating both data collection and training. Our results include using an entire DGX-1 to learn successful strategies in Atari games in mere minutes, using both synchronous and asynchronous algorithms. 2017). To provide calibrated results, we test our implementations in the heavily benchmarked Atari-2600 domain via the Arcade Learning Environment (ALE) <ref type="bibr" target="#b1">(Bellemare et al., 2013)</ref>.</p><p>We found that highly parallel sampling using batched inferences can accelerate experiment turn-around time of all algorithms without hindering training. We further found that neural networks can learn using batch sizes considerably larger than are standard, without harming sample complexity or final game score.</p><p>Beyond exploring these new learning regimes, we leverage them to dramatically speed up learning. For example, policy gradient algorithms ran on an 8-GPU server learned successful game strategies in under 10 minutes, rather than hours. We similarly reduced the duration of some standard Q-value-learning runs from 10 days to under 2 hours. Alternatively, independent RL experiments can run in parallel with high aggregate throughput per computer. We believe that these results promise to accelerate research in deep RL, and we suggest directions for further investigation and development.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Research in deep reinforcement learning (RL) has relied heavily on empirical evaluation, making experiment turnaround time a key limiting factor. Despite this critical bottleneck, many reference implementations do not fulfill the potential of modern computers for throughput, unlike in supervised learning (see e.g. <ref type="bibr" target="#b7">(Goyal et al., 2017)</ref>). In this work, we study how to adapt deep RL algorithms-without changing their underlying formulations-to better leverage multiple CPUs and GPUs in one machine. The result is a significant gain in efficiency and scale of hardware utilization and hence in learning speed.</p><p>Today's leading deep RL algorithms have roughly clustered into two families: (i) Policy gradient methods, of which Asynchronous Advantage Actor-Critic (A3C) <ref type="bibr" target="#b12">(Mnih et al., 2016)</ref> is a representative example, (ii) Q-value learning methods, a representative example being Deep Q-Networks (DQN) <ref type="bibr" target="#b11">(Mnih et al., 2015)</ref>. Traditionally, these two families appear in distinct implementations and use different hardware resources; in this paper we unify them under the same framework for scaling.</p><p>Our contribution is a framework for parallelized deep RL including novel techniques for GPU acceleration of both inference and training. We demonstrate multi-GPU versions of the following algorithms: Advantage Actor-Critic <ref type="bibr" target="#b12">(Mnih et al., 2016)</ref>, Proximal Policy Optimization (PPO) <ref type="bibr" target="#b16">(Schulman et al., 2017)</ref>, DQN <ref type="bibr" target="#b11">(Mnih et al., 2015)</ref>, Categorical DQN <ref type="bibr" target="#b2">(Bellemare et al., 2017)</ref>, and Rainbow <ref type="bibr">(Hessel et al.,</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">RELATED WORK</head><p>Efforts to parallelize and accelerate deep RL algorithms have been underway for several years. Gorila <ref type="bibr" target="#b13">(Nair et al., 2015)</ref> parallelized DQN using distributed computing. It achieved significant although sub-linear speedups using hundreds of computing units as samplers or learners, with central parameter servers for managing parameter updates. This effort suffered in sample complexity relative to singlethreaded DQN. More recently, <ref type="bibr" target="#b9">(Horgan et al., 2018)</ref> showed that a distributed, prioritized replay buffer can support faster learning while using hundreds of CPU cores for simulation and a single GPU for training. The same work used increased batch sizes, with a brief study of the effect of learning rate.</p><p>The policy gradient method A3C is itself a parallelized algorithm. In GA3C <ref type="bibr" target="#b0">(Babaeizadeh et al., 2016)</ref>, a speedup over CPU-only A3C was achieved by using a GPU. It was employed asynchronously, with "predictor" and "trainer" threads queuing observations and rewards for batched inferences and training updates. GA3C induced a "policy lag" between generation and consumption of training data, worsening sample complexity. In independent work simultaneous to ours, <ref type="bibr" target="#b5">(Espeholt et al., 2018)</ref> extended policy gradient methods to a distributed setting, enabling an alternative approach to multi-GPU training called IMPALA. They introduced a more heavily modified algorithm, V-trace, to mitigate policy lag-which we avoid-and did not employ GPU inference. In PAAC <ref type="bibr" target="#b3">(Clemente et al., 2017)</ref>, the authors explored the use of many simulators and increased batch sizes learning rates in (single-GPU) batched A2Cideas central to our studies. Our contributions to actor-critic methods exceed this work in a number of ways, chiefly: improved sampling organization, tremendously enhanced scale and speed using multiple GPUs, and inclusion of asynchronous optimization.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">RL ALGORITHM BACKGROUND</head><p>In a standard RL formulation as a Markov Decision Process, a learning agent aims to maximize the sum of discounted rewards experienced while interacting with an environment: R t = ∞ k=0 γ k r t+k , where r is the reward and γ ≤ 1 the discount factor. The value of a state, V (s t ) = E [R t |s t ], is defined as the expected return under a given policy. The Qvalue, Q(s t , a t ) = E [R t |s t , a t ] is the same but first using action a t to advance.</p><p>In policy gradient methods, the policy is directly parameterized as a distribution over actions, as π(a|s; θ). The Advantage Actor-Critic algorithm (see, e.g. <ref type="bibr" target="#b12">(Mnih et al., 2016)</ref>) learns to estimate state values V (s; θ), and iteratively optimizes the policy on fresh environment experience using gradient steps as E [∇ θ log π(a t |s t ; θ)A t ], where A(s, a) = Q(s, a) -V (s) is the advantage, estimated as R t -V (s t ). Proximal Policy Optimization (PPO) <ref type="bibr" target="#b16">(Schulman et al., 2017)</ref> maximizes a surrogate objective E [ρ t (θ)A t ], where ρ t (θ) = π(a t |s t ; θ)/π(a t |s t ; θ old ) is the likelihood ratio of the recorded action between the updated and sampled policies. We use the clippingobjective version of PPO, which optimizes the expression E [min (ρ t (θ)A t , clip(ρ t (θ), 1 -, 1 + )A t )] under hyperparameter &lt; 1. Unlike A3C, PPO performs multiple parameter updates using (minibatches from) each set of sampled experience. Q-value learning methods instead parameterize the Qfunction Q(s, a; θ), which in DQN (Mnih et al., 2015) is regressed against an objective as: E[(y i -Q(a i |s</p><formula xml:id="formula_0">i ; θ)) 2 ],</formula><p>where y i is the data-estimated Q-value given by y i = r i + γ max a Q(a|s i+1 ; θ -). The target network θ -is periodically copied from θ. Training data is selected randomly from a replay buffer of recent experiences, each to be used multiple times. Categorical DQN <ref type="bibr" target="#b2">(Bellemare et al., 2017)</ref> discretizes the possible Q-values into a fixed set and learns a distribution for each Q(a|s; θ). The use of distributional learning was combined with five other enhancements under the name Rainbow: 1) Double-DQN <ref type="bibr" target="#b19">(Van Hasselt et al., 2016)</ref>, 2) Dueling Networks <ref type="bibr" target="#b20">(Wang et al., 2016)</ref>, 3) Prioritized Replay <ref type="bibr" target="#b15">(Schaul et al., 2016)</ref>, 4) n-step learning <ref type="bibr" target="#b14">(Peng &amp; Williams, 1994)</ref>, and 5) NoisyNets <ref type="bibr" target="#b6">(Fortunato et al., 2018)</ref>.</p><p>In our experiments, we use the -greedy version of Rainbow, without parameter noise: -Rainbow. We refer the interested reader to the original publications for further details on these algorithms.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">PARALLEL, ACCELERATED RL FRAMEWORK</head><p>We consider CPU-based simulator-environments and policies using deep neural networks. We describe here a complete set of parallelization techniques for deep RL that achieve high throughput during both sampling and optimization. We treat GPUs homogeneously; each performs the same sampling-learning procedure. This strategy scales straightforwardly to various numbers of GPUs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Synchronized Sampling</head><p>We begin by associating multiple CPU cores with a single GPU. Multiple simulators run in parallel processes on the CPU cores, and these processes perform environment steps in a synchronized fashion. At each step, all individual observations are gathered into a batch for inference, which is called on the GPU after the last observation is submitted. The simulators step again once the actions are returned, and so on, as in <ref type="bibr" target="#b3">(Clemente et al., 2017)</ref>. System shared memory arrays provide fast communication between the action-server and simulator processes.</p><p>Synchronized sampling may suffer slowdowns due to the straggler effect-waiting for the slowest process at each step. Variance in stepping time arises from varied computation loads of different simulator states and other random fluctuations. The straggler effect worsens with increased number of parallel processes, but we mitigate it by stacking multiple, independent simulator instances per process. Each process steps all its simulators (sequentially) for every inference batch. This arrangement also permits the batch size for inference to increase beyond the number of processes (i.e. CPU cores). A schematic is shown in Figure <ref type="figure" target="#fig_0">1</ref>(a). Slowdowns caused by long environment resets can be avoided by resetting only during optimization pauses. <ref type="foot" target="#foot_1">1</ref>If simulation and inference loads are balanced, each component will sit idle half of the time, so we form two alternating groups of simulator processes. While one group awaits its next action, the other steps, and the GPU alternates between servicing each group. Alternation keeps utilization high and furthermore hides the execution time of whichever computation is the quicker of the two.</p><p>We organize multiple GPUs by repeating the template, allocating available CPU cores evenly. We found it beneficial to fix the CPU assignment of each simulator process, with one core reserved to run each GPU. The experiments section contains measurements of sampling speed, which increases with the number of environment instances.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Synchronous Multi-GPU Optimization</head><p>In our synchronous algorithms, all GPUs maintain identical parameter values. We leverage the data-parallelism of stochastic gradient estimation and use the well-known update procedure, on every GPU: 1) compute a gradient using locally-collected samples, 2) all-reduce the gradient across GPUs, 3) use the combined gradient to update local parameters. We use the NVIDIA Collective Communication Library for fast communication among GPUs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Asynchronous Multi-GPU Optimization</head><p>In asynchronous optimization, each GPU acts as its own sampler-learner unit and applies updates to a central parameter store held in CPU memory. Use of accelerators compels a choice of where to perform the parameter update. In our experience, applying common update rules to the network is faster on the GPU. Our general update procedure includes three steps: 1) compute the gradient locally and store it on the GPU, 2) pull current central parameters onto the GPU and apply the update rule to them using the pre-computed gradient, 3) write the updated parameters back to the central CPU store. After this sequence, the local GPU parameters are in sync with the central values, and sampling proceeds again. Following <ref type="bibr" target="#b12">(Mnih et al., 2016)</ref>, we also centralize the update rule parameters.</p><p>Rather than add update increments to the central parameters, which requires CPU computation, we overwrite the values. Therefore, we employ a lock around steps (2) and (3) above, preventing other processes from reading or writing parameter values concurrently. We divide the parameters into a small number of disjoint chunks which are updated sepa-</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">EXPERIMENTS</head><p>We used the Atari-2600 domain to study the scaling characteristics of highly parallelized RL, investigating the following: 1) How efficient is synchronized sampling, and what speeds can it achieve? 2) Can policy gradient and Qlearning algorithms be adapted to learn using many parallel simulator instances without diminishing learning performance? 3) Can large-batch training and/or asynchronous methods speed up optimization without worsening sample complexity?</p><p>In all learning experiments, we maintained the original training intensity-meaning average number of training uses of each sampled data point. For A3C, PPO, and DQN+variants, the reference training intensities are 1, 4, and 8, respectively.</p><p>All learning curves shown here are averages over at least two random seeds. For policy gradient methods, we tracked online scores, averaging over the most recent 100 completed trajectories. For DQN and variants, we paused every 1-million steps to evaluate for up to 125,000 steps, with maximum path length of 27,000 steps, as is standard. The appendices contain learning curves and experiment details beyond those we highlight here, including additional hyperparameter adjustments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Sampling</head><p>A series of sampling-only measurements demonstrated that despite the potential for stragglers, the synchronized sampling scheme can achieve good hardware utilization. First, we studied the capacity of a single GPU at serving inferences for multiple environments. Next, we measured the sampling-only speed of the same A3C-Net playing BREAKOUT parallelized across an entire 8-GPU, 40-core server. At simulator counts of 256 (8 per core) and above, the server achieved greater than 35,000 samples per second, or 500 million emulator frames per hour, confirming scalability. The appendix contains a table of results for other simulator counts.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Learning with Many Simulator Instances</head><p>To leverage the high throughput of parallel sampling, we investigated ways to adapt existing deep RL algorithms to learn with many simulator instances. The following findings show that only minor changes suffice to adapt all algorithms and maintain performance. We experimented with different techniques for each algorithm, which we describe and evaluate here. Interestingly, scaling affects synchronous and asynchronous learning somewhat differently.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Starting State Decorrelation:</head><p>Learning failed very early in some policy gradient experiments with many simulators. We found correlation in starting game states to result in large but poorly informed learning signals, destabilizing early learning. We correct this by stepping every simulator through a random number of uniform-random actions during experiment initialization. When taking this measure, we found learning rate warmup <ref type="bibr" target="#b7">(Goyal et al., 2017)</ref> to have no further effect. While training, game resets proceed as usual.</p><p>A2C: The optimization batch size grows with the number of simulators (keeping the sampling horizon fixed). Correspondingly fewer parameter update steps are made per sample gathered. Unlike in <ref type="bibr" target="#b3">(Clemente et al., 2017)</ref>, we found that increasing the learning rate with the square root of the batch size worked best across a test set of games. The top panel of Figure <ref type="figure" target="#fig_1">2</ref> shows learning curves vs total sample count, with simulator count ranging from 16 to 512 (batch size 80 to 2,560). Game scores were largely unchanged, although a gradual decay in sample efficiency remained for large simulator counts.</p><p>A3C: An asynchronous adaptation we tested used a 16environment A2C agent as the base sampler-learner unit. Figure <ref type="figure" target="#fig_1">2</ref> shows learning curves vs aggregate sample count for numbers of learners ranging from 1 to 32,<ref type="foot" target="#foot_5">foot_5</ref> corresponding to 16 to 512 total simulators. The resulting learning curves were nearly indistinguishable in most cases, although some degraded at the largest scales.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>PPO:</head><p>The large batch size already used to benchmark PPO (8-simulator x 256-horizon = 2,048) provides a different route to learning with many simulators: we decreased the sampling horizon such that the total batch size remained fixed. Figure <ref type="figure" target="#fig_1">2</ref> shows learning curves vs sample count for simulator counts ranging from 8 to 512, with corresponding sampling horizons from 256 down to 4 steps. Successful learning continued to the largest scale.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>APPO:</head><p>We also experimented with an asynchronous version of PPO, using an 8-simulator PPO agent as the base learner unit. The bottom panel in Figure <ref type="figure" target="#fig_1">2</ref> shows learning curves from a study of 8 learners running on 8 GPUs, with varying communication frequency. Standard PPO uses 4 gradient updates per epoch, and 4 epochs per optimization; we experimented with 1-4 gradient updates between synchronizations (update rule provided in supplementary material). We found it helpful to periodically pull new values from the central parameters during sampling, and did this with a horizon of 64 steps in all cases (thus decreasing policy lag inherent in asynchronous techniques, lag made acute by PPO's less frequent but more substantial updates). In several games, the learning remained consistent, showing it is possible to reduce communication in some asynchronous settings.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>DQN + Variants:</head><p>We organized the experience replay buffer by simulator. The total buffer size remained at 1 million transitions, so a correspondingly shorter history was held for each simulator. We observed learning performance to be largely independent of simulator count up to over 200, provided the number of update steps per optimization cycle is not too high (large batch size ameliorates this).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Q-Value Learning with Large Training Batches</head><p>DQN: We experimented with batch sizes ranging from the standard 32 up to 2,048. We found consistent learning performance up to 512, beyond which, it became difficult to find a single (scaled) learning rate which performed well in all test games. In several games, a larger batch size improved learning, as shown in Figure <ref type="figure" target="#fig_2">3</ref>. We also found asynchronous DQN to learn well using up to 4 GPU learners, each using batch size 512.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Categorical DQN:</head><p>We found Categorical DQN to scale further than DQN. The lower panel of Figure <ref type="figure" target="#fig_2">3</ref> shows learning curves for batch sizes up to 2,048, with no reduction in maximum scores. This was possibly due to richer content of the gradient signal. Notably, learning was delayed for the largest batch sizes in the game SEAQUEST, but greater maximum scores were eventually reached. Due to use of the Adam optimizer, scaling of the learning rate was not necessary, and we return to study this surprising result shortly.</p><p>-Rainbow: Despite its use of distributional learning, -Rainbow lost performance above batch size 512 in some games. Scores at this batch size roughly match those reported in the literature for batch size 32 <ref type="bibr" target="#b8">(Hessel et al., 2017)</ref> (curves shown in appendix).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4">Learning Speed</head><p>We investigated the learning speeds obtainable when running an 8-GPU, 40-core server (P100 DGX-1) to learn a single game, as an example large-scale implementation. Figure <ref type="figure" target="#fig_3">4</ref> shows results for well-performing configurations of the policy gradient methods A2C, A3C, PPO, and APPO. Several games exhibit a steep initial learning phase; all algorithms completed that phase in under 10 minutes. Notably, PPO mastered Pong in 4 minutes. A2C with 256 environments processed more than 25,000 samples per second, equating to over 90 million steps per hour (360 million frames). Table <ref type="table" target="#tab_1">2</ref> lists scaling measurements, showing greater than 6x speedup using 8 GPUs relative to 1.</p><p>We ran synchronous versions of DQN and its variants, with training times shown in Table <ref type="table" target="#tab_1">2</ref>. Using 1 GPU and 5 CPU  cores, DQN and -Rainbow completed 50 million steps (200 million frames) in 8 and 14 hours, respectively-a significant gain over the reference times of 10 days. These learning speeds are comparable to those in <ref type="bibr" target="#b9">(Horgan et al., 2018)</ref>, which used 1 GPU and 376 CPU cores (see e.g. Figure <ref type="figure" target="#fig_1">2</ref> therein for 10-hour learning curves). Using multiple GPUs and more cores sped up our implementations. By virtue of a larger batch size, Categorical-DQN scaled best and completed training in under 2 hours using the entire server, a speedup of over 6x relative to 1 GPU. DQN and -Rainbow, however, experienced diminishing returns beyond 2 GPUs. We were unable to find asynchronous configurations that further boosted learning speed without curbing performance in some games (we only tested fully-communicating algorithms). Opportunities may exist to improve on our scaling. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.5">Effects of Batch Size on Optimization</head><p>Possible factors limiting training batch sizes include: 1) reduced exploration, since fewer different networks are exercised in the environment, and 2) difficulties in numerical optimization of network weights. We conducted experiments to begin to identify these factors.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Secondary-Learner Experiment:</head><p>We configured a secondary DQN learner to train using only the replay buffer of a normal DQN agent. The secondary learner was initialized with the same parameter values as the primary, "sampler-learner", and the two networks trained simultaneously, at the same rate of data consumption. Each sampled its own training batches. In the game of BREAKOUT, 64and 2048-sampler-learners achieved the same score, but the 2048-learner required more samples, despite using the fastest stable learning rate (the number refers to training batch size). When training a 64-secondary-learner using a 2048-sampler-learner, the secondary learner's score tracked that of the primary. In the reverse scenario, however, the 2048-secondary-learner failed to learn. We posit this was due to the slower optimization of the decreased number of parameter updates-it was unable to track the rapid changes to the Q-value estimates near initialization and became too off-policy to learn. In the same test using two 256-learners, their scores matched. Had the 2048-secondary-learner outpaced the 2048-sampler-learner, it would have suggested exploration to be a more important factor than optimization. See the supplementary materials for figures.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Update Rule:</head><p>We conducted an experiment to isolate the effect of update rule on optimization in Categorical DQN. We found the Adam <ref type="bibr" target="#b10">(Kingma &amp; Ba, 2014)</ref> formula to be superior to RMSProp <ref type="bibr">(Tieleman &amp; Hinton)</ref> in providing large-batch learners with capability to traverse parameterspace during learning. When comparing agents achieving the same learning curves, those using smaller batch sizes (and hence performing more update steps) tended to have larger parameter vector-norms at all points in training. Unlike RMSProp, the Adam rule resulted in a fairly tight spread in parameter norms between batch sizes without changing the learning rate. This explains the lack of need to scale the learning rate in Categorical DQN and -Rainbow, and indicates that the update rule plays an important role in scaling. Further details, including trends in convolutional and fully connected layers, appear in an appendix.  Gradient Estimate Saturation: Using A2C, we measured the relation between the normal, full-batch gradients and gradients computed using only half of the batch, at each iteration. For small-batch agents, the average cosine-similarity between the full-and half-batch gradients measured near 1/ √ 2. This implies the two half-batch gradients were orthogonal, as are zero-centered random vectors in highdimensional spaces. For large-batch learners (e.g. 256 environments), however, the cosine similarity increased significantly above 1/ √ 2. Saturation of the gradient estimate was clearly connected to worsened sample efficiency as in the learning curves in the top panel of Figure <ref type="figure" target="#fig_1">2</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">CONCLUSIONS AND DISCUSSION</head><p>We have introduced a unified framework for parallelizing deep RL that uses hardware accelerators to achieve fast learning. The framework is applicable to a range of algorithms, including policy-gradient and Q-value learning methods. Our experiments show that several leading algorithms can learn a variety of Atari games in highly parallel fashion, without loss of sample complexity and at unprecedented wall-clock times. This result indicates a promising direction to significantly boost experiment scale. We will release the code-base.</p><p>We note several directions for extension of this framework. First is to apply it to domains other than Atari, especially ones involving perception. Second, our framework is likely to scale favorably to more sophisticated neural network agents, due to GPU acceleration of both inference and training. Moreover, as network complexity increases, scaling could become easier, as GPUs may run efficiently with smaller batch sizes, although communication overhead could worsen. Reduced-precision arithmetic could hasten learning-a topic yet to be explored in deep RL due to use of CPU-based inference. The current, single-node implementation may be a building block for distributed algorithms.</p><p>Questions remain as to the extent of parallelization possible in deep RL. We have not conclusively identified the limiting factor to scaling, nor if it is the same in every game and algorithm. Although we have seen optimization effects in large-batch learning, other factors remain possible. Limits to asynchronous scaling remain unexplored; we did not definitively determine the best configurations of these algorithms, but only presented some successful versions. Better understanding may enable further gains in scaling, which is a promising direction for the advancement of deep RL. methods. Thanks to Rocky Duan et al for the rllab codebase <ref type="bibr" target="#b4">(Duan et al., 2016)</ref> out of which this work evolved.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B UPDATE RULE FOR MULTI-STEP ASYNCHRONOUS ADAM</head><p>Our asynchronous PPO experiments used the update rule described here, which permits multiple local gradient steps per synchronization with the central parameters. The usual Adam update rule <ref type="bibr" target="#b10">(Kingma &amp; Ba, 2014)</ref> is the following. It has fixed hyperparameters r, β 1 , β 2 , and ; g stands for the gradient; and all other values except the network parameters θ are initialized at 0:</p><formula xml:id="formula_1">t ← t + 1 a ← r 1 -β t 2 1 -β t 1 m ← β 1 m + (1 -β 1 )g v ← β 2 v + (1 -β 2 )g 2 s ← am √ v θ ← θ -s .</formula><p>We kept these rules for making local updates and introduced the additional, local accumulation variables, also zero-initialized:</p><formula xml:id="formula_2">a g ← β 1 a g + g a g 2 ← β 2 a g 2 + g 2 a s ← a s + s .</formula><p>When applying an update to the central parameters, denoted with a tilde, we used the following assignments:</p><formula xml:id="formula_3">θ, θ ← θ -a s m, m ← β n 1 m + (1 -β 1 )a g v, ṽ ← β n 2 ṽ + (1 -β 2 )a g 2 a g , a g 2 , a s ← 0</formula><p>where n is the number of local gradient steps taken between synchronizations. This rule reduces to the usual Adam update rule in the case of a single learner thread. (a) (b) Figure 6. Neural network parameter vector-norms (l-2) during training. In both cases, the large-batch learner lagged behind the small batch learner. In b) the parameters of large-batch secondary-learner continued to grow while its game score remained nil. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C FIGURES FOR SECONDARY-LEARNER EXPERIMENT (DQN)</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D OBSERVATIONS ON UPDATE RULES AND BATCH SIZE SCALING</head><p>We present observations of the effects of scaling the training batch size on neural net optimization under two different parameter update rules: Adam and RMSProp (RMSProp without momentum and only direct accumulation of the squared gradients, see e.g. <ref type="url" target="https://github.com/Lasagne/Lasagne/blob/master/lasagne/updates.py">https://github.com/Lasagne/Lasagne/blob/master/lasagne/updates.py</ref>). We trained agents on the game Q*BERT with learning rates adjusted to yield very similar performance curves for all settings, and we tracked the L-2 vector-norms of several quantities during learning. These included the gradients, parameter update steps, and the parameter values themselves. As in all DQN experiments in this paper, the training intensity was fixed at 8, so that the number of parameter update steps during learning scaled inversely with the batch size. Two random seeds were run for each setting.</p><p>Although the game scores roughly matched throughout training, the exact solutions found at any point did not, as evidenced by the differing parameter norms. No regularization was used. The following paragraphs follow the panels in Figure <ref type="figure" target="#fig_6">8</ref>, where curves are labeled by batch-size and learning rate. When viewing the network as a whole (i.e. norms of all weights and biases as a single vector), trends reflected those seen in FC-0, where most of the weights are.</p><p>i) Learning Curves: We controlled for game score, adjusting the learning rate as needed. For the case of RMSProp with batch-size 64, we included a learning rate that was slightly too low (1 × 10 -4 ), yielding slow learning and lower final score, and a learning rate that was slightly too high (5 × 10 -4 ), yielding lower final score due to instability-these are the dashed lines in all panels.</p><p>ii) Fully-Connected-0 Weights-Norm: The Adam optimizer yielded fairly tight grouping despite using the same learning rate for all settings. The RMSProp learner, on the other hand, needed to scale the learning rate by 20x between batch sizes 64 and 1,024, which then produced very similar norms. At batch-size 64, slow / unstable learning was characterized by small / large norms, respectively. The large norm of the batch-size 256 runs suggests this learning rate was likely near the upper limit of stability.</p><p>iii) Fully-Connected-0 Gradients-Norm: Under both update rules, large batch sizes always produced smaller gradient vectors-reduced variance led to reduced magnitudes. We also observed this pattern in policy gradient methods, when looking at the total gradient norm. Here, the magnitude of the gradients depended inversely on the parameter norm; see the RMSProp 64-batch-size curves. This effect was opposed and outweighed by the effect of batch size.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>iv) Fully-Connected-0 Step-Norm:</head><p>The Adam optimizer yielded significantly bigger step sizes for the bigger batch learners, despite the smaller gradients. RMSProp required an adjusted learning rate to produce the same effect. Under both update rules, the amount of step size increase did not fully compensate for the reduction in step count, indicating that the larger batch learners followed straighter trajectories through parameter space. RMSProp led to significantly larger steps overall, but despite this ended learning at smaller weights-its learning trajectories were apparently less direct, more meandering.</p><p>v) Convolution-0 Weights-Norm: The Adam optimizer gave much greater spread in norms here than in the FC-0 layer; as batch size increased, the learning emphasis shifted away from Conv-0. But in RMSProp the increased learning rate led the first convolution layer to grow larger for larger batch sizes, placing more emphasis on this layer.</p><p>vi) Convolution-0 Gradients-Norm: The Adam update rule produced an intriguing cross-over in gradient norm; the large batch learner actually started higher, bucking the trend seen in other cases. The pattern under RMSProp matched that for FC-0.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>vii) Convolution-0 Step-Norm:</head><p>Unlike for FC-0, the step norm did not change significantly with batch size under Adam. RMSProp yielded a similar pattern as in FC-0.</p><p>Overall, the Adam optimizer appeared to compensate for batch size in the FC-0 layer, but less so in the Conv-0 layer, leading to de-emphasized learning in Conv-0 for large batches. The increased learning rate in RMSProp compensated for batch size in the FC-0 layer and increased the emphasis on learning in Conv-0. This sort of pattern could have implications for learning representations vs game strategies. Further study of these clear trends could yield insights into the causes of learning degradation and possible solutions for large batch RL.   </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 .</head><label>1</label><figDesc>Figure 1. Synchronized sampling (a) schematic: n parallel simulation processes, each with m sequential simulator instances, interacting synchronously with GPU-based action-server process (alternation not shown) (b) speed vs number of simulators per core, using 1 GPU. Running multiple simulators per core mitigates synchronization losses and hides NN inference time, resulting in higher throughput.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 .</head><label>2</label><figDesc>Figure 2. Scaling investigations for policy gradient algorithms: game scores vs aggregate sample count. Top) A2C with various batch sizes (proportional to environment count), Upper) A3C with various numbers of 16-environment learner processes, Lower) PPO with varied number of simulators, Bottom) Asynchronous PPO, 8 learners with varied communication period. In most cases, the scaled/adapted versions match the baseline performance.</figDesc><graphic coords="6,78.50,67.06,437.40,290.55" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 .</head><label>3</label><figDesc>Figure 3. Scaling investigations for DQN (top) and Categorical-DQN (bottom): game scores vs sample count. Both learn well using training batch sizes as large as 512; Categorical-DQN succeeds using up to 2,048.</figDesc><graphic coords="7,55.44,67.06,486.01,139.63" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 .</head><label>4</label><figDesc>Figure 4. Policy gradient algorithms using an entire 8-GPU, 40-core server for a single learning run: game scores vs time, in minutes. Asynchronous and synchronous versions learn successful game strategies in under 10 minutes.</figDesc><graphic coords="7,55.44,253.06,485.99,81.39" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 .Figure 6 .</head><label>56</label><figDesc>Figure 5. Learning the game BREAKOUT with a secondary-learner using only the replay buffer of the normal, sampler-learner, both using DQN. a) The 64-batch-size secondary-learner kept pace with its 2048-batch-size sampler-learner, but b) the 2048-batch-size secondary learner failed to track its 64-batch-size sampler-learner or even learn at all. (Curves averaged over two random trials.)</figDesc><graphic coords="11,115.88,287.35,170.10,102.24" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 7 .</head><label>7</label><figDesc>Figure 7. Learning the game BREAKOUT, where a secondary-learner using the same batch-size as the sampler-learner tracked (albeit imperfectly) the game score, learning successfully. (Curves averaged over two random trials.)</figDesc><graphic coords="11,225.54,462.12,145.81,118.96" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 8 .</head><label>8</label><figDesc>Figure 8. L-2 vector-norms of the parameters, gradients (average), and parameter steps (average) for the first convolution layer and the first fully connected layer while learning to play Q*BERT with Categorical DQN at various batch sizes: Adam vs RMSProp.</figDesc><graphic coords="13,91.89,67.06,413.12,557.75" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 10 .</head><label>10</label><figDesc>Figure 10. Learning curves for Proximal Policy Optimization: baseline (PPO-8env) and scaled configurations, including synchronous and asynchronous (to 25M steps = 100M frames). Only in ASTEROIDS and BOWLING does the baseline stand out above both scaled versions.</figDesc><graphic coords="15,43.29,67.06,510.29,510.29" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 11 .</head><label>11</label><figDesc>Figure 11. Learning curves for scaled versions of DQN (synchronous only): DQN-512, Categorical-DQN-2048, and -Rainbow-512, where the number refers to training batch size (to 50M steps = 200M frames). The anomalously low scores for -Rainbow in BREAKOUT also appeared for smaller batch sizes, but was remedied when setting the reward horizon to 1 or with asynchronous optimization (cause unknown; reward horizon 3 usually helped).</figDesc><graphic coords="16,43.29,107.75,510.29,510.29" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 .</head><label>1</label><figDesc>Average and median human-normalized scores across 49 games, including baseline and scaled configurations. Scaled versions tend to match un-scaled versions. PG: 25M steps, DQN: 50M steps.</figDesc><table><row><cell cols="3">Algorithm-Scale Average Median</cell></row><row><cell>A2C 16-env</cell><cell>2.5</cell><cell>0.65</cell></row><row><cell>A2C 128-env</cell><cell>8.0</cell><cell>0.48</cell></row><row><cell>A3C 3×16-env</cell><cell>5.4</cell><cell>0.53</cell></row><row><cell>PPO 8-env</cell><cell>2.8</cell><cell>1.2</cell></row><row><cell>PPO 128-env</cell><cell>9.8</cell><cell>0.97</cell></row><row><cell>APPO 8×8-env</cell><cell>8.8</cell><cell>1.2</cell></row><row><cell>DQN-32 *</cell><cell>2.4</cell><cell>0.96</cell></row><row><cell>DQN-512</cell><cell>9.8</cell><cell>1.4</cell></row><row><cell>CatDQN-32 **</cell><cell>25.5</cell><cell>2.1</cell></row><row><cell>CatDQN-2048</cell><cell>22.1</cell><cell>2.9</cell></row><row><cell>-Rainbow-512</cell><cell>22.4</cell><cell>2.5</cell></row></table><note><p>* from (Van Hasselt et al., 2016) ** from<ref type="bibr" target="#b2">(Bellemare et al., 2017)</ref> </p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 .</head><label>2</label><figDesc>Hours</figDesc><table><row><cell></cell><cell cols="4">to complete 50 million steps (200M frames) by</cell></row><row><cell cols="5">GPU and CPU count. A2C/A3C used 16 environments per GPU,</cell></row><row><cell cols="4">PPO/APPO used 8 (DQN batch sizes shown).</cell><cell></cell></row><row><cell></cell><cell></cell><cell cols="2"># GPU (# CPU)</cell><cell></cell></row><row><cell>ALGO</cell><cell cols="2">1 (5) 2 (10)</cell><cell>4 (20)</cell><cell>8 (40)</cell></row><row><cell>A2C</cell><cell>3.8</cell><cell>2.2</cell><cell>1.2</cell><cell>0.59</cell></row><row><cell>A3C</cell><cell>-</cell><cell>2.4</cell><cell>1.3</cell><cell>0.65</cell></row><row><cell>PPO</cell><cell>4.4</cell><cell>2.6</cell><cell>1.5</cell><cell>1.1</cell></row><row><cell>APPO</cell><cell>-</cell><cell>2.8</cell><cell>1.5</cell><cell>0.71</cell></row><row><cell>ALGO-B.S.</cell><cell cols="2">1 (5) 2 (10)</cell><cell>4 (20)</cell><cell>8 (40)</cell></row><row><cell>DQN-512</cell><cell>8.3</cell><cell>4.8</cell><cell>3.1/3.9 *</cell><cell>2.6</cell></row><row><cell>-RNBW-512</cell><cell>14.1</cell><cell>8.6</cell><cell>6.6</cell><cell>6.4</cell></row><row><cell cols="2">CATDQN-2K 10.7</cell><cell>6.0</cell><cell>2.8</cell><cell>1.8</cell></row></table><note><p>* Asynchronous</p></note></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Department of Computer Science, University of Berkeley, Berkeley, California. Correspondence to: Adam Stooke &lt;adam.stooke@berkeley.edu&gt;.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_1"><p>For example, one may either 1) ignore a simulator in need of reset or</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_2"><p>2) immediately swap in a fresh instance held in reserve.rately, each with its own lock (steps 2-3 become a loop over chunks). This balances update call efficiency against lock contention and can provide good performance.2   </p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_3"><p>e.g., for 8 workers and</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_4"><p>chunks in A3C, we observed less time spent blocked than updating.3 Intel Turboboost was disabled for this test only, keeping the clock speed of every core at 2.2 GHz.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_5"><p>Learner counts in excess of 8 were run with multiple separate learners sharing GPUs.</p></note>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head>ACKNOWLEDGEMENTS</head><p>Adam Stooke gratefully acknowledges the support of the <rs type="funder">Fannie &amp; John Hertz Foundation</rs>. The DGX-1 used for this research was donated by the <rs type="institution">NVIDIA Corporation</rs>. We thank <rs type="person">Frédéric Bastien</rs> and the <rs type="funder">Theano development team (Theano Development Team</rs>, <rs type="grantNumber">2016</rs>)  for their framework and helpful discussions during development of GPU-related</p></div>
+			</div>
+			<listOrg type="funding">
+				<org type="funding" xml:id="_q2cMjDt">
+					<idno type="grant-number">2016</idno>
+				</org>
+			</listOrg>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Supplementary Materials A EXPERIMENT DETAILS A.1 Atari Frame Processing</head><p>Our frame pre-processing closely resembles that originally described in the original DQN publication. The sole difference is that we abandon the square frame dimensions in favor of simply downsizing by a factor of 2, which provides crisp images at minimal computational cost. Before downsizing, we crop two rows, making the final image size 104 × 80. This simplifies selection of convolution size, stride, and padding. Otherwise, we keep all standard settings. For Q-learning experiments, we used the standard 3-convolutional-layer network (DQN-Net) or its algorithm-specific variants, and for policy gradients the standard 2-convolutional-layer feed-forward network of (A3C-Net). The second (and third) convolution layers have padding 1, so the convolution output is always 12 × 9.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2 DGX-1 Sampling Speed</head><p>Table <ref type="table" target="#tab_2">3</ref> shows results of DGX-1 sampling speed, playing BREAKOUT using a trained A3C-Net, for various total simulator counts. In the synchronized setting, a barrier was placed across all GPU processes every five steps (mimicking the optimization in A2C). Otherwise, each GPU and its associated cores ran independently. A.3 Hyperparameters for Scaling A2C: We used RMSProp with a base learning rate of 7 × 10 -4 for 16 environments (e.g., scaled up to 3 × 10 -3 for 512 environments).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A3C:</head><p>We found no hyperparameter adjustments to be necessary.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>PPO:</head><p>We did not change any optimization settings.</p><p>APPO: Each 8-simulator asynchronous agent used the same sampling horizon (256) and update sequence as original PPO. Relative to PPO, we introduced gradient-norm-clipping, reduced the learning rate by a factor of four, and removed the learning rate schedule, all of which benefited learning.</p><p>DQN: When growing the simulator count and batch size in DQN, we maintained training intensity by adjusting the sampling horizon and the number of update steps per optimization phase. For the batch sizes 32, 512, and 1024, we used learning rates 2.5, 7.5, 15 × 10 -4 , respectively. Hyperparameters other than learning rate were as in original publication.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Categorical DQN:</head><p>We used a learning rate of 4.2 × 10 -4 at all batch sizes 256 and above. We employed the published setting for epsilon in the Adam optimizer: 0.01/L, where L is the batch size.</p><p>-Rainbow: We used the published hyperparameters without scaling the learning rate. We scaled epsilon in the Adam update rule as 0.005/L, with L the batch size. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E ADDITIONAL LEARNING CURVES</head></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 9 .</head><label>9</label><figDesc>Learning curves for Advantage Actor-Critic: baseline (A2C-16env) and scaled configurations, including synchronous and asynchronous (to 25M steps = 100M frames). Only in ATLANTIS, GOPHER, and possibly KRULL does the baseline stand out above both scaled versions.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 .</head><label>3</label><figDesc>Sampling speeds on the DGX-1 with A3C-Net, by total simulator count, in thousands of samples per second.</figDesc><table><row><cell cols="3"># SIMS (PER CORE) SYNC ASYNC</cell></row><row><cell>64 (2)</cell><cell>29.6</cell><cell>31.9</cell></row><row><cell>128 (4)</cell><cell>33.0</cell><cell>34.7</cell></row><row><cell>256 (8)</cell><cell>35.7</cell><cell>36.7</cell></row><row><cell>512 (16)</cell><cell>35.8</cell><cell>38.4</cell></row></table></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">GA3C: gpu-based A3C for deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Babaeizadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Frosio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Tyree</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Clemons</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kautz</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1611.06256</idno>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">The arcade learning environment: An evaluation platform for general agents</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">G</forename><surname>Bellemare</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Naddaf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Veness</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bowling</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Artificial Intelligence Res</title>
+		<imprint>
+			<biblScope unit="volume">47</biblScope>
+			<biblScope unit="page" from="253" to="279" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">G</forename><surname>Bellemare</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Dabney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Munos</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1707.06887</idno>
+		<title level="m">A distributional perspective on reinforcement learning</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">Efficient parallel methods for deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">V</forename><surname>Clemente</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">N C</forename><surname>Martínez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chandra</surname></persName>
+		</author>
+		<idno>CoRR, abs/1705.04862</idno>
+		<ptr target="http://arxiv.org/abs/1705.04862" />
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Benchmarking deep reinforcement learning for continuous control</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Duan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Houthooft</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schulman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Abbeel</surname></persName>
+		</author>
+		<idno>CoRR, abs/1604.06778</idno>
+		<ptr target="http://arxiv.org/abs/1604.06778" />
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<author>
+			<persName><forename type="first">L</forename><surname>Espeholt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Soyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Munos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Simonyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mnih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Ward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Doron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Firoiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Harley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Dunning</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Legg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Impala</surname></persName>
+		</author>
+		<title level="m">Scalable Distributed Deep-RL with Importance Weighted Actor-Learner Architectures</title>
+		<imprint>
+			<date type="published" when="2018-02">February 2018</date>
+		</imprint>
+	</monogr>
+	<note>ArXiv e-prints</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Noisy networks for exploration</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Fortunato</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">G</forename><surname>Azar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Piot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Menick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hessel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Osband</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Graves</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mnih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Munos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hassabis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Pietquin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Blundell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Legg</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">P</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollr</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girshick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Noordhuis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wesolowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kyrola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Tulloch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Accurate</surname></persName>
+		</author>
+		<title level="m">large minibatch sgd: Training imagenet in 1 hour</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hessel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Modayil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Van Hasselt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Schaul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Ostrovski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Dabney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Horgan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Piot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Azar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rainbow</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1710.02298</idno>
+		<title level="m">Combining improvements in deep reinforcement learning</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">Distributed Prioritized Experience Replay</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Horgan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Quan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Budden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Barth-Maron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hessel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Van Hasselt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018-03">March 2018</date>
+		</imprint>
+	</monogr>
+	<note>ArXiv e-prints</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">A method for stochastic optimization</title>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">P</forename><surname>Kingma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ba</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Adam</surname></persName>
+		</author>
+		<idno>CoRR, abs/1412.6980</idno>
+		<ptr target="http://arxiv.org/abs/1412.6980" />
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Human-level control through deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mnih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">A</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Veness</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">G</forename><surname>Bellemare</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Graves</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Riedmiller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">K</forename><surname>Fidjeland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Ostrovski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Petersen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Beattie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Sadik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Antonoglou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>King</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kumaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Wierstra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Legg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hassabis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Nature</title>
+		<imprint>
+			<biblScope unit="volume">518</biblScope>
+			<biblScope unit="issue">7540</biblScope>
+			<biblScope unit="page" from="529" to="533" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Asynchronous methods for deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mnih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">P</forename><surname>Badia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Mirza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Graves</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">P</forename><surname>Lillicrap</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Harley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference in Machine Learning</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Nair</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Srinivasan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Blackwell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Alcicek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Fearon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>De Maria</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Panneershelvam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Suleyman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Beattie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Petersen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Legg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mnih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kavukcuoglu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1507.04296</idno>
+		<title level="m">Massively parallel methods for deep reinforcement learning</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Incremental multi-step qlearning</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">J</forename><surname>Williams</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Machine Learning Proceedings</title>
+		<imprint>
+			<publisher>Elsevier</publisher>
+			<date type="published" when="1994">1994. 1994</date>
+			<biblScope unit="page" from="226" to="232" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Prioritized experience replay</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Schaul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Quan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Antonoglou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schulman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Wolski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Radford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Klimov</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1707.06347</idno>
+		<title level="m">Proximal policy optimization algorithms</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Theano: A Python framework for fast computation of mathematical expressions</title>
+		<author>
+			<orgName type="collaboration">Theano Development Team</orgName>
+		</author>
+		<idno>abs/1605.02688</idno>
+		<ptr target="http://arxiv.org/abs/1605.02688" />
+		<imprint>
+			<date type="published" when="2016-05">May 2016</date>
+		</imprint>
+	</monogr>
+	<note>arXiv e-prints</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title level="m" type="main">RMSprop Gradient Optimization</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Tieleman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Hinton</surname></persName>
+		</author>
+		<ptr target="http://www.cs.toronto.edu/˜{}tijmen/csc321/slides/lecture_slides_lec6.pdf" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Deep reinforcement learning with double q-learning</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Van Hasselt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Guez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Silver</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">AAAI</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="page" from="2094" to="2100" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Dueling network architectures for deep reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Schaul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hessel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Van Hasselt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lanctot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Freitas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

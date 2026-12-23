@@ -1,0 +1,1044 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Interpreting Neural Networks With Nearest Neighbors</title>
+				<funder ref="#_TQeJ4SH">
+					<orgName type="full">DARPA</orgName>
+				</funder>
+				<funder ref="#_3NTgmDt">
+					<orgName type="full">National Science Foundation</orgName>
+					<orgName type="abbreviated">NSF</orgName>
+				</funder>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Eric</forename><surname>Wallace</surname></persName>
+							<email>ewallac2@umiacs.umd.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Maryland</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Shi</forename><surname>Feng</surname></persName>
+							<email>shifeng@umiacs.umd.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Maryland</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Jordan</forename><surname>Boyd-Graber</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Maryland</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Interpreting Neural Networks With Nearest Neighbors</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">864025A9809CFF962B824F3FC9A3D4D4</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-21T20:02+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Local model interpretation methods explain individual predictions by assigning an importance value to each input feature. This value is often determined by measuring the change in confidence when a feature is removed. However, the confidence of neural networks is not a robust measure of model uncertainty. This issue makes reliably judging the importance of the input features difficult. We address this by changing the test-time behavior of neural networks using Deep k-Nearest Neighbors. Without harming text classification accuracy, this algorithm provides a more robust uncertainty metric which we use to generate feature importance values. The resulting interpretations better align with human perception than baseline methods. Finally, we use our interpretation method to analyze model predictions on dataset annotation artifacts.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>The growing use of neural networks in sensitive domains such as medicine, finance, and security raises concerns about human trust in these machine learning systems. A central question is testtime interpretability: how can humans understand the reasoning behind model predictions?</p><p>A common way to interpret neural network predictions is to identify the most important input features. For instance, a saliency map that highlights important pixels in an image <ref type="bibr" target="#b34">(Sundararajan et al., 2017)</ref> or words in a sentence <ref type="bibr" target="#b22">(Li et al., 2016)</ref>. Given a test prediction, the importance of each input feature is the change in model confidence when that feature is removed.</p><p>However, neural network confidence is not a proper measure of model uncertainty <ref type="bibr" target="#b13">(Guo et al., 2017)</ref>. This issue is emphasized when models make highly confident predictions on inputs that * Equal contribution are completely void of information, for example, images of pure noise <ref type="bibr" target="#b11">(Goodfellow et al., 2015)</ref> or meaningless text snippets <ref type="bibr" target="#b7">(Feng et al., 2018)</ref>. Consequently, a model's confidence may not properly reflect whether discriminative input features are present. This issue makes it difficult to reliably judge the importance of each input feature using common confidence-based interpretation methods <ref type="bibr" target="#b7">(Feng et al., 2018)</ref>.</p><p>To address this, we apply Deep k-Nearest Neighbors (DKNN) <ref type="bibr" target="#b27">(Papernot and McDaniel, 2018)</ref> to neural models for text classification. Concretely, predictions are no longer made with a softmax classifier, but using the labels of the training examples whose representations are most similar to the test example (Section 3). This provides an alternative metric for model uncertainty, conformity, which measures how much support a test prediction has by comparing its hidden representations to the training data. This representationbased uncertainty measurement can be used in combination with existing interpretation methods, such as leave-one-out <ref type="bibr" target="#b22">(Li et al., 2016)</ref>, to better identify important input features.</p><p>We combine DKNN with CNN and LSTM models on six NLP text classification tasks, including sentiment analysis and textual entailment, with no loss in classification accuracy (Section 4). We compare interpretations generated using DKNN conformity to baseline interpretation methods, finding DKNN interpretations rarely assign importance to extraneous words that do not align with human perception (Section 5). Finally, we generate interpretations using DKNN conformity for a dataset with known artifacts (SNLI), helping to indicate whether a model has learned superficial patterns. We open source the code for DKNN and our results.<ref type="foot" target="#foot_0">foot_0</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Interpretation Through Feature Attribution</head><p>Feature attribution methods explain a test prediction by assigning an importance value to each input feature (typically pixels or words).</p><p>In the case of text classification, we have an input sequence of n words x = w 1 , w 2 , . . . w n , represented as one-hot vectors. The word sequence is then converted to a sequence of word embeddings e = v 1 , v 2 , . . . v n . A classifier f outputs a probability distribution over classes. The class with the highest probability is selected as the prediction y, with its probability serving as the model confidence. To create an interpretation, each input word is assigned an importance value, g(w i | x, y), which indicates the word's contribution to the prediction. A saliency map (or heat map) visually highlights the words in a sentence.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Leave-one-out Attribution</head><p>A simple way to define the importance g is via leave-one-out <ref type="bibr" target="#b22">(Li et al., 2016)</ref>: individually remove a word from the input and see how the confidence changes. The importance of word w i is the decrease in confidence 2 when word i is removed:</p><formula xml:id="formula_0">g(w i | x, y) = f (y | x) -f (y | x -i ), (1)</formula><p>where x -i is the input sequence with the ith word removed and f (y | x) is the model confidence for class y. This can be repeated for all words in the input. Under this definition, the sign of the importance value is opposite the sign of the confidence change: if a word's removal causes a decrease in the confidence, it gets a positive importance value. We refer to this interpretation method as Confidence leave-one-out in our experiments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Gradient-Based Feature Attribution</head><p>In the case of neural networks, the model f (x) as a function of word w i is a highly non-linear, differentiable function. Rather than leaving one word out at a time, we can simulate a word's removal by approximating f with a function that is linear in w i through the first-order Taylor expansion. The importance of w i is computed as the derivative of f with respect to the one-hot vector:</p><formula xml:id="formula_1">∂f ∂w i = ∂f ∂v i ∂v i ∂w i = ∂f ∂v i • v i<label>(2)</label></formula><p>2 equivalently the change in class score or cross entropy loss Thus, a word's importance is the dot product between the gradient of the class prediction with respect to the embedding and the word embedding itself. This gradient approximation simulates the change in confidence when an input word is removed and has been used in various interpretation methods for NLP <ref type="bibr" target="#b0">(Arras et al., 2016;</ref><ref type="bibr" target="#b6">Ebrahimi et al., 2017)</ref>. We refer to this interpretation approach as Gradient in our experiments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Interpretation Method Failures</head><p>Interpreting neural networks can have unexpected negative results. <ref type="bibr" target="#b9">Ghorbani et al. (2017)</ref> and <ref type="bibr" target="#b19">Kindermans et al. (2017)</ref> show how a lack of model robustness and stability can cause egregious interpretation failures in computer vision settings. Feng et al. (2018) extend this to NLP and draw connections between interpretation failures and adversarial examples <ref type="bibr" target="#b35">(Szegedy et al., 2014)</ref>. To counteract this, new interpretation methods alone are not enough-models must be improved. For instance, <ref type="bibr" target="#b7">Feng et al. (2018)</ref> argue that interpretation methods should not rely on prediction confidence as it does not reflect a model's uncertainty.</p><p>Following this, we improve interpretations by replacing the softmax confidence with a more robust uncertainty estimate using DKNN <ref type="bibr" target="#b27">(Papernot and McDaniel, 2018)</ref>. This algorithm maintains the accuracy of standard image classification models while providing a better uncertainty metric capable of defending against adversarial examples.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Deep k-Nearest Neighbors for Sequential Inputs</head><p>This section describes Deep k-Nearest Neighbors, its application to sequential inputs, and how we use it to determine word importance values.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Deep k-Nearest Neighbors</head><p>Papernot and <ref type="bibr" target="#b27">McDaniel (2018)</ref> propose Deep k-Nearest Neighbors (DKNN), a modification to the test-time behavior of neural networks. After training completes, the DKNN algorithm passes every training example through the model and saves each of the layer's representations. This creates a new dataset, whose features are the representations and whose labels are the model predictions. Test-time predictions are made by passing an example through the model and performing k-nearest neighbors classification on the resulting representations. This modification does not de-grade the accuracy of image classifiers on several standard datasets <ref type="bibr" target="#b27">(Papernot and McDaniel, 2018)</ref>.</p><p>For our purposes, the benefit of DKNN is the algorithm's uncertainty metric, the conformity score. This score is the percentage of nearest neighbors belonging to the predicted class. Conformity follows from the framework of conformal prediction <ref type="bibr" target="#b31">(Shafer and Vovk, 2008)</ref> and estimates how much the training data supports a classification decision.</p><p>The conformity score uses the representations at each neural network layer, and therefore, a prediction only receives high conformity if it largely agrees with the training data at all representation levels. This mechanism defends against adversarial examples <ref type="bibr" target="#b35">(Szegedy et al., 2014)</ref>, as it is difficult to construct a perturbation which changes the neighbors at every layer. Consequently, conformity is a better uncertainty metric for both regular examples and out-of-domain examples such as noisy or adversarial inputs, making it suitable for interpreting models.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Handling Sequences</head><p>The DKNN algorithm requires fixed-size vector representations. To reach a fixed-size representation for text classification, we take either the final hidden state of a recurrent neural network or use max pooling across time <ref type="bibr" target="#b3">(Collobert and Weston, 2008)</ref>. We consider deep architectures of these two forms, using each of the layers' representations as the features for DKNN.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Conformity leave-one-out</head><p>Using conformity, we generate interpretations through a modified version of leave-one-out <ref type="bibr" target="#b22">(Li et al., 2016)</ref>. After removing a word, rather than observing the drop in confidence, we instead measure the drop in conformity. Formally, we modify classifier f in Equation 1 to output probabilities based on conformity. We refer to this method as conformity leave-one-out.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">DKNN Maintains Classification Accuracy</head><p>Interpretability should not come at the cost of performance-before investigating how interpretable DKNN is, we first evaluate its accuracy. We experiment with six text classification tasks and two models, verifying that DKNN achieves accuracy comparable to regular classifiers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Datasets and Models</head><p>We consider six common text classification tasks: binary sentiment analysis using Stanford Sentiment Treebank <ref type="bibr">(Socher et al., 2013, SST)</ref> and Customer Reviews <ref type="bibr">(Hu and Liu, 2004, CR)</ref>, topic classification using TREC <ref type="bibr" target="#b23">(Li and Roth, 2002)</ref>, opinion polarity <ref type="bibr">(Wiebe et al., 2005, MPQA)</ref>, and subjectivity/objectivity <ref type="bibr">(Pang and Lee, 2004, SUBJ)</ref>. Additionally, we consider natural language inference with SNLI <ref type="bibr" target="#b1">(Bowman et al., 2015)</ref>. We experiment with BILSTM and CNN models.</p><p>CNN Our CNN architecture resembles <ref type="bibr" target="#b18">Kim (2014)</ref>. We use convolutional filters of size three, four, and five, with max-pooling over time <ref type="bibr" target="#b3">(Collobert and Weston, 2008)</ref>. The filters are followed by three fully-connected layers. We fine-tune GLOVE embeddings <ref type="bibr" target="#b28">(Pennington et al., 2014)</ref> of each word. For DKNN, we use the activations from the convolution layer and the three fullyconnected layers.</p><p>BILSTM Our architecture uses a bidirectional LSTM <ref type="bibr" target="#b12">(Graves and Schmidhuber, 2005)</ref>, with the final hidden state forming the fixed-size representation. We use three LSTM layers, followed by two fully-connected layers. We fine-tune GLOVE embeddings of each word. For DKNN, we use the final activations of the three recurrent layers and the two fully-connected layers.</p><p>SNLI Classifier Unlike the other tasks which consist of a single input sentence, SNLI has two inputs, a premise and hypothesis. Following <ref type="bibr" target="#b4">Conneau et al. (2017)</ref>, we use the same model to encode the two inputs, generating representations u for the premise and v for the hypothesis. We concatenate these two representations along with their dot-product and element-wise absolute difference, arriving at a final representation [u; v; u * v; |u -v|]. This vector passes through two fully-connected layers for classification. For DKNN, we use the activations of the two fullyconnected layers.</p><p>Nearest Neighbor Search For accurate interpretations, we trade efficiency for accuracy and replace locally sensitive hashing <ref type="bibr" target="#b10">(Gionis et al., 1999)</ref> used by <ref type="bibr" target="#b27">Papernot and McDaniel (2018)</ref> with a k-d tree <ref type="bibr">(Bentley, 1975)</ref>. We use k = 75 nearest neighbors at each layer. The empirical results are robust to the choice of k.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Classification Results</head><p>DKNN achieves comparable accuracy on the five classification tasks (Table <ref type="table" target="#tab_0">1</ref>). On SNLI, the BIL-STM achieves an accuracy of 81.2% with a softmax classifier and 81.0% with DKNN.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">DKNN is Interpretable</head><p>Following past work <ref type="bibr" target="#b22">(Li et al., 2016;</ref><ref type="bibr" target="#b24">Murdoch et al., 2018)</ref>, we focus on the SST dataset for generating interpretations. Due to the lack of standard interpretation evaluation metrics <ref type="bibr" target="#b5">(Doshi-Velez and Kim, 2017)</ref>, we use qualitative evaluations <ref type="bibr" target="#b32">(Smilkov et al., 2017;</ref><ref type="bibr" target="#b34">Sundararajan et al., 2017;</ref><ref type="bibr" target="#b22">Li et al., 2016)</ref>, performing quantitative experiments where possible to examine the distinction between the interpretation methods.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Interpretation Analysis</head><p>We compare our method (Conformity leave-oneout) against two baselines: leave-one-out using regular confidence (Confidence leave-one-out, see Section 2.1) and the gradient with respect to the input (Gradient, see Section 2.2). To create saliency maps, we normalize each word's importance by dividing it by the total importance of the words in the sentence. We display unknown words in angle brackets &lt;&gt;. Table <ref type="table">2</ref> shows SST interpretation examples for the BILSTM model and further examples are shown on a supplementary website. <ref type="foot" target="#foot_1">3</ref>Conformity leave-one-out assigns concentrated importance values to a small number of input words. In contrast, the baseline methods assign non-zero importance values to numerous words, many of which are irrelevant. For instance, in all three examples of Table <ref type="table">2</ref>, both baselines highlight almost half of the input, including words such as "fiction" and "clash". We suspect model confidence is oversensitive to these unimportant input changes, causing the baseline interpretations to highlight unimportant words. On the other hand, the conformity score better separates word importance, generating clearer interpretations.</p><p>The tendency for confidence-based approaches to assign importance to many words holds for the entire test set. We compute the average number of highlighted words using a threshold of 0.05 (a normalized importance value corresponding to a light blue or light red highlight). Out of the average 20.23 words in SST test set, gradient high-lights 5.32 words, confidence leave-one-out highlights 5.79 words, and conformity leave-one-out highlights 3.65 words.</p><p>The second, and related, observation for confidence-based approaches is a bias towards selecting word importance based on a word's inherent sentiment, rather than its meaning in context. For example, see "clash", "terribly", and "unfaithful" in Table <ref type="table">2</ref>. The removal of these words causes a small change in the model confidence. When using DKNN, the conformity score indicates that the model's uncertainty has not risen without these input words and leave-one-out does not assign them any importance.</p><p>We characterize our interpretation method as significantly higher precision, but slightly lower recall than confidence-based methods. Conformity leave-one-out rarely assigns high importance to words that do not align with human perception of sentiment. However, there are cases when our method does not assign significant importance to any word. This occurs when the input has a high redundancy. For example, a positive movie review that describes the sentiment in four distinct ways. In these cases, leaving out a single sentiment word has little effect on the conformity as the model's representation remains supported by the other redundant features. Confidence-based interpretations, which interpret models using the linear units that produce class scores, achieve higher recall by responding to every change in the input for a certain direction but may have lower precision.</p><p>In the second example of Table <ref type="table">2</ref>, the word "terribly" is assigned a negative importance value, disregarding its positive meaning in context. To examine if this is a stand-alone example or a more general pattern of uninterpretable behavior, we calculate the importance value of the word "terribly" in other positive examples. For each occurrence of the word "great" in positive validation examples, we paraphrase it to "awesome", "wonderful", or "impressive", and add the word "terribly" in front of it. This process yields 66 examples. For each of these examples, we compute the importance value of each input word and rank them from most negative to most positive (the most negative word has a rank of 1). We compare the average ranking of "terribly" from the three methods: 7.9 from conformity leave-one-out, 1.68 from confidence leave-one-out, and 1.1 from gradient. The baseline methods consistently rank "terribly" </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Method Saliency Map</head><p>Conformity an intelligent fiction about learning through cultural clash.</p><p>Confidence an intelligent fiction about learning through cultural clash. Gradient an intelligent fiction about learning through cultural clash.</p><p>Conformity &lt;Schweiger&gt; is talented and terribly charismatic. Confidence &lt;Schweiger&gt; is talented and terribly charismatic. Gradient &lt;Schweiger&gt; is talented and terribly charismatic.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Conformity Diane Lane shines in unfaithful.</head><p>Confidence Diane Lane shines in unfaithful. Gradient Diane Lane shines in unfaithful.</p><p>Color Legend Positive Impact Negative Impact</p><p>Table 2: Comparison of interpretation approaches on SST test examples for the BILSTM model. Blue indicates positive impact and red indicates negative impact.</p><p>Our method (Conformity leave-one-out) has higher precision, rarely assigning importance to extraneous words such as "clash" or "fiction".</p><p>as the most negative word, ignoring its meaning in context. This echoes our suspicion: DKNN generates interpretations with higher precision because conformity is robust to irrelevant input changes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Analyzing Dataset Annotation Artifacts</head><p>We use conformity leave-one-out to interpret a model trained on SNLI, a dataset known to contain annotation artifacts. We demonstrate that our interpretation method can help identify when models exploit dataset biases.</p><p>Recent studies <ref type="bibr" target="#b14">(Gururangan et al., 2018;</ref><ref type="bibr" target="#b29">Poliak et al., 2018)</ref> identify annotation artifacts in SNLI. Superficial patterns exist in the input which strongly correlate with certain labels, making it possible for models to "game" the task: obtain high accuracy without true understanding. For instance, the hypothesis of an entailment example is often a general paraphrase of the premise, using words such as "outside" instead of "playing in a park". Contradiction examples often contain negation words or non-action verbs like "sleeping". Models trained solely on the hypothesis can learn these patterns and reach accuracies considerably higher than the majority baseline.</p><p>These studies indicate that the SNLI task can be gamed. We look to confirm that some artifacts are indeed exploited by normally trained models that use full input pairs. We create saliency maps for examples in the validation set using conformity leave-one-out. Table <ref type="table" target="#tab_1">3</ref> shows samples and more can be found on the supplementary website. We use blue highlights to indicate words which positively support the model's predicted class, and the color red to indicate words that support a different class. The first example is a randomly sampled baseline, showing how the words "swims" and "pool" support the model's prediction of contradiction. The other examples are selected because they contain terms identified as artifacts. In the second example, conformity leave-one-out assigns extremely high word importance to "sleeping", disregarding the other words necessary to predict contradiction (i.e., the neutral class is still possible if "pets" is replaced with "people"). In the final two hypotheses, the interpretation method diagnoses the model failure, assigning high importance to "wearing", rather than focusing positively on the shirt color.</p><p>To explore this further, we analyze the hypotheses in each SNLI class which contain a top five artifact identified by <ref type="bibr" target="#b14">Gururangan et al. (2018)</ref>. For each of these examples, we compute the importance value for each input word using both confidence and conformity leave-one-out. We then rank the words from most important for the prediction to least important (a score of 1 indicates highest importance) and report the average rank for the artifacts in Table <ref type="table" target="#tab_2">4</ref>. We sort the words by their Pointwise Mutual Information with the correct label as provided by <ref type="bibr" target="#b14">Gururangan et al. (2018)</ref>. The word "nobody" particularly stands out: it is the most important input word every time it appears in a contradiction example.</p><p>For most of the artifacts, conformity leave-oneout assigns them a high importance, often ranking the artifacts as the most important input word. Confidence leave-one-out correlates less strongly with the known artifacts, frequently ranking them as low as the fifth or sixth most important word. Given the high correlation between conformity leave-one-out and the manually identified artifacts, this interpretation method may serve as a technique to identify undesirable biases a model has learned.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Discussion and Related Work</head><p>We connect the improvements made by conformity leave-one-out to model confidence issues, compare alternative interpretation improvements, and discuss further features of DKNN.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">Issues in Neural Network Confidence</head><p>Many existing feature attribution methods rely on estimates of model uncertainty: both input gradient and confidence leave-one-out rely on prediction confidence, our method relies on DKNN conformity. Interpretation quality is thus determined by reliable uncertainty estimation. For instance, past work shows relying on neural network confidence can lead to unreasonable interpretations <ref type="bibr" target="#b19">(Kindermans et al., 2017;</ref><ref type="bibr" target="#b9">Ghorbani et al., 2017;</ref><ref type="bibr" target="#b7">Feng et al., 2018)</ref>. Independent of interpretability, <ref type="bibr" target="#b13">Guo et al. (2017)</ref> show that neural network confidence is unreasonably high: on held-out examples, it far exceeds empirical accuracy. This is further exemplified by the high confi-dence predictions produced on inputs that are adversarial <ref type="bibr" target="#b35">(Szegedy et al., 2014)</ref> or contain solely noise <ref type="bibr" target="#b11">(Goodfellow et al., 2015)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Confidence Calibration is Insufficient</head><p>We attribute one interpretation failure to neural network confidence issues. <ref type="bibr" target="#b13">Guo et al. (2017)</ref> study overconfidence and propose a calibration procedure using Platt scaling, which adjusts the temperature parameter of the softmax function to align confidence with accuracy on a held-out dataset. However, this is not input dependent-the confidence is lower for both full-length examples and ones with words left out. Hence, selecting influential words will remain difficult.</p><p>To verify this, we create an interpretation baseline using temperature scaling. The results corroborate the intuition: calibrating the confidence of leave-one-out does not improve interpretations. Qualitatively, the calibrated interpretation results remain comparable to confidence leave-one-out. Furthermore, calibrating the DKNN conformity score as in <ref type="bibr" target="#b27">Papernot and McDaniel (2018)</ref> did not improve interpretability compared to the uncalibrated conformity score.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3">Alternative Interpretation Improvements</head><p>Recent work improves interpretation methods through other means. <ref type="bibr" target="#b32">Smilkov et al. (2017)</ref> and <ref type="bibr" target="#b34">Sundararajan et al. (2017)</ref> both aggregate gradient values over multiple backpropagation passes to eliminate local noise or satisfy interpretation axioms. This work does not address model confidence and is orthogonal to our DKNN approach.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.4">Interpretation Through Data Selection</head><p>Retrieval-Augmented Convolutional Neural Networks <ref type="bibr" target="#b38">(Zhao and Cho, 2018)</ref> are similar to DKNN: they augment model predictions with an information retrieval system that searches over network activations from the training data.</p><p>Retrieval-Augmented models and DKNN can both select influential training examples for a test prediction. In particular, the training data activations which are closest to the test point's activations are influential according to the model. These training examples can provide interpretations as a form of analogy <ref type="bibr" target="#b2">(Caruana et al., 1999)</ref>, an intuitive explanation for both machine learning experts and non-experts <ref type="bibr" target="#b20">(Klein, 1989;</ref><ref type="bibr" target="#b17">Kim et al., 2014;</ref><ref type="bibr" target="#b21">Koh and Liang, 2017;</ref><ref type="bibr" target="#b36">Wallace and Boyd-Graber, 2018)</ref>. However, unlike in computer vi-</p><p>Prediction Input Saliency Map Contradiction Premise a young boy reaches for and touches the propeller of a vintage aircraft. Hypothesis a young boy swims in his pool. Contradiction Premise a brown dog and a black dog in the edge of the ocean with a wave under them boats are on the water in the background. Hypothesis the pets are sleeping on the grass. Premise man in a blue shirt standing in front of a structure painted with geometric designs. Entailment Hypothesis a man is wearing a blue shirt. Entailment Hypothesis a man is wearing a black shirt. Color Legend Positive Impact Negative Impact  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.5">Trust in Model Predictions</head><p>Model confidence is important for real-world applications: it signals how much one should trust a neural network's predictions. Unfortunately, users may be misled when a model outputs highly confident predictions on rubbish examples <ref type="bibr" target="#b11">(Goodfellow et al., 2015;</ref><ref type="bibr" target="#b25">Nguyen et al., 2015)</ref> or adversarial examples <ref type="bibr" target="#b35">(Szegedy et al., 2014)</ref>. Recent work decides when to trust a neural network model <ref type="bibr" target="#b30">(Ribeiro et al., 2016;</ref><ref type="bibr" target="#b5">Doshi-Velez and Kim, 2017;</ref><ref type="bibr" target="#b16">Jiang et al., 2018)</ref>. For instance, analyzing local linear model approximations <ref type="bibr" target="#b30">(Ribeiro et al., 2016)</ref> or flagging rare network activations using kernel density estimation <ref type="bibr" target="#b16">(Jiang et al., 2018)</ref>. The DKNN conformity score is a trust metric that helps defend against image adversarial examples <ref type="bibr" target="#b27">(Papernot and McDaniel, 2018)</ref>. Future work should study if this robustness extends to interpretations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Future Work and Conclusion</head><p>A robust estimate of model uncertainty is critical to determine feature importance. The DKNN conformity score is one such uncertainty metric which leads to higher precision interpretations. Al-though DKNN is only a test-time improvementthe model is still trained using maximum likelihood. Combining nearest neighbor and maximum likelihood objectives during training may further improve model accuracy and interpretability. Moreover, other uncertainty estimators do not require test-time modifications. For example, modeling p(x) and p(y | x) using Bayesian Neural Networks <ref type="bibr" target="#b8">(Gal et al., 2016)</ref>. Similar to other NLP interpretation methods <ref type="bibr" target="#b34">(Sundararajan et al., 2017;</ref><ref type="bibr" target="#b22">Li et al., 2016)</ref>, conformity leave-one-out works when a model's representation has a fixed size. For other NLP tasks, such as structured prediction (e.g., translation and parsing) or span prediction (e.g., extractive summarization and reading comprehension), models output a variable number of predictions and our interpretation approach will not suffice. Developing interpretation techniques for these types of models is a necessary area for future work.</p><p>We apply DKNN to neural models for text classification. This provides a better estimate of model uncertainty-conformity-which we combine with leave-one-out. This overcomes issues stemming from neural network confidence, leading to higher precision interpretations. Most interestingly, our interpretations are supported by the training data, providing insights into the representations learned by a model.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Replacing a neural network's softmax classifier with DKNN maintains classification accuracy on standard text classification tasks.</figDesc><table><row><cell></cell><cell>SST</cell><cell>CR</cell><cell cols="2">TREC MPQA SUBJ</cell></row><row><cell>LSTM</cell><cell cols="3">86.7 82.7 91.5</cell><cell>88.9</cell><cell>94.8</cell></row><row><cell cols="4">LSTM DKNN 86.6 82.5 91.3</cell><cell>88.6</cell><cell>94.9</cell></row><row><cell>CNN</cell><cell cols="3">85.7 83.3 92.8</cell><cell>89.1</cell><cell>93.5</cell></row><row><cell>CNN DKNN</cell><cell cols="3">85.8 83.4 92.4</cell><cell>88.7</cell><cell>93.1</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 3 :</head><label>3</label><figDesc>Interpretations generated with conformity leave-one-out align with annotation biases identified in SNLI. In the second example, the model puts emphasis on the word "sleeping", disregarding other words that could indicate the Neutral class. The final example diagnoses a model's incorrect Entailment prediction (shown in red). Green highlights indicate words that support the classification decision made (shown in parenthesis), pink highlights indicate words that support a different class.</figDesc><table><row><cell>Label</cell><cell>Artifact</cell><cell cols="2">Conformity Confidence</cell></row><row><cell></cell><cell>outdoors</cell><cell>2.93</cell><cell>3.26</cell></row><row><cell></cell><cell>least</cell><cell>2.22</cell><cell>4.41</cell></row><row><cell>Entailment</cell><cell>instrument</cell><cell>3.57</cell><cell>4.47</cell></row><row><cell></cell><cell>outside</cell><cell>4.08</cell><cell>4.80</cell></row><row><cell></cell><cell>animal</cell><cell>2.00</cell><cell>4.73</cell></row><row><cell></cell><cell>tall</cell><cell>1.09</cell><cell>2.61</cell></row><row><cell></cell><cell>first</cell><cell>2.14</cell><cell>2.99</cell></row><row><cell>Neutral</cell><cell>competition</cell><cell>2.33</cell><cell>5.56</cell></row><row><cell></cell><cell>sad</cell><cell>1.39</cell><cell>1.79</cell></row><row><cell></cell><cell>favorite</cell><cell>1.69</cell><cell>3.89</cell></row><row><cell></cell><cell>nobody</cell><cell>1.00</cell><cell>1.00</cell></row><row><cell></cell><cell>sleeping</cell><cell>1.64</cell><cell>2.34</cell></row><row><cell>Contradiction</cell><cell>no</cell><cell>2.53</cell><cell>5.74</cell></row><row><cell></cell><cell>tv</cell><cell>1.92</cell><cell>3.74</cell></row><row><cell></cell><cell>cat</cell><cell>1.42</cell><cell>3.62</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>The top SNLI artifacts identified by<ref type="bibr" target="#b14">Gururangan et al. (2018)</ref> are shown on the left. For each word, we compute the average importance rank over the validation set using either Conformity or</figDesc><table><row><cell>Confidence leave-one-out. A score of 1 indicates</cell></row><row><cell>that a word is always ranked as the most impor-</cell></row><row><cell>tant word in the input. Conformity leave-one-out</cell></row><row><cell>assigns higher importance to artifacts, suggesting</cell></row><row><cell>it better diagnoses model biases.</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>https://github.com/Eric-Wallace/deep-knn</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_1"><p>https://sites.google.com/view/ language-dknn/</p></note>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head>Acknowledgments</head><p>Feng was supported under subcontract to Raytheon BBN Technologies by <rs type="funder">DARPA</rs> award <rs type="grantNumber">HR0011-15-C-0113</rs>. JBG is supported by <rs type="funder">NSF</rs> Grant <rs type="grantNumber">IIS1652666</rs>.</p><p>Any opinions, findings, conclusions, or recommendations expressed here are those of the authors and do not necessarily reflect the view of the sponsor. The authors would like to thank the members of the <rs type="institution">CLIP lab at the University of Maryland</rs> and the anonymous reviewers for their feedback.</p></div>
+			</div>
+			<listOrg type="funding">
+				<org type="funding" xml:id="_TQeJ4SH">
+					<idno type="grant-number">HR0011-15-C-0113</idno>
+				</org>
+				<org type="funding" xml:id="_3NTgmDt">
+					<idno type="grant-number">IIS1652666</idno>
+				</org>
+			</listOrg>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Multidimensional binary search trees used for associative searching</title>
+		<author>
+			<persName><forename type="first">Leila</forename><surname>Arras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Franziska</forename><surname>Horn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Grégoire</forename><surname>Montavon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Klaus-Robert</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wojciech</forename><surname>Samek</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Workshop on Representation Learning for NLP</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="1975">2016. 1975</date>
+		</imprint>
+	</monogr>
+	<note>Explaining predictions of non-linear classifiers in NLP Communications of the</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">A large annotated corpus for learning natural language inference</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Samuel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabor</forename><surname>Bowman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Angeli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Potts</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Manning</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">EMNLP</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Case-based explanation of non-case-based learning methods</title>
+		<author>
+			<persName><forename type="first">Rich</forename><surname>Caruana</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hooshang</forename><surname>Kangarloo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>David</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Dionisio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Usha</forename><forename type="middle">S</forename><surname>Sinha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">B</forename><surname>Johnson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of AMIA Symposium</title>
+		<meeting>AMIA Symposium</meeting>
+		<imprint>
+			<date type="published" when="1999">1999</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">A unified architecture for natural language processing: Deep neural networks with multitask learning</title>
+		<author>
+			<persName><forename type="first">Ronan</forename><surname>Collobert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Weston</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Supervised learning of universal sentence representations from natural language inference data</title>
+		<author>
+			<persName><forename type="first">Alexis</forename><surname>Conneau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Douwe</forename><surname>Kiela</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Holger</forename><surname>Schwenk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Loic</forename><surname>Barrault</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Antoine</forename><surname>Bordes</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">EMNLP</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<author>
+			<persName><forename type="first">Finale</forename><surname>Doshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">-</forename><surname>Velez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Been</forename><surname>Kim</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1702.08608</idno>
+		<title level="m">Towards a rigorous science of interpretable machine learning</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">HotFlip: White-box adversarial examples for text classification</title>
+		<author>
+			<persName><forename type="first">Javid</forename><surname>Ebrahimi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anyi</forename><surname>Rao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Lowd</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dejing</forename><surname>Dou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACL</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Pathologies of neural models make interpretations difficult</title>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Shi Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alvin</forename><surname>Wallace</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">I</forename><surname>Grissom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohit</forename><surname>Iyyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pedro</forename><surname>Rodriguez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jordan</forename><surname>Boyd-Graber</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">EMNLP</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yarin</forename><surname>Gal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yutian</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roger</forename><surname>Frigola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Kendall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yingzhen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rowan</forename><surname>Mcallister</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carl</forename><surname>Rasmussen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Synnaeve</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nilesh</forename><surname>Tripuraneni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Turner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oriol</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adrian</forename><surname>Weller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Van Der Wilk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yan</forename><surname>Wu</surname></persName>
+		</author>
+		<title level="m">Uncertainty in Deep Learning</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+		<respStmt>
+			<orgName>University of Oxford</orgName>
+		</respStmt>
+	</monogr>
+	<note>Ph.D. thesis</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">Amirata</forename><surname>Ghorbani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abubakar</forename><surname>Abid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><forename type="middle">Y</forename><surname>Zou</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1710.10547</idno>
+		<title level="m">Interpretation of neural networks is fragile</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Similarity search in high dimensions via hashing</title>
+		<author>
+			<persName><forename type="first">Aristides</forename><surname>Gionis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Indyk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rajeev</forename><surname>Motwani</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">VLDB</title>
+		<imprint>
+			<date type="published" when="1999">1999</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Explaining and harnessing adversarial examples</title>
+		<author>
+			<persName><forename type="first">Ian</forename><forename type="middle">J</forename><surname>Goodfellow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathon</forename><surname>Shlens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Szegedy</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note>In ICLR</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Framewise phoneme classification with bidirectional LSTM and other neural network architectures. Neural networks : the official journal of the International</title>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Graves</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jürgen</forename><surname>Schmidhuber</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+			<publisher>Neural Network Society</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">On calibration of modern neural networks</title>
+		<author>
+			<persName><forename type="first">Chuan</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoff</forename><surname>Pleiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kilian</forename><forename type="middle">Q</forename><surname>Weinberger</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Annotation artifacts in natural language inference data</title>
+		<author>
+			<persName><forename type="first">Suchin</forename><surname>Gururangan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swabha</forename><surname>Swayamdipta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Omer</forename><surname>Levy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roy</forename><surname>Schwartz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><forename type="middle">R</forename><surname>Bowman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><forename type="middle">A</forename><surname>Smith</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">NAACL</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Mining and summarizing customer reviews</title>
+		<author>
+			<persName><forename type="first">Minqing</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bing</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">KDD</title>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<author>
+			<persName><forename type="first">Heinrich</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Been</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maya</forename><forename type="middle">R</forename><surname>Gupta</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1805.11783</idno>
+		<title level="m">To trust or not to trust a classifier</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">The bayesian case model: A generative approach for casebased reasoning and prototype classification</title>
+		<author>
+			<persName><forename type="first">Been</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cynthia</forename><surname>Rudin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julie</forename><forename type="middle">A</forename><surname>Shah</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">NIPS</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Convolutional neural networks for sentence classification</title>
+		<author>
+			<persName><forename type="first">Yoon</forename><surname>Kim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">EMNLP</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">Pieter-Jan</forename><surname>Kindermans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sara</forename><surname>Hooker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julius</forename><surname>Adebayo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maximilian</forename><surname>Alber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kristof</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sven</forename><surname>Schütt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dumitru</forename><surname>Dähne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Been</forename><surname>Erhan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kim</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1711.00867</idno>
+		<title level="m">The (un)reliability of saliency methods</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Do decision biases explain too much</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gary</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Klein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Human Factors</title>
+		<meeting>the Human Factors</meeting>
+		<imprint>
+			<publisher>Ergonomics Society</publisher>
+			<date type="published" when="1989">1989</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Understanding black-box predictions via influence functions</title>
+		<author>
+			<persName><forename type="first">Pang</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koh</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Percy</forename><surname>Liang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">Understanding neural networks through representation erasure</title>
+		<author>
+			<persName><forename type="first">Jiwei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Will</forename><surname>Monroe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Jurafsky</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1612.08220</idno>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Learning question classifiers</title>
+		<author>
+			<persName><forename type="first">Xin</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Roth</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">COLT</title>
+		<imprint>
+			<date type="published" when="2002">2002</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Beyond word importance: Contextual decomposition to extract interactions from lstms</title>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">James</forename><surname>Murdoch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Yu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICLR</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Deep neural networks are easily fooled: High confidence predictions for unrecognizable images</title>
+		<author>
+			<persName><forename type="first">Anh</forename><surname>Mai Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Yosinski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Clune</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">CVPR</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">A sentimental education: Sentiment analysis using subjectivity summarization based on minimum cuts</title>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Pang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lillian</forename><surname>Lee</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACL</title>
+		<imprint>
+			<date type="published" when="2004">2004</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<author>
+			<persName><forename type="first">Nicolas</forename><surname>Papernot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Patrick</forename><forename type="middle">D</forename><surname>Mcdaniel</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.04765</idno>
+		<title level="m">Deep k-nearest neighbors: Towards confident, interpretable and robust deep learning</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">GloVe: Global vectors for word representation</title>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Pennington</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">EMNLP</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Hypothesis only baselines in natural language inference</title>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Poliak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Naradowsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aparajita</forename><surname>Haldar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rachel</forename><surname>Rudinger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Van Durme</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SEM@NAACL-HLT</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Why should i trust you?&quot;: Explaining the predictions of any classifier</title>
+		<author>
+			<persName><forename type="first">Marco</forename><surname>Túlio Ribeiro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sameer</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlos</forename><surname>Guestrin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">KDD</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">A tutorial on conformal prediction</title>
+		<author>
+			<persName><forename type="first">Glenn</forename><surname>Shafer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladimir</forename><surname>Vovk</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">JMLR</title>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Smilkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikhil</forename><surname>Thorat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Been</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fernanda</forename><forename type="middle">B</forename><surname>Viégas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Wattenberg</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1706.03825</idno>
+		<title level="m">SmoothGrad: removing noise by adding noise</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Recursive deep models for semantic compositionality over a sentiment treebank</title>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">V</forename><surname>Perelygin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jean</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Chuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Potts</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">EMNLP</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Axiomatic attribution for deep networks</title>
+		<author>
+			<persName><forename type="first">Mukund</forename><surname>Sundararajan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ankur</forename><surname>Taly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiqi</forename><surname>Yan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title level="m" type="main">Intriguing properties of neural networks</title>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Szegedy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wojciech</forename><surname>Zaremba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joan</forename><surname>Bruna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dumitru</forename><surname>Erhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ian</forename><forename type="middle">J</forename><surname>Goodfellow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rob</forename><surname>Fergus</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+	<note>In ICLR</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Trick me if you can: Adversarial writing of trivia challenge questions</title>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Wallace</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jordan</forename><surname>Boyd-Graber</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ACL 2018 Student Research Workshop</title>
+		<meeting>ACL 2018 Student Research Workshop</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Annotating expressions of opinions and emotions in language</title>
+		<author>
+			<persName><forename type="first">Janyce</forename><surname>Wiebe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Theresa</forename><surname>Wilson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Claire</forename><surname>Cardie</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">LREC</title>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<title level="m" type="main">Retrievalaugmented convolutional neural networks for improved robustness against adversarial examples</title>
+		<author>
+			<persName><forename type="first">Jake</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyunghyun</forename><surname>Cho</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1802.09502</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>
