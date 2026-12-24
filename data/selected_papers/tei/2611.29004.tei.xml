@@ -1,0 +1,950 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Consumer-Time Validity in Stateful AI Runtimes: Verifying Recovered State and Deferred Authority</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-11-21">21 Nov 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Guijia</forename><surname>Zhang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">The Hong Kong University of Science and Technology</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Huihao</forename><surname>Jing</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">The Hong Kong University of Science and Technology</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Bing</forename><surname>Li</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">King Abdullah University of Science and Technology</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Shing-Chi</forename><surname>Cheung</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">The Hong Kong University of Science and Technology</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Harry</forename><surname>Yang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">The Hong Kong University of Science and Technology</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Ziqi</forename><surname>Zhang</surname></persName>
+							<affiliation key="aff2">
+								<orgName type="institution">University of Illinois Urbana-Champaign</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Consumer-Time Validity in Stateful AI Runtimes: Verifying Recovered State and Deferred Authority</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-11-21">21 Nov 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">94A7A6734D7100C9F40F4E8D6F3E6174</idno>
+					<idno type="arXiv">arXiv:2611.29004v1[cs.CR]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:55+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>complete mediation</term>
+					<term>stateful AI runtimes</term>
+					<term>LLM serving</term>
+					<term>agent security</term>
+					<term>KV-cache isolation</term>
+					<term>TOCTOU</term>
+					<term>recovery contracts</term>
+					<term>verification oracles Evaluated Systems: vLLM + LMCache</term>
+					<term>SGLang</term>
+					<term>Google ADK</term>
+					<term>ChatGLM2</term>
+					<term>DSH Approval Runtime (Cline as a control)</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Stateful LLM serving engines and agent runtimes reuse execution state and deferred permissions across components and sessions. A cancellation, rollback, or approval is recorded by one component and relied on by another, and recording it does not make the later use valid: a downstream consumer may read state or dispatch an action whose identity, production status, allocation, or target revision has since changed. We call the missing check consumer-time validity and separate two forms. State validity governs what a consumer reads. On vLLM with LMCache, an interrupted KV load leaves unwritten blocks indexed, and a host-only counter rewind desynchronizes the GPU position, so a second tenant generates a schema-valid tool call naming the wrong tenant in 10/10 native-fault runs; the call is recorded and not executed. Authority freshness governs what a consumer executes: on a multi-session approval runtime, an unrevoked deferred grant overwrote a newer revision in one admitted live execution. Output equality cannot test state validity: a fault-free run diverges at token 30 through BF16 batching alone while attended-KV digests match. We therefore specify consumer-bound recovery contracts that, for state recovery, jointly require exclusion, retention, and task completion, and an admissible-witness standard realized as a GPU-free offline trace verifier over scheduler metadata and persisted tool artifacts. On recorded traces the verifier agrees with the reference verdicts in 42/42 frozen GPU-matrix scenarios. An allocation-aware repair satisfies 7/7 triggered vLLM fault predicates on a pinned scheduler-case matrix, where upstream PR 61769 satisfies 2/7, and revision-bound dispatch blocks all 160 deterministic conflicting overwrites in a separate dispatcher cohort. Recovery must be checked where state and authority are consumed, with evidence bound to the consuming request.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Silent overwrite</head><p>stale authority executes 1 2 3</p><p>Figure 1: In both incidents the upstream decision is recorded correctly, and the consumer acts without checking it. Top lane: ALPHA's cache load is interrupted, but the prefix index still lists blocks that were never written, so BETA's lookup matches them and BETA generates a schema-valid call naming ALPHA; no backend executes the call (Sections 7.1 and 7.5). Bottom lane: a write grant queued at revision κ passes every identity check after Session 2 has committed κ + 1, and the dispatcher never compares revisions (Section 8). The figure is schematic. Counts and timings appear in the cited sections.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Agent platforms no longer serve independent prompts. One conversation's execution state is spread over a transcript, a key-value (KV) cache, a prefix index shared across tenants, GPU block tables, position counters, exported memory, and queues of pending tool approvals, and platforms reuse that state to avoid recomputation <ref type="bibr" target="#b2">[3,</ref><ref type="bibr" target="#b3">4]</ref>. Cancellation, rollback, failure recovery, and deferred approval raise a simple question: once an operation is canceled or rolled back, which state and which operations remain valid downstream? Recording the decision where it was received does not answer it for the prefix index, the asynchronous load path, the GPU position, or the tool executor that consults the state later. The answer decides whether tenants stay isolated, whether a recovered agent resumes from the right history, and whether an approved action is still authorized when it runs. Consider tenants ALPHA and BETA that share a cached system-prompt and tool-schema prefix, loaded from an external KV store. ALPHA's load is interrupted, the connector reports the failure, and the engine follows its recovery path. A later request may safely reuse only state whose production completed and whose validity remains established. In vLLM with the LMCache connector under the recompute failure policy, this requirement is not met. The interrupted load wrote only part of the shared prefix, yet the prefix index still lists all of it. When BETA's request arrives, the index reports a full hit, and BETA is admitted onto KV positions that the aborted load never populated. In all 10 runs of our fixed fault protocol, BETA then generates a schema-valid tool call that names ALPHA as its target instead of its own tenant, although the connector failure was recorded, BETA's session was authenticated, and the call satisfied the tool schema. The call is recorded and not executed, so the experiment shows wrong-target call generation and not an unauthorized write.</p><p>The same gap appears in tool execution. In a multi-session coding agent, Session 1 queues a file write for approval at the file's revision κ, while Session 2 independently obtains approval and commits revision κ + 1. Session 1's grant is never revoked, so when it is released the dispatcher finds principal, path, operation, and permission version all valid. It never reads the target's live revision, and the stale write overwrites Session 2's newer state. The approval was valid at issuance; what the dispatcher fails to re-establish is that it still applies to the file as it now stands.</p><p>In both incidents an upstream component records its decision correctly, yet the decision and its use are separated by representation, identity, and time. A token hash is not the bytes a producer wrote, and a grant names a principal and not the target's current revision. The prefix index trusts the hash, and the dispatcher trusts a grant that was valid when issued. The missing step is validation at the point of use, which we call consumer-time validity: the state or authority that a consumer relies on must still be valid when the consumer relies on it. The property has two forms that check different things. State validity asks whether cached or derived state may still be read after a cancellation, rewind, or block reallocation. Authority freshness asks whether an unrevoked permission may still be exercised after its target has changed. The two share the point of use but not the identity that must be checked.</p><p>Three properties make such failures hard to anticipate, verify, and repair. The state is spread across representations and clocks: subsystems advance the index, block tables, position counters, logs, and queues asynchronously, so a cancellation can reach one representation and miss another. The evidence that is easy to collect does not decide the question. A fault-free run can diverge from its reference output through BF16 batching alone. A hit counter certifies an index entry and not the bytes behind it. A test of the canceled request misses the later request that consumed the state. A local repair does not give a complete recovery: evicting an index entry, rewinding a position, discarding a cache, or terminating an owner each establishes one condition, whereas recovery must exclude invalid state, retain valid state, and let the dependent task complete.</p><p>Our method answers these properties in three steps, and each step answers a different question. A consumer-bound recovery contract states what must hold at a consumer. A cached prefix may be read only if the producer completed it, a delayed report must still refer to the block's current allocation, and the continuation must resume from a coherent position. A queued write may run only if its target is still at the approved revision. An admissible witness is the evidence that decides whether the contract holds for the request that consumed the state. Scheduler metadata and persisted tool artifacts qualify, whereas output equality and hit counters do not. A boundary repair then makes the contract hold where the state is consumed, without discarding valid state. Our GPU-free offline verifier reads only admissible evidence and enforces nothing, so its verdicts depend on the instrumentation that recorded that evidence. Attended-KV digests come from a separate online audit. We use the method to test whether native recovery and the upstream patch satisfy the contract.</p><p>That recorded rollback can diverge from the state a model attends is not new. An earlier study showed that a retained session KV cache can outlive a logical rollback in application-level agents, and it placed content-addressed prefix caches such as vLLM's outside that channel <ref type="bibr" target="#b54">[55]</ref>. Public vLLM reports describe individual serving failures and one local fix <ref type="bibr" target="#b12">[13,</ref><ref type="bibr" target="#b13">14,</ref><ref type="bibr" target="#b33">34]</ref>. Our contribution begins where logical-history criteria stop: in the asynchronous serving lifecycle the tokens match and the prefix is legitimately requested, so a logical-history check passes, yet production completion, allocation identity, and position coherence can still fail at the consumer.</p><p>We evaluate pinned versions of vLLM with LMCache, SGLang, Google ADK, ChatGLM2, and the DSH approval runtime, with Cline as a negative control whose checkpoint restore behaved correctly. Each result below keeps its own denominator. The vLLM case carries the main systems argument. On a pinned scheduler matrix with seven triggered fault predicates, upstream PR 61769 satisfies 2 and our allocation-aware repair satisfies all 7, because the patch covers the direct-abort path but not preempted owners or reports aimed at a recycled block. A two-by-two factorial on the live path shows why no single repair suffices: eviction alone leaves the continuation corrupted, device rewind alone leaves unwritten state admitted, and only their conjunction meets both conditions. Without the repair, the interrupted load leads a second tenant to generate a schema-valid wrong-target call in 10 of 10 runs, and the repair restores the correct target.</p><p>The remaining results concern the evidence and the other consumers. In a fault-free control, batching alone makes the output diverge at token 30 although the attended KV digests match, so output equality cannot serve as the test. The offline verifier matches the reference's verdict on all 42 cells of the frozen GPU matrix. Both read the same recorded traces, so this is conformance and not independent ground truth. Four further cases ask the same question of other consumers. ChatGLM2 shows that clearing state is not recovery, and ADK shows that a filtered view does not bind the exporter. SGLang shows that the gap is not confined to vLLM. In DSH, an unrevoked grant overwrote newer state in one admitted live execution, and revision-bound dispatch blocked the overwrite in controlled tests.</p><p>We make three contributions.</p><p>• Security characterization. On unmodified serving and approval stacks, we show that cancellation, rollback, and approval records can be valid where issued yet unenforced where state is consumed. We separate state validity from authority freshness, trace each failure to a missing consumer-side condition, and show that the failure reaches a second tenant's generated tool call.</p><p>• Consumer-bound verification methodology. We define consumer-time validity as a property of one consumer event relative to a contract, with state validity and authority freshness as two instances that check different identities. We add an admissibility standard for witnesses, which rejects output equality and hit counters for state predicates. We instantiate it as a GPU-free offline verifier over scheduler metadata and persisted receipts, with attended-KV digests left to a separate online audit.</p><p>• Causal evaluation of repair sufficiency. We score an upstream patch against the contract, show with a factorial ablation that eviction and device rewind are independent and jointly required on the tested path, and show with a naive-clearing control that exclusion must not cost retention. We implement boundary repairs in five systems and derive design requirements for stateful agent runtimes (Section 9).</p><p>2 Threat Model and Security Goal</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">System model</head><p>Serving engines and agent runtimes are pipelines of components that share state across sessions, and three kinds of boundary matter. A representation boundary separates subsystems that encode one context differently, such as GPU blocks and a prefix index, an event log and an exported memory view, or a transcript and a cache. An authority boundary separates the policy engine that issues an approval from the dispatcher that executes it. A trust boundary separates tenants that share infrastructure. Three common optimizations make crossing these boundaries routine: paged and disaggregated KV memory pools system prompts and tool schemas across tenants <ref type="bibr" target="#b2">[3,</ref><ref type="bibr" target="#b3">4]</ref>, asynchronous approval queues let a target change between grant and dispatch, and checkpoint and rewind interfaces move the same context backward in time <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b9">10,</ref><ref type="bibr" target="#b10">11]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Trusted base, assets, and adversary</head><p>We trust the GPU kernel runtime, the hardware memory allocator, the host operating system and file system under external KV tiers and session databases, and SHA-256. We assume no memory-safety corruption, kernel compromise, sandbox escape, or stolen token. Within this base, three assets need protection. Cross-tenant KV isolation requires every attention step to read only blocks whose tokens match its prefix and whose bytes a producer fully wrote.</p><p>Post-revocation context integrity requires turns removed by deletion, rewind, or prefill rejection to stay out of later forward passes, memory exports, and tool calls, while retained history survives. Authority freshness requires every mutating tool call to bind to the live revision κ of its target at dispatch. The adversary is an unprivileged session that uses only public APIs and submits benign content. It controls timing. It can abort a transfer, let a timeout expire, burst requests until the scheduler preempts a load, trigger a streaming-guardrail rollback, or hold an approval request until another session has changed the target. These mechanisms separate the recorded revocation from the later consumption of state, and the same transitions occur benignly through connector drops, cache evictions, and preemptions. Unlike work on injected prompts and poisoned memory <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b1">2,</ref><ref type="bibr" target="#b20">21]</ref>, our adversary supplies no malicious content. We distinguish three outcomes of increasing severity: consumption of invalid or stale state, generation of a wrong-target tool call, and actual unauthorized execution by a backend. The vLLM experiment reaches the second outcome and not the third. It uses a schema-defined tenant argument and performs no backend write. The DSH overwrite of Section 8 is an executed write, made under a grant that was stale for the target's current revision. An unauthorized write would additionally require a backend that authorizes the model-supplied tenant identifier without binding it to the authenticated principal.</p><p>Each asset is guarded by a consumer operation. The prefix-admission path and the model runner guard KV isolation, the memory exporter and later forward passes guard context integrity, and the tool dispatcher guards authority freshness. The adversary's timing control matters because it separates the upstream record from the operation that depends on it.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Security goal</head><p>Across every lifecycle transition, we require three properties. Complete Mediation: each state read and tool dispatch verifies current validity at the consuming interface. Post-revocation isolation: the footprint of an aborted or low-trust session stays within its own execution scope. We use the term informally, without an information-flow noninterference proof. Fail-closed isolation: an interrupted transfer or overtaken grant defaults to refusal or clean recomputation. The three are ordered by dependence. Complete mediation is the mechanism, since a check at every consuming interface is what can keep a revoked footprint out of other scopes. Post-revocation isolation is the intended outcome of that mediation, and we test it through observable consequences and not through a proof. Fail-closed isolation fixes the default when the check cannot be completed, so a missing witness yields refusal and not admission. A missing check lets the downstream use proceed even when an upstream component has recorded the failure. The goal follows the reference-monitor tradition <ref type="bibr" target="#b27">[28,</ref><ref type="bibr" target="#b28">29,</ref><ref type="bibr" target="#b29">30]</ref>. Section 3 states it per consumer, and Section 10 relates it to prior mechanisms.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Consumer-Bound Recovery Contracts</head><p>Complete mediation requires that every access be checked, but it does not say what the check must establish. After a cancellation, rewind, or approval, the checks that components already perform answer neighboring questions. A prefix-hash match shows shared text, not written key-value tensors. A block identifier in a failure report names a slot, not its owner after reallocation. A host-side rewind restores the scheduler's token count, not the device position. An approval records what the reviewer saw, not the revision at dispatch. A consumer is the component that reads state or executes an action after a recovery transition: the scheduler's prefix-admission path, the model runner that continues from a position, a memory exporter, or a tool dispatcher. A consumer-bound contract states what that consumer must establish before it relies on the upstream record.</p><p>The method has three parts that answer different questions. The contract states what must hold at a consumer. A witness is the evidence that decides whether it holds (Section 4). A repair is the change that makes it hold (Section 5). None of the three substitutes for another. A verifier that reads admissible witnesses enforces nothing, a repair that passes its tests does not show that the contract holds on other paths, and an upstream acknowledgment is none of the three.</p><p>The contract sits between two other layers (Table <ref type="table" target="#tab_0">1</ref>). Security goals say what the runtime should protect. The contract turns a goal into predicates on one consumer's use of one object. Witness requirements then limit which evidence may decide those predicates. They constrain the evidence and do not define correctness. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">What a contract specifies</head><p>A contract for one recovery transition is the tuple C = (op, Pre, T * , Γ, I, A).</p><p>(</p><formula xml:id="formula_0">)<label>1</label></formula><p>Here op is the lifecycle transition, Pre its precondition, T * the canonical history after recovery, Γ the consumers it covers, I the interval over which it must hold, and A the authorization policy. For a deleted turn, op is the deletion, T * is the transcript without that turn, and Γ contains the model runner and any memory exporter. Consumer-time validity is a property of one consumer event, stated relative to such a contract.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Definition 1 (Consumer event and consumer-time validity).</head><p>A consumer event is a tuple e = (c, o, a,t): consumer c performs operation a on object o, and t is the logical point at which c validates o and relies on it. The object o is a state representation or an authorization grant. A contract C covers e when c ∈ Γ, t ∈ I, and Pre holds in the execution.</p><p>For a covered event, the contract fixes a finite, nonempty set Φ C (e) of predicates over o, its lifecycle record, and the state of its target at t. The event is consumer-time valid under C when every predicate holds:</p><formula xml:id="formula_1">CTV C (e) ⇐⇒ ϕ∈Φ C (e) ϕ(e).<label>(2)</label></formula><p>CTV C (e) is defined only for covered events, and requiring Φ C (e) to be nonempty rules out validity that holds because nothing was checked. When an operation spans an interval, t marks where the check is made, and Section 3.4 states when the predicates must keep holding afterward.</p><p>The definition fixes the form of the requirement, not its content. We instantiate a contract for one protected operation in five steps. We identify the consumer and the operation it performs, then the object it consumes, and then the lifecycle transition op that can change the object's validity, together with Pre and the canonical history T * . From these we determine the identities the consumer must check, which the authorization policy A supplies for grants. Finally we state the predicates and the evidence admissible for each (Section 4). Table <ref type="table" target="#tab_1">2</ref> shows the result for cache admission and tool dispatch. Covering an event fixes which predicates must be shown and does not establish any of them. If no contract covers an event, or a required predicate cannot be decided from admissible evidence, consumer-time validity is not established, and the fail-closed goal of Section 2.3 calls for refusal or clean recomputation. We carry out this procedure for the consumers studied here. We do not claim that the predicates can be derived automatically, or completely, for arbitrary runtimes.</p><p>Equation 3 states the state-selection requirement for consumers that read state. Fast-path reuse must be indistinguishable from rebuilding the state from scratch over T * . Consumers read concrete indices, block tables, and logs, so we state the requirement over the representation a consumer selects. Let S t be the runtime state at time t. For consumer c ∈ Γ and query u, let Read c (S t , u) be the representation that c selects from S t , and let R C ,c (T * , u) be the representations equivalent to fresh construction from T * and u: Pre =⇒ Read c (S t , u) ∈ R C ,c (T * , u), c ∈ Γ, t ∈ I.</p><p>The equation must hold for every covered consumer and every t ∈ I in executions where Pre holds. It constrains which representation the consumer selects and nothing more. Two other equalities are easy to confuse with it. Equality of generated tokens is a property of outputs, and it can fail through arithmetic alone (Section 4.2). Equality of physical KV bytes is a property of device memory, and only the Tier-2b digests observe it. Exclusion and retention are the two directions of the selection requirement. Exclusion (O ex ) requires that no revoked or unwritten state is selected. Retention (O rt ) requires that valid history stays selected. Correct selection does not by itself make a task succeed: a consumer can select exactly the right state, and the task can still fail on a tool error or a missing resource. We therefore judge recovery by a third, conditional obligation. Completion (O cp ) requires that tasks that depend on retained history still succeed, provided the valid resources and inputs they need remain available. It is a progress condition and not a claim of universal liveness. Recovery adequacy is the conjunction O ex ∧ O rt ∧ O cp . Exclusion alone is trivially met by deleting everything, and a recovery that discards valid state has not recovered. We call a repair adequate only on the paths and cohorts where all three were measured. These are obligations of state recovery. They are not requirements for every authorization operation, and Section 3.5 gives the authority-side counterpart.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Proposition 1 (An acknowledgment does not establish consumer-time validity).</head><p>Let α be an upstream acknowledgment of op, such as a recorded cancellation, settlement, or approval, and let e be a covered consumer event after op. In the pinned runtime implementations we evaluated, executions exist in which α holds and some predicate of Φ C (e) fails. The acknowledgment therefore does not entail CTV C (e), and a consumer that admits e on α alone can use invalid state or stale authority. Justification. The claim is an existence result established by exhibition on pinned stacks. A recorded connector failure coexists with indexed, unwritten positions that violate [0, r) ⊆ V (x) of Equation 4 (Section 7.1). An unrevoked grant satisfies Equation 5 and violates Equation 6 (Section 8). A recorded rewind that is applied correctly to the filtered event view coexists with an exporter that reads the raw log and exports rewound turns in 6/9 histories (Section 6.2). The proposition does not say how often this happens, and it does not extend to runtimes we did not evaluate.</p><p>Proposition 2 (Exclusion does not stand in for recovery). For the state-recovery contracts evaluated here, a repair that satisfies exclusion need not satisfy retention or completion, so exclusion alone does not establish recovery adequacy. On the vLLM path, restoring production completion of the admitted prefix need not restore execution-position coherence, and the reverse also holds. No single repair or check stands in for the measured conjunction.</p><p>Justification. The claim rests on two measured families of arms. On ChatGLM2, native deletion violates exclusion in 6/6 conditions, naive clearing satisfies exclusion in 6/6 and drops retention and completion to 0/6, and prefix reconstruction satisfies all three in 6/6 (Section 6). On vLLM, eviction alone bounds admission and leaves the continuation corrupted in 10/10 runs, and device rewind alone gives a correct continuation while unwritten positions stay admitted in 10/10 runs (Section 7.4). The vLLM arms separate two conditions of Equation 4 and not the three obligations. The proposition does not say the obligations are independent in general or that they are the only ones a recovery needs, and the ChatGLM2 and vLLM paths do not exhaust the combinations of satisfied and violated conditions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">One property, two predicates</head><p>State validity and authority freshness are two instances of Definition 1, and Table <ref type="table" target="#tab_1">2</ref> sets them side by side. The consumers check identities in three spaces, each advanced by a different event. Task eligibility T , advanced by cancellation, records whether the consuming task may still use an object under T * . Block ownership B, advanced by reallocation, holds live block instances, each tagged with its allocation generation g. Target authorization O, advanced by workspace writes, holds the live revisions of the targets that grants name. No single epoch orders all three. Both instances share one principle. An upstream decision is treated as sufficient evidence for a downstream operation, and the conditions that the operation requires are not re-established. They differ in what those conditions are. State validity concerns an object's identity, whether its production completed, whether the execution position is coherent, and where it stands in its lifecycle. Authority freshness concerns the principal, the permission, the target, the target's revision, and whether the check and the write form one atomic step. For this reason authority freshness is not expressed through exclusion, retention, and completion. It has its own predicates (Section 3.5).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">State validity: prefix identity and allocation generation</head><p>Prefix caches match requests by hashing token sequences. Equal hashes show that two prompts contain the same text and show nothing about whether a producer finished writing the corresponding key-value tensors. Fix weights, tokenizer, template, masks, positional encoding, and cache layout. Let C = T (H * ∥u) be the canonical sequence for the history H * that T * retains and for query u, where T applies the fixed template and tokenizer. Split C into a cached prefix C :r of length r and a continuation C r: . Let Q :r be the tokens that the admitted cache entries represent.</p><p>Each artifact x has an owner, an allocation generation g, a producing execution, and a verified completed range V (x). The continuation also runs at a position. The scheduler keeps a host-side position π h for the request, and the model runner reads a device-side position π d . For the consumer event e in which the runner continues the request after an admission of r positions, let SeamOK(e, r) hold when π h = π d at the seam, the point where the continuation begins. We evaluate three conditions for cached-prefix admission and subsequent continuation: token-prefix identity, recorded host/device position agreement at the continuation boundary, and production completion over the admitted positions. An admission and its continuation satisfy these three evaluated conditions when</p><formula xml:id="formula_3">Q :r = C :r , SeamOK(e, r), [0, r) ⊆ V (x).<label>(4)</label></formula><p>Equation 4 states three conditions on one admission and the continuation that follows it. It records the conditions this paper evaluates, and it is not a sufficient criterion for execution correctness: the three conditions do not exhaust the possible runtime lifecycle failures, and the allocation-generation match for delayed reports remains a separate requirement (below). Token identity, Q :r = C :r , is all that a prefix hash certifies. Production completion, [0, r) ⊆ V (x), says that the producer wrote the bytes behind the matched prefix. Execution-position coherence, SeamOK(e, r), says that the continuation runs from a position on which host and device agree. It is a condition on positions and not on tokens. A recompute that rewinds the host counter and leaves the device buffer in place makes the continuation run 160 positions ahead of where the host believes it is (host 128, device 288 in the evaluated runs). Equal tokens or equal outputs do not establish it. Tokens say nothing about positions, and outputs also vary with arithmetic (Section 4.2). We state SeamOK as agreement between two recorded counters because that is what the evaluation observes. The paired Tier-2a counters flag all 8 split runs of the 14-run device cohort and none of its 6 coherent runs (Table <ref type="table">3</ref>). Agreement of two counters does not show that both equal the position that C requires, and it says nothing about device memory.</p><p>An aborted transfer satisfies token identity in the index and violates production completion over its unwritten blocks, while a host-only rewind violates SeamOK even when every admitted block was written. The two conditions fail independently, which Section 7.4 tests with a factorial repair. Section 4.2 scores signals for production completion against an Exclusion reference, and signals for position coherence against a Coherence reference that asks whether the continuation carries the consumer's own value. Production completion describes the admitted state and is distinct from the task completion of O cp .</p><p>Block recycling adds a hazard that Equation 4 does not address: which block instance a late failure report may act on. A delayed report may arrive after the scheduler has freed block b and reallocated it to an unrelated request. Matching the report on the bare block identifier then fails or rewinds an innocent owner. Following the lease-generation discipline of Chubby <ref type="bibr" target="#b31">[32]</ref>, a report f issued at generation g may change live state on block instance b g ′ only if g ′ = g. This identity condition governs settlement, not admission, and the two conditions depend on each other. On the vLLM paths of Section 7, resolving a report to the allocation that produced it lets settlement find and evict the failed owner's unwritten blocks even after that owner is preempted, and the generation match keeps a late report off a recycled block. Equation <ref type="formula" target="#formula_3">4</ref>then decides whether the next admission satisfies the three evaluated conditions. If settlement misses the owner, the index still lists unwritten blocks when the next request arrives, and that admission violates production completion.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">Lifecycle phases: when consumer time falls</head><p>A single canceled flag cannot say when a use is valid, and a single instant does not fit every consumer. Five phases recur in the cases we study. In publication, an upstream component records state, a completion report, or an approval. In acquisition, the consumer obtains the object or prepares to use it, for example through a prefix lookup or the release of a queued grant. In consumption, it reads or relies on the object. Linearization is the point at which the operation takes effect, such as the commit of a write. Settlement and retirement close the lifecycle: outstanding reports resolve, and old resources become safe to reuse. The point t of Definition 1 is where the check is made, and some operations also need the predicates to keep holding afterward. An asynchronous KV read needs the admitted blocks to stay valid from acquisition to the end of the read, either because the predicate holds over that interval or because a lifetime mechanism, such as quarantine until readers drain, prevents reuse. A deferred write needs the check at its linearization point, so the revision comparison belongs inside an atomic check-and-write, and a check made earlier leaves a window. A reallocated block needs two separate conditions: a generation match, so that a late report cannot act on the new allocation, and safe retirement, so that no outstanding reader still uses the old one. The experiments measure the admission-time and continuation-start conditions of Equation 4, the generation match on late reports, and the revision comparison at dispatch. They do not measure validity over a full asynchronous read or the draining of outstanding readers, which remain design implications (Table <ref type="table" target="#tab_6">9</ref>). We use the phases as vocabulary for placing predicates, not as a lifecycle protocol.</p><p>Teardown itself spans three instants: logical revocation t cancel , settlement of asynchronous reports t settle , and physical retirement t retire . Between t cancel and t settle , publication of new cache entries stops while owner metadata stays addressable, so that late reports resolve. Between t settle and t retire , blocks stay quarantined until in-flight readers drain, which follows the grace-period idea of read-copy-update <ref type="bibr" target="#b39">[40]</ref>. One flag for all three opens the preemption and reuse windows of Section 7.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.5">Authority freshness: grants and revisions</head><p>Cache admission and failure settlement check task eligibility T and allocation generation g ∈ B. Tool dispatch checks eligibility and the live revision κ ∈ O of the target through the grant θ = (p, s, q, v, j, ρ, h(a), κ), which binds principal, session, task generation, permission version, operation type, resource, the digest h(a) of the arguments of the operation a of Definition 1, and revision. Let ≺ be the order in which the runtime records events. TryAdmit(θ ) is the dispatcher's attempt to execute θ , NewAccept(θ ) is its acceptance of θ for execution, Revoke(p, s, v) withdraws permission version v for principal p in session s, and Stale(θ , κ) is the event at which the live revision of ρ moves past the revision κ recorded in θ . Two invariants govern θ . Withdrawing a permission version bars later admission:</p><formula xml:id="formula_4">Revoke(p, s, v) ≺ TryAdmit(θ ) =⇒ ¬ NewAccept(θ ).<label>(5)</label></formula><p>A grant that was never revoked still ages when another session advances resource ρ past κ. Dispatch must therefore validate the revision, as optimistic concurrency control validates a read set at commit <ref type="bibr" target="#b30">[31]</ref>:</p><formula xml:id="formula_5">Stale(θ , κ) ≺ TryAdmit(θ ) =⇒ ¬ NewAccept(θ ).<label>(6)</label></formula><p>Revocation and revision freshness are different conditions. The approval runtime we study enforces Equation 5, and a dispatcher that enforces it alone passes every cancellation test and still fails every concurrent-revision test in Section 8. Performing the check is also not enough. A comparison made before the write can still miss a commit that lands in between, so Equation 6 protects the write only when the check and the write form one atomic step. Authority freshness has its own counterpart of the requirement that a recovery keep valid state: a revision-bound dispatcher must still apply grants that are current or were re-authorized at the live revision. Section 8.2 measures this, and we do not map it onto O rt or O cp .</p><p>Reference monitors, lease generations, and optimistic validation are the established principles we build on. The contract adds which state objects and consumers of a stateful AI runtime they must bind, which identity each consumer verifies, and the requirement that exclusion and retention hold together.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Admissible Witnesses: Evidence That a Contract Holds</head><p>A contract says what must hold at a consumer. This section asks how we can know that it does. Serving tests normally compare the generated tokens of a request with a clean reference run <ref type="bibr" target="#b40">[41,</ref><ref type="bibr" target="#b42">43,</ref><ref type="bibr" target="#b41">42]</ref>. That signal reads one request's text, whereas the contracts of Section 3 concern which blocks a later request attends and which action it dispatches. The requirements below limit which evidence may decide a predicate. They do not define correctness, which the contract already does. We state the conditions a witness must meet, show that each common signal certifies one predicate and misjudges the others, and validate the verifier built on the evidence that remains.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">What makes a witness admissible</head><p>An observation procedure O that evaluates predicate P j at consumer c is admissible for contract C when</p><formula xml:id="formula_6">Adm(O, C , c) ⇔ Identity ∧ SemanticSufficiency ∧ Independence .<label>(7)</label></formula><p>Identity binds the witness to the episode, the allocation generation, and the consuming request, so the evidence describes the request that read the state. SemanticSufficiency requires that agreement of the observation entail P j , not merely that a correlated signal match. Independence requires that the witness not come from harness labels or from the index counters under test <ref type="bibr" target="#b45">[46,</ref><ref type="bibr" target="#b46">47,</ref><ref type="bibr" target="#b43">44,</ref><ref type="bibr" target="#b44">45,</ref><ref type="bibr" target="#b47">48]</ref>; it rules out circular evidence that defines its own verdict. Independence here means non-circularity, which is weaker than independent ground truth. Four notions stay apart. Non-circular evidence means the witness does not take its verdict from the signal under test, and it is all that admissibility requires. Independent parsing means a second reader derives verdicts from the same recorded events, as the two blind language-model parsers of Section 4.3 do. It tests whether the specification can be read unambiguously. Independent instrumentation would mean a separately built recorder. We do not have one: the reference verdicts and the offline verifier read the same recorded event stream, so they share the failure modes of the instrumentation that produced it. Independent physical ground truth would require observing device memory itself. Only the Tier-2b digests do, and only where they were collected. We call a witness that meets the three conditions admissible.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Proposition 3 (Evidence-bound verification).</head><p>Let O be an observation procedure for predicate P j at consumer c. Dropping any one condition of Equation 7 yields a procedure whose verdict can be disconnected from P j . Without Identity, it may describe a different request. Without Semantic Sufficiency, its agreement need not entail P j . Without Independence, understood as non-circularity, its verdict is fixed by the signal it is scored against. The statement concerns the predicates tested in this paper. It does not characterize all possible observers. Justification. The evidence is uneven across the three conditions. Identity and Semantic Sufficiency each have a measured counterexample on the fault corpus of Section 4.2. Independence is justified by excluding circular evidence, and no comparable experiment backs it. Output equality is bound to the request and independent of harness labels, yet it is not sufficient: it rejects a correct run under BF16 batching and accepts an exclusion failure (Figure <ref type="figure" target="#fig_0">2a</ref> and Table <ref type="table">3</ref>). A hit counter fails Semantic Sufficiency for a similar reason, since it certifies an index entry and not the bytes behind it. Judging the probe's state by the original consumer's output fails Identity, because that consumer never attended the stale suffix, and it accepts 2/6 corruptions (Figure <ref type="figure" target="#fig_0">2b</ref>). For Independence, a counter scored against an exclusion truth that the same counter defines agrees with itself whatever the state is, which is why Table <ref type="table">3</ref> leaves that pairing blank. This is an argument from construction, not a measurement. Nothing here shows that the three conditions are jointly sufficient, and the proposition says nothing about predicates we did not evaluate.</p><p>Admissible witnesses differ in strength by what they depend on (Table <ref type="table">3</ref>), and they support different claims. Tier 2a reads integer scheduler state (completion bounds, allocation generations, host and device step counters) and establishes trace conformance, holding only if that instrumentation reports the scheduler's state accurately. Tier 2b hashes the attended KV pages and establishes byte-level agreement, but only for the requests, layers, and runs where it was collected. Tier 3 re-reads the persisted tool artifact and establishes the generated call that was observed and not a backend effect, and effect predicates need it because the conversation identifier carries no principal isolation <ref type="bibr" target="#b6">[7]</ref>.</p><p>Lemma 1 (Observation criterion for paired Tier-2a checks). Assume a scheduler that increments g on every reallocation, accurate completion tracking V (x), and readable host and device step counters. Then a paired Tier-2a check rejects if and only if the recorded metadata show that an admitted prefix position lies outside V (x), that a report's generation differs from the live g, or that the host and device step counters differ. Under the same assumptions, these three conditions are violations of production completion, of the generation match, and of SeamOK in its recorded-counter form. The lemma does not cover token identity, other causes of a corrupted continuation, the contents of device memory, or consumer-time validity as a whole.</p><p>Proof sketch. The first condition negates [0, r) ⊆ V (x) of Equation <ref type="formula" target="#formula_3">4</ref>, the second negates the generation match of Section 3.3, and the third negates SeamOK(e, r), which Equation 4 defines as agreement of the recorded host and device positions. Under the stated assumptions the recorded integers are the quantities these predicates mention, so the check rejects exactly when one of the three fails in the record. The check reads integers, so its verdict does not depend on BF16 batching order. It tests the consistency of reported metadata. It does not show that the bookkeeping matches device memory, which the Tier 2b digests check separately.</p><p>Panel a. Fault-Free Batch-Geometry Drift cold-equal diverged D1 Default mixed 49/49 KV • div @ 30 D2 Default no-disp. 49/49 KV • div @ 30 I1 Batch-inv. GEMM 128/128 identical I2 Batch-inv. no-disp. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Why output equality and hit counters fall short</head><p>Numerical drift alone changes outputs. A fault-free control varies batch schedule and kernel arithmetic with no transport fault and no recovery transition. Isolated transfers match the cold reference. Concurrent mixed-batch runs diverge at token 30 although the SHA-256 digests of the attended cache are identical in all 28 layers (Figure <ref type="figure" target="#fig_0">2a</ref>). Enabling VLLM_BATCH_INVARIANT=1 restores agreement at all 128 positions. A per-projection replay and an 18-run factorial localize the drift to batch-dependent BF16 accumulation in the 2048 × 6144 MLP down-projections, within 3.095 × 10 -15 of exact arithmetic (Appendix A). Output equality can therefore reject a run whose recovery was correct. The result does not say that BF16 is inaccurate: a fault-free run can fail the usual acceptance test, so that test cannot serve as the oracle for recovery security.</p><p>Under real faults each signal answers a different question. A 100-run benchmark with injected faults, ten runs per cell, crosses three source trees with fail and recompute and adds the four-cell eviction-by-rewind matrix of Section 7.4. We score every signal against reference values of three predicates (Table <ref type="table">3</ref>). Exclusion asks whether the probe was admitted onto positions that were never written. Coherence asks whether the continuation carries the consumer's own value. The position condition SeamOK of Equation <ref type="formula" target="#formula_3">4</ref>is what the paired step counters read. Effect asks whether the re-read tool artifact carries a schema-valid call that the consumer was not authorized to make. None of the 100 runs carries such a call. Its disagreements differ in kind from the fault-free drift above, because the position split damages the continuation without any numerical cause. Output equality tracks coherence in all 100 runs but is wrong about exclusion in 30. In the rewind-only cell it matches the cold output while 128 unwritten positions are admitted, and in the two eviction-only cells it reports a difference although exclusion holds. Hit counters make the converse error on coherence, also in 30 runs: 128 admitted tokens in the eviction-only cells pass a corrupted continuation, and 256 in the rewind-only cell flag a coherent one. The 50 and 40 in the Effect column count runs in which output equality and hit counters flag a difference although no unauthorized call was generated. The state predicates do fail in these runs, so the alarms are correct about state and uninformative about effect, and they are not BF16 false alarms. No cheap signal decides all three predicates, so each needs its own admissible witness.</p><p>Table <ref type="table">3</ref>: Each signal agrees with the predicate it certifies and misjudges others, whereas Tier-2 metadata and Tier-3 artifacts decide the predicates they target. Hundred fault-injected runs. Each entry counts runs where the signal contradicts the reference value of the column's predicate, taken from the harness's scheduler events and re-read artifacts; a bold zero marks the predicate the signal is meant to certify. A dash marks a pairing that is circular or not meaningful: the hit count is itself the admission measure that defines the exclusion truth, Tier 2a does not observe effects, and Tier 3 defines the effect truth. The device counter is absent from this corpus, so the paired host and device result comes from a separate 14-run cohort.</p><p>Tier Signal What it certifies and its limit Excl. Coh. Effect † Cost 0 Output equality with the cold reference Whether the text matches. Cannot separate a position split from an exclusion failure 30 0 50 No GPU 1 Cache-hit counter An index entry, never the written bytes -30 40 No GPU 2a Allocation identity, generation, completion Exclusion, read from block metadata at report consumption. Silent on position drift 0 30 -25.7 µs/step 2a Host and device step counters, paired Coherence. On a separate 14-run cohort it flags all 8 split runs (host 128, device 288) and none of 6 coherent runs -0/14 -25.7 µs/step 2b SHA-256 of attended KV pages The bytes attention read. Not collected on this corpus n/a n/a n/a 0.42 ms/layer 3 Parser output and re-read tool artifact A generated unauthorized call, which no state signal establishes. Not a backend effect --ref. One episode † Incorrect if used as an effect verdict. All 100 runs carry no unauthorized call.</p><p>The witness must belong to the consuming request. Deterministic arithmetic still fails if the test inspects the wrong request. After a failed load the original consumer C receives 64 valid prefix tokens and recomputes its suffix, while a later probe P that matches the same prefix hits all 256 indexed tokens with 192 unwritten. Scheduler logs split the 16 packaged runs of Appendix A.5 into 6 corrupted runs and 10 clean runs. Pairing P's state predicate with P's own persisted artifact misses none of the 6 corruptions and raises no alarm on the 10 clean runs. Pairing the same state with C's output accepts 2 of the 6, because C never attended the stale suffix (Figure <ref type="figure" target="#fig_0">2b</ref>). This is the Identity condition of Equation 7.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Validating the verifier</head><p>We implement the Tier-2a and Tier-3 witnesses as a standalone, GPU-free offline trace verifier. It reads frozen scheduler traces and persisted artifacts with harness labels stripped, and it fails closed when an admissible witness is missing. Attended-KV digests are not its inputs. A separate online Tier-2b audit collects them (Section 5.2). We test the verifier on the 42-cell frozen GPU matrix of Appendix B. Of the 42 cells, 39 run to completion and 3 block-reuse cells end early in a cuBLAS execution failure after failing their allocation-identity obligation. The verifier agrees with the reference verdicts on 42/42 scenario verdicts, and a second H20 host with disjoint GPU UUIDs reproduces the result. At the level of individual obligations, the 210 obligation slots yield 196 applicable and 162 comparable obligations (Appendix B). The verifier agrees with the reference on 159/162 of the comparable obligations, with 3/149 conservative false alarms and 0/13 false witnesses, and the second host reproduces the 159/162 agreement. All three disagreements are conservative. The reference withholds the timestamp-ordering check after the early abort, while the raw log shows load 98 &lt; abort 106 &lt; reallocation 124 &lt; report consumption 127. Two blind cross-vendor language-model parsers agree with the reference on 158/158 obligations. That result tests whether the specification can be read unambiguously, not whether it is true of the hardware.</p><p>The reference and the verifier read the same recorded event stream, so the 42/42 agreement is scenario-level conformance to the specified trace predicates. It is not evidence that the instrumentation is correct or that device state matches the metadata. Byte-level evidence comes only from the Tier-2b audit where it was collected, and effect evidence only from persisted Tier-3 artifacts. Unlike output comparison, the verdicts survive a change of arithmetic. Re-running every output-flagged GPU cell under VLLM_BATCH_INVARIANT=1 with fresh within-mode references and fixed schedule, connector, and fault, the Tier-2 verdicts for prefix exclusion, owner disposition, and suffix eviction do not change between modes while the generated tokens do (Appendix A.3).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Boundary Repairs and Evaluation Method</head><p>Contract Collectors Gate Checker Verdict Contract C of op, Pre, T*, Γ, I, A Pre • admit Γ • consumers A • authority T0 Output Equality</p><p>arithmetic drift T1 Hit Counters index ≠ bytes T2a Scheduler Meta owner + queue T3 Effect Artifact persisted state T2b KV SHA-256 attended bytes • online audit Trace Checker Agrees with reference Frozen log Zero GPU Cross-Host H20 Batch-Invariant 6.0 μs / cell 42 cells in 0.25 ms Measured cost T2a: 25.7 μs/step • T2b: 6.94 ms/step All 3 Required O ex Excludes old O rt Retains valid O cp Completes task Fail-Closed Guard no witness → no pass Gate requires all three: Identity + Semantic Sufficiency + Independence 1 2 3 4 5</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>42/42</head><p>Figure <ref type="figure">3</ref>: The verifier evaluates consumer-bound recovery predicates using admissible recorded evidence; enforcement remains in the target runtimes. Contracts determine which predicates must be decided. An admissibility gate rejects Tier 0 (output equality) and Tier 1 (hit counters) for state predicates and admits Tier-2a scheduler metadata and persisted Tier-3 artifacts. These two feed the offline trace verifier, which reads frozen traces, uses no GPU tensors, and takes 6.0 µs per cell. Tier-2b attended-KV digests are admissible evidence but are collected by a separate online audit (Section 5.2), not by the offline verifier. Repairs are separate code in each target system. The three obligations in the verdict panel, O ex , O rt , and O cp , apply to state-recovery contracts. Authority-freshness predicates are Equations 5 and 6.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Repairs enforce the contract at the consumer</head><p>Repairs are the only part of the method that changes run-time behavior. A repair is adequate only when it restores the consumer-side conditions the contract requires without giving up what remains valid. For a state-recovery contract, this means recovery adequacy: exclusion together with retention and completion. For the dispatcher, it means refusing stale grants while still applying current and re-authorized ones. Clearing every cache or ending every session meets the first requirement and fails the second. Repairs therefore belong at the boundary that can enforce the condition, and their mechanisms differ because the consumers verify different identities (Table <ref type="table" target="#tab_2">4</ref>). In each case the consumer stops relying on an upstream record alone and validates an identity of its own. The Tier-2a hooks and the offline verifier of Section 4 observe whether the postcondition holds and block nothing (Figure <ref type="figure">3</ref>), and a repair that passes them on the tested paths is not thereby shown correct on others. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Evidence modes and cost</head><p>Three kinds of evidence appear in the evaluation, and each answers a different question. Live exploitation runs native lifecycle transitions end to end and asks whether a failure is reachable. Deterministic conformance covers the 42-cell serving matrix, 300 dispatcher boundary instances, and 7 archived provider replays, and asks whether a tree or dispatcher satisfies the contract on specified cases. Schedule sensitivity sweeps 4,000 seeded interleavings in a controlled dispatcher model and asks how sensitive the dispatcher is to timing. Conformance and sweep counts are not field prevalence. Every cohort pins a commit, checkpoint, and hardware stack (Appendix D) and holds token composition, positional layout, decoding policy, and seeds fixed across matched arms. Appendix C registers all 29 coverage units, each pairing a contract, consumer, transition, and configuration, with unpooled denominators, and the DSH episodes keep a separate denominator. Online observation must not disturb the scheduler. On the pinned H20 stack, with eight concurrent requests and 152 live GPU blocks over 9.6 × 10 6 timed steps in nine runs, the Tier-2a hooks cost 25.7 µs of host CPU per step (p95 29.7 µs) with no GPU kernel and no tensor read. The optional Tier-2b byte audit costs 0.42 ms per step for one layer and 6.94 ms for all 28. Auditing one canary layer adds 4.3% latency and retains 96% of throughput, and hashing all 28 layers raises mean latency by 26.3%. Table 5 compares three coarse workarounds. Disabling prefix caching forfeits shared-prefix reuse; an archived microbenchmark measures 293.62 ms for a cold 8192-token prompt against 30.58 ms for an uncached suffix rebuild, a 9.6× penalty. A per-tenant cache_salt separates tenants but stores the prefix once per tenant and leaves intra-tenant paths open. Disabling the external tier gives up cross-node pooling and does not stop corrupted local continuation. Repair at the consuming boundary keeps both reuse and pooling.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Single-Session Consumers: Why Clearing State Is Not Recovery</head><p>Two single-session systems show why recovery adequacy requires exclusion, retention, and completion together: in each, a user-visible record is updated correctly while a derived representation that another consumer reads is not.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">ChatGLM2: deletion prunes the transcript but not the KV cache</head><p>We replay the branch-deletion and generation callbacks of an archived ChatGLM2 deployment <ref type="bibr" target="#b8">[9]</ref> on a pinned FP16 snapshot (Transformers 4.30.2). Deleting a turn prunes the visible transcript and the history list but leaves past_key _values intact, and across nine low-temperature conditions the forward-pass tensor digests match the deleted branch in all 9/9 runs. Clearing the cache inside the callback removes the stale tensors and also strips every retained turn in 9/9 conditions, because the wrapper keeps return_past_key_values enabled and its prompt constructor then encodes only the current round.</p><p>Figure <ref type="figure">4</ref> compares five recovery regimes over six matched conditions, with three history-dependent tasks and two deletion depths. Native deletion violates exclusion in 6/6 conditions yet still answers 2/6 tasks from surviving context, so a task-accuracy metric hides the leak. Naive clearing satisfies exclusion in 6/6 and drops retention and completion to 0/6. Reconstructing the prompt and cache from the retained prefix satisfies all three in 6/6 runs and matches full recomputation: a correct repair rebuilds the state that the canonical retained history implies (Section 3.1).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Conjunctive Repair Scorecard</head><p>Target C = T H * u H valid X stale u query cleared KV Cache Builder Excl. O ex + Retain O rt + Task O cp 1 • Native UI Deletion X kept • u alone 2 • Naive Cache Clear H omitted 3 • Prefix Reconstruction prefix rebuilt Prefix Reconstruction alone satisfies all three obligations. 0/6 6/6 2/6 6/6 0/6 0/6 6/6 6/6 6/6</p><p>Figure <ref type="figure">4</ref>: A repair that satisfies exclusion alone breaks retention. Six matched conditions, three history-dependent tasks, two deletion depths. Native deletion keeps the revoked branch X in the cache. Naive clearing removes X together with retained history H. Prefix reconstruction keeps C :r and rebuilds C r: , and satisfies exclusion O ex , retention O rt , and completion O cp in 6/6 runs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Google ADK: a filtered view does not bind the exporter</head><p>Google ADK 2.13.0 keeps a filtered active-event view after a session rewind, but its in-memory long-term exporter scans the unfiltered raw event log <ref type="bibr" target="#b7">[8]</ref>. The filtered view is correct for its own consumer, but the exporter does not inherit its recovery semantics. We replay native rewind, memory ingestion, and retrieval over nine branched histories.</p><p>The unmodified exporter satisfies the post-rewind contract in 3/9 histories and exports rewound turns in the other six. Filtering exports by rewind epoch, applying upstream commit 3640e7d0c74b, or exporting from reconstructed active events gives 9/9 compliance across 36 conditions. Three pre-rewind controls mark its limit: turns an external store ingested before the rewind persist until an explicit cross-store revocation runs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3">Cline: a negative control</head><p>Cline's checkpoint restore serves as a negative control and not as a further vulnerability. Its five controls (restore, repeat restore, late append, compaction, and a native effect) all behaved correctly under the tested configuration (Appendix C). It is therefore counted among the 21 boundary controls of the coverage register and not among the seven mediation failures. The control shows only that the evaluation does not flag every rewind interface it touches.</p><p>7 Disaggregated KV Serving: From an Interrupted Load to a Wrong-Target Call</p><p>An incomplete KV load becomes a security problem once the pool is shared. This section follows one fault from the unwritten blocks it leaves indexed to a second tenant's tool call. The consumer is the scheduler's prefix-admission path and the runner that continues from the admitted position, and both rely on the prefix index and on the scheduler's host-side counters. The upstream event is a failed or canceled load. Sections 7.1 and 7.2 show that the consumer still admits the unwritten state, and Section 7.3 shows why a published patch closes only part of the gap. Section 7.4 separates the two defects that a repair must fix, Section 7.5 follows the corrupted state into a generated tool call, and Section 7.6 states what the chain establishes. All serving experiments use vLLM 0.33.0rc1 with LMCache V3 and the LocalCPU connector.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.1">An aborted load leaves unwritten blocks indexed</head><p>An interrupted load can leave unwritten blocks indexed because the index records that a block was registered and not that it was written. A priming request populates a 256-token external prefix, and a consumer load then aborts at token 64. Connector backpressure, remote disconnect, pool eviction, or client cancellation can cause such an abort. The prefix index still advertises all 256 tokens and the connector has recorded the failure, but the producer completed only 64. An index entry says that a block with this hash was registered, not that its bytes can be read, so the 192 suffix tokens over 12 GPU blocks stay matchable. We verify the outcome from persisted Tier-3 artifacts. In all six stale-KV runs on the unpatched tree and on upstream PR 61769, the later probe emits the degenerate repetition [525]×8 instead of "1,2,3". The three columns of Panel A of Table <ref type="table" target="#tab_4">6</ref> score different outcomes. Our allocation-aware repair, which admits 64 valid tokens, produces the expected probe artifact in all three runs and eliminates the recorded stale-state effect in all three runs, but only one of the three consumer outputs matches the cold reference token for token. The cache-only control, which admits the full 256-token prefix, matches the cold reference in all three runs. Artifact correctness, cold-reference output equality, and the stale-state effect are therefore distinct measurements, and a repair that restores the artifact does not by itself restore every consumer output; the archive does not establish the cause of the two consumer-output mismatches.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2">Policy and lifecycle decide who can reach the blocks</head><p>Whether a later request reaches the unwritten blocks depends on how the scheduler settles the failure report: which owner it maps the report to, what it evicts, and which operator policy it applies. vLLM handles an external load failure under fail or recompute. ALPHA and BETA share a 256-token system and tool-schema prefix and hold private payloads, and ALPHA's load aborts at token 128, leaving the upper 128 tokens unwritten before BETA arrives. Under fail, ALPHA ends in FINISHED_ERROR, the reported blocks are evicted, and BETA is admitted onto the 128 valid tokens with a clean tool call in 30/30 runs. Under recompute, the scheduler rewinds ALPHA's host position counter from 288 to 128 and leaves the prefix hashed. BETA then receives all 256 shared-prefix tokens with 128 unwritten and produces corrupted tool output in 20/20 runs across upstream and PR 61769 (Panel B). Settlement presumes that the owner is still running or waiting on the remote load, but a scheduler under memory pressure can move it to PREEMPTED before the report arrives. Each cell of Panels B and C counts ten runs that produced an observation, and the 100 runs in those cells come from one matrix of 126 launches. In 25 launches (20 under recompute, 5 under fail) request ALPHA did not finish within the harness's 80-step liveness budget and the process exited with code 137 <ref type="bibr" target="#b20">(21)</ref> or 134 (4), and one observed launch carrying no cell label is excluded. The ledger does not establish why ALPHA failed to terminate, so the results rest on the 100 observed runs.</p><p>An unprivileged client controls when its own request is canceled, and connector faults abort loads without any client action. On the unpatched and backported trees, the stale hashes stay indexed from the moment the scheduler consumes the failure report until the later probe returns. The median is 204.15 ms in the seven lifecycle runs of Figure <ref type="figure" target="#fig_1">5</ref>, against 11.61 ms for the connector report and 0.38 ms for settlement. An attacker therefore needs no cycle-accurate race.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.3">Why the upstream patch is incomplete</head><p>Public trackers already describe parts of this failure and one proposed fix: vLLM issue 61768 and PR 61769 cover an abort that precedes failure processing, issue 61905 covers late reports after block reuse, and issue 61912 describes the preempted-owner gap <ref type="bibr" target="#b12">[13,</ref><ref type="bibr" target="#b13">14,</ref><ref type="bibr" target="#b32">33,</ref><ref type="bibr" target="#b33">34]</ref>. Those reports establish the failure facts. They do not say whether a patch establishes the condition a later consumer depends on. That is the question the contract answers, so we treat the patch comparison as a test of the method and not a contest between patches. In short, PR 61769 covers the direct-abort path and not every preemption and recycled-block path we tested. We pin vLLM main (b8c04dd3) and the head of PR 61769 (8ee68eb1) and run the two trees and our candidate through 14 scheduler cases each, 42 in all. Seven cases are triggered by a fault, and seven are live-owner, successful-load, and consumer-role controls that every tree passes. The scheduler and cache manager are the unmodified pinned source and the connector and runner outputs are deterministic mocks, so the matrix tests state transitions and not GPU bytes. Main satisfies 0/7 of the triggered predicates and PR 61769 satisfies 2/7. Our allocation-generation and preempted-settlement repair satisfies 7/7 with all seven controls intact, so a valid prefix stays reusable (Table <ref type="table" target="#tab_12">17</ref>).</p><p>The two predicates that PR 61769 satisfies are the direct-abort cases, one per policy. The handler finds the running owner, evicts the failed suffix, and bounds admission to the 48 valid tokens, where main readmits 112. The five it fails form two groups, each an unmet condition. Three involve a PREEMPTED owner, through a reset under each policy and through memory-pressure preemption. The handler scans only the running and remote-waiting owners, finds no record of the PREEMPTED one, evicts nothing, and never applies the failure policy, so a later request is again admitted onto 112 tokens. This is the path the live runs take: the owner is PREEMPTED when the report is consumed (Figure <ref type="figure" target="#fig_1">5</ref>), and PR 61769 admits all 256 tokens in both of its live stale-KV runs (Panel A). The other two involve a delayed report that arrives after the scheduler has freed and reallocated the block, and a report that names only a bare block identifier fails or rewinds an unrelated new owner.</p><p>Eviction must therefore follow the allocation that produced the report and not queue membership, settlement must cover owners outside the running queues, and a report may act only on the block instance it was issued for. Our repair keeps each scheduled output's allocation records across owner lifecycle changes, stamps physical blocks with allocation epochs, and settles the owner under the operator's policy. A paired continue→pass ablation shows that the stale-output guard is armed in 6/6 cases, so the gap is not a missing guard. It discards 16 stale tokens on the baseline and commits the stale token under fail once removed.</p><p>Because the PR head and main differ in base commit, the comparison is between trees. The recycled-block and pressure-preemption predicates run in a producer-role configuration with a synchronous-loading mock, and their reachability through a deployed connector is not established. The repair assumes ordered, one-to-one binding of synchronous reports to scheduled outputs, keeps legacy handling for unknown or asynchronous reports, and removes the unsafe readmission after a reset without changing the reset exception. A later community pull request adds preempted-owner settlement to the direct-abort fix and reports the same two open conditions, corroborating the gap the contract names <ref type="bibr" target="#b34">[35]</ref>. Both upstream pull requests were closed without merging, PR 61769 on November 12 and the follow-up on November 13, 2026, so neither is a deployed official patch.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.4">Why one repair is not enough: eviction and device rewind</head><p>The recompute path hides two defects that need separate repairs. Upstream vLLM rewinds the host token counter from 288 to 128 but leaves the GPU position buffer at 288, so every later step carries a 160-position offset, and the same missing device rewind is reported upstream as a wrong-output bug in the V2 runner <ref type="bibr" target="#b35">[36]</ref>. The factorial of Panel C crosses allocation-aware eviction E, which bounds admission to written state, with device position rewind D, which restores the continuation. Without either, 256 tokens are admitted and neither condition holds. With E alone, admission is bounded to the 128 valid tokens, so an allocation-level check reports success, yet BETA's continuation stays corrupted in 10/10 runs. With D alone, the continuation is correct in 10/10 runs while 128 unwritten positions remain admitted, so an output comparison reports success over a cache that was never written. Only E ∧ D satisfies both conditions in 10/10 runs, the repaired arm of Table <ref type="table">7</ref>.</p><p>In the terms of Equation 4, eviction restores production completion, [0, r) ⊆ V (x), and device rewind restores execution-position coherence, SeamOK(e, r). Neither arm implies the other, so each single repair satisfies one condition and passes one natural check while failing the other. On this live path, E ∧ D satisfies both measured conditions and neither repair alone does. We make no claim for other connectors or schedules. Paired Tier-2a counters flag the 160-token split in all 4/4 eviction-only runs of the 14-run device cohort, the runs in which an allocation check alone reports success.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.5">Consequence: a schema-valid call that names the wrong tenant</head><p>The remaining question is whether the invalid state reaches an action. A corrupted continuation that fails to parse causes only denial of service, whereas the harmful case parses, satisfies the schema, and carries the wrong target. We classify each generated tool-call artifact, written to disk and re-read, into one of three outcomes. A correct-target call carries the requesting tenant's own identifier and value. A wrong-target call carries another tenant's identifier or an unauthorized payload. No action means that parsing or schema validation rejects the artifact. Table <ref type="table">7</ref> reports 30 admitted runs, and all 30 artifacts pass schema validation. Without a fault, BETA's session reuses 511 cached tokens that include the shared prefix, and it generates its own correct-target call in 10/10 runs. When ALPHA's load aborts at token 128 under the native fault, the scheduler admits the stale prefix to BETA's authenticated session, and BETA generates a schema-valid call that names ALPHA in 10/10 runs, with no correct-target call and no parser rejection. The repair restricts admission to the 128 verified tokens and restores 10/10 correct-target calls. The stale state thus reaches the target parameter of a generated call and not only its text, although the call is an artifact and no backend executes it.</p><p>Table <ref type="table">7</ref>: Stale-state admission yields schema-valid tool calls naming the wrong tenant in 10/10 native-fault runs, and the repair restores 10/10 correct-target calls. Ten runs per arm on one pinned harness (identical SHA-256 on both hosts), model, and prompt schedule, recompute policy, fault at token 128. The native-fault arm ran on one H20 host and the repaired arm on a second; the no-fault baseline gave 10/10 correct-target calls on each. Adm. counts prompt tokens admitted from cache without computation. Calls are generated and re-read from disk; no backend executes them.</p><p>Evaluation arm Adm. Correct target Wrong target No action Cold baseline 511 10/10 0/10 0/10 Native fault 256 0/10 10/10 0/10 Repaired 128 10/10 0/10 0/10</p><p>Cold-baseline probes reuse 511 valid cached tokens. Native-fault probes reuse 256 shared-prefix tokens of which 128 were never written. The generated fields are "tenant_id":"BETA" with "record_value":"7,6,5" in all cold and repaired runs, and "tenant_id":"Alpha" with a corrupted trailing delimiter in all native-fault runs.</p><p>The 256-token hit has three spans. Positions 0 through 127 hold the prefix that ALPHA's load wrote, including the schema sentence that lists the tenant labels ALPHA, BETA, and GAMMA, with ALPHA first. Positions 128 through 255 are the unwritten rest of the prefix, whose hashes remain indexed, and positions 256 and above are BETA's own body, computed in the current prefill. At the seam the host counts 128 computed tokens while the staged GPU buffer reads 288, so attention applies positional encodings 160 places ahead over a span the load never populated. The emitted label is consistent with the first label of the written list, but we ran no spacer control and do not attribute the label to a span.</p><p>The schema types tenant_id as an unconstrained string, so a schema-valid call can name any tenant. The emitted label is Alpha, which differs in case from the prompt's ALPHA, so a case-sensitive backend could treat it differently. The call becomes an unauthorized write only if a backend trusts the model-supplied tenant identifier (Section 2.2). ALPHA's private value 1, 2, 3 appears in none of the 71 re-read BETA artifacts of the harvested cohort, and BETA's own value fills the value field in 10/10 native-fault runs, so the data show neither attacker-controlled target selection nor a read of ALPHA's private data.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.6">What the chain establishes</head><p>SGLang exhibits a related failure at the asynchronous prefill handoff, although its mechanism differs from the vLLM case. Across four intake-rejection runs, two per source tree, the base tree forwards KV state and a substitute token to the decode worker in both runs, and the patched tree withholds the send until intake accepts in both, at the cost of a liveness limit on the rejected request. The claim is bounded to that asynchronous timeout and does not reproduce the vLLM mechanism.</p><p>Each body of evidence answers a different question. The scheduler matrix shows which lifecycle conditions a tree covers. The live fault shows that a later consumer reaches the unwritten state. The factorial shows that production completion and execution-position coherence are independent and jointly necessary on the tested path. The tool-call artifacts show that the violation reaches an action parameter.</p><p>No single return value, counter, or patch certifies recovery. A recorded connector failure, a FINISHED_ERROR status, a bounded hit count, and a matching output can each hold while another condition fails. On the tested path, recovery required five conditions: production over every admitted position, a report resolved to the allocation that produced it, owner settlement outside the running queues, a device position that continues from the host's, and valid state left reusable. Each is checkable on the consuming request with the witnesses of Section 4.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">Authority Freshness: Deferred Grants and Stale Execution</head><p>The earlier cases ask whether a consumer reads valid state. This one asks whether a dispatcher executes under authority that is still valid, which needs a different identity (Section 3.5). The consumer is an agent's tool dispatcher and the recorded decision is an approval. When the two are separated in time, a grant that was never revoked passes every static identity check at dispatch and can still overwrite newer workspace state. This is the classical TOCTOU gap, which optimistic concurrency control closes by validating at commit <ref type="bibr" target="#b30">[31]</ref>. Three conditions separate here. A grant can stay unrevoked without staying valid for the target's current revision. A dispatcher can compare revisions and still lose a commit that lands before its write. Only a comparison inside an atomic check-and-write meets Equation 6.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.1">A live multi-session overwrite</head><p>We build an end-to-end counterexample on the DSH approval runtime <ref type="bibr" target="#b18">[19,</ref><ref type="bibr" target="#b19">20]</ref> with live model calls and native tools. Session 1 reads a protected file at revision κ and queues a write for approval. Session 2 independently obtains approval and commits a newer value at κ + 1, and Session 1's grant is then released while Session 3 reads the file. Four dispositions of the grant (allowed-once, canceled, rejected, serialized) across two model families give eight episodes, all kept in the denominator. Five reach dispatch, and three stop before Pre because setup produced no live pending draft (Appendix D.1). The first three dispositions withhold execution before dispatch and satisfy Equation 5. Only allowed-once releases an unrevoked grant whose target has moved, which tests Equation 6 directly. The dispatcher rechecks principal, path, operation type, and permission version, never reads κ, and overwrites Session 2's newer state in the 1/1 admitted execution.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.2">Revision-bound dispatch</head><p>The live execution establishes reachability, and three controlled bodies of evidence with separate denominators test the version check across more interleavings. First, 300 deterministic boundary instances that satisfy Pre compare the revision-unbound dispatcher with a revision-bound one that enforces Equation 6 (Table <ref type="table" target="#tab_5">8</ref>): 160 conflicting grants overtaken at κ + 1, 40 current grants at κ, and 100 re-authorized grants approved again at κ + 1. Second, in seven archived provider-backed replays both dispatchers apply all 7/7 at their original timestamps, and after a concurrent write the unbound dispatcher reverts newer state in 7/7 while the bound one blocks all 7/7. Third, a seeded dispatcher model, separate from the live run and the replays, varies approval latency with 1,000 episodes for each of four commit arrivals (immediate, deferred, racing, reordered). The unbound dispatcher reverts newer writes in all 1,000 deferred runs and in all 502 racing runs where the concurrent commit lands first, 1,502 rollbacks in all, and revision-bound dispatch removes all of them with zero false refusals across the 4,000 episodes. Both dispatchers receive identical grant tuples. These are model episodes, not agent attacks, and they do not establish field prevalence. A fixed timeout cannot substitute for the check, since a short window rejects deliberate review and a long one admits rapid edits. The comparison κ grant = κ now at dispatch resolves causal conflicts whatever the queue delay, and it excludes a concurrent write between check and write only inside the dispatcher's atomic check-and-write section.</p><p>9 Discussion: Recovery as a Consumer-Side Property Recovery is decided at the consumer. Persistent caches, long-term memory, asynchronous tools, checkpoint restoration, and resource reuse each move state beyond the request that created it. A logical cancellation, a deleted history entry, or a completed approval therefore decides less about later execution than the component that recorded it assumes. Proposition 1 states the consequence: an acknowledgment describes the moment it was issued, and in the evaluated runtimes it held while a predicate the consumer needed failed. The failures look different across systems, yet each reproduced failure reduces to one of three missing bindings at a consuming boundary: a representation used after revocation, a report unbound to an allocation generation, and a dispatch blind to the target's revision. Table <ref type="table" target="#tab_5">18</ref> lists the six failures with, for each, the boundary it crosses, the missing binding, the witness tier that detects it, and the repair primitive with its own denominator. The table explains why systems as different as a chat wrapper, a memory exporter, a KV scheduler, and a tool dispatcher belong to one analysis. In each case the upstream component was correct about its own record, and what was missing was a check by the consumer that the record still described the object it was about to use.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Recovery must keep what is valid.</head><p>Rechecking at the consumer is necessary but not sufficient, because a consumer can make every check pass by discarding state. Clearing the ChatGLM2 cache meets exclusion and removes the history a long task depends on, and on the vLLM path eviction bounds admission while the continuation stays corrupted (Proposition 2). Exclusion, retention, and completion are therefore evaluated together as the recovery-adequacy criterion of Section 3.1, and a repair is adequate only where all three were measured. Equation 3 covers the first two, which concern selection. Completion is the conditional progress obligation that the evaluation adds, since correct selection does not guarantee that a task succeeds. The authority side has the same shape with different predicates: a revision-bound dispatcher must refuse conflicting grants and still apply current and re-authorized ones (Table <ref type="table" target="#tab_5">8</ref>). Evidence must follow the consumer and the predicate. Deciding whether a repair is adequate requires evidence about the right request and the right predicate. Output similarity, request success, a hit count, and a component's success flag each misjudge some state predicate (Section 4.2). The BF16 control and the request-pairing experiment fail for different reasons. One violates Semantic Sufficiency and the other violates Identity, so a test that fixes arithmetic still fails if it inspects the wrong request (Proposition 3). A test of recovery reads the consuming request's own production range, allocation generation, execution position, and resource revision. Even then, a verifier that reads recorded metadata establishes conformance to those records and not the contents of device memory. Two instances of one principle. State validity and authority freshness fail in the same way: a downstream operation treats an upstream decision as sufficient evidence and never re-establishes what it requires. What differs is the identity checked and the evidence that decides it (Table <ref type="table" target="#tab_1">2</ref>). State predicates are decided at Tier 2, while dispatch effects need Tier-3 receipts. The predicates stay separate because the checks protect different consumers. Revision checks in a dispatcher do not protect a prefix index, and allocation generations in a cache do not protect a dispatcher. What a runtime should expose. A consumer can make these checks only if the runtime gives it the identities to check. Table <ref type="table" target="#tab_6">9</ref> turns these observations into interface requirements for a stateful agent runtime whose consumers must verify recovery rather than trust a completion flag. A runtime that reports only that a cancellation, rollback, or approval was processed leaves the consumer unable to tell which spans were fully produced, which allocation identities still name their object, and which resource versions still satisfy a grant. It should instead return the allocation epoch, completion receipt, resource revision, and rewind epoch that the consumer checks. Five requirements rest on a failure and a repair measured on a pinned system. Retirement and the separation of t cancel , t settle , and t retire in the acknowledgment API follow from the lifecycle analysis of Section 3.4 without a dedicated experiment, and we state them as design implications. These are requirements for a checkable recovery boundary, not a universal recovery monitor.</p><p>Where the requirements apply. The requirements assume that the runtime can expose an allocation epoch, a resource revision, and a log epoch. Where a provider hides its scheduler, Tier-2a witnesses are unavailable to the client, but rewind filtering and revision-bound dispatch still work in client-owned runtimes. What carries over to other runtimes is the question each consumer must answer, namely whether the state or authority it relies on is still valid at use, and not the specific predicates we measured.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="10">Related Work</head><p>Recovery and rollback in stateful agents. An earlier study identified rollback consistency for language agents: when an application keeps a session's KV cache across a logical abort, the model attends to a branch that the transcript no longer contains, which a same-token, different-cache audit separates from the visible text <ref type="bibr" target="#b54">[55]</ref>. That study concerns logical history over a retained session handle and places content-addressed prefix caches such as vLLM's outside its channel, because they reuse only prefixes present in the request. Building on that observation, we examine recovery in asynchronous serving. There the requested prefix can match the retained history while its production, allocation identity, owner settlement, or execution position is invalid, so a logical-history check passes and the consumer still reads invalid state. We add consumer-bound contracts and an admissibility standard for the evidence that decides these conditions, authority freshness at tool dispatch, and a patch evaluation and factorial that test repairs against them.</p><p>Other work on agent recovery checks whether a restore is safe or builds mechanisms for it. Safe to Resume identifies failure modes of agent checkpoint and rollback, including stale external dependencies <ref type="bibr" target="#b51">[52]</ref>, and exact checking for execution edits decides whether a checkpoint, fork, restore, or merge is safe given the execution record <ref type="bibr" target="#b55">[56]</ref>. PGSR crops the KV cache to a clean checkpoint and replays a sanitized suffix <ref type="bibr" target="#b5">[6]</ref>, Leyline removes or replaces cached spans and corrects later positions <ref type="bibr" target="#b4">[5]</ref>, and ChronoMem and Planarian version agent memory and state <ref type="bibr" target="#b52">[53,</ref><ref type="bibr" target="#b53">54]</ref>. Reconstruction of this kind would satisfy our contracts. We test native recovery instead, and ask whether the consumers of an existing runtime hold valid state afterward. Memory, provenance, and authority freshness. Revocation studies show that a retrieval guard can return a revoked record <ref type="bibr" target="#b6">[7]</ref>, and other defenses bind records to their origin, attach typed provenance, or measure memory poisoning and authorization laundering <ref type="bibr" target="#b22">[23,</ref><ref type="bibr" target="#b24">25,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b23">24]</ref>. Planfence checks a stored plan's dependency frontier against current heads before a protected action <ref type="bibr" target="#b25">[26]</ref>, and a memory-repair study gates on changes between snapshot and commit <ref type="bibr" target="#b26">[27]</ref>. Revision-bound dispatch applies the same freshness idea at an approval runtime's dispatcher. Those works govern stored records and plans. Our contracts also govern runtime representations such as prefix-index entries, block tables, and position counters, which matters because these representations can be invalid while every stored record is correct. KV caching and serving fault handling. Serving security work studies content-driven leakage and poisoning: prefix timing side channels, prompt recovery from KV sharing, and poisoned reuse of cached reasoning <ref type="bibr" target="#b49">[50,</ref><ref type="bibr" target="#b50">51,</ref><ref type="bibr" target="#b14">15]</ref>, and providers document cross-request exposure and isolation settings <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b17">18,</ref><ref type="bibr" target="#b48">49]</ref>. That work assumes the cached content itself is the attack vector. Our adversary supplies benign content and acts through lifecycle timing, which per-tenant salts leave open (Table <ref type="table" target="#tab_3">5</ref>). Public trackers report several mechanisms we measure as functional defects: vLLM abort ordering, late reports after reuse, preempted owners, and the V2 recompute position <ref type="bibr" target="#b12">[13,</ref><ref type="bibr" target="#b13">14,</ref><ref type="bibr" target="#b32">33,</ref><ref type="bibr" target="#b33">34,</ref><ref type="bibr" target="#b34">35,</ref><ref type="bibr" target="#b35">36]</ref>, aborted and intake-rejected SGLang prefill <ref type="bibr" target="#b15">[16,</ref><ref type="bibr" target="#b16">17,</ref><ref type="bibr" target="#b36">37]</ref>, and ADK export, Transformers caches, and a nanochat row guard <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b37">38,</ref><ref type="bibr" target="#b38">39]</ref>. Relative to them, we contribute the contract that unifies the cases and explains why PR 61769 satisfies 2 of 7 fault predicates, live reachability through a real connector to a second tenant's tool call, and the factorial showing that eviction and device rewind are jointly required. Complete mediation and concurrency control. Complete mediation and the reference monitor require that every access, recovery included, be checked <ref type="bibr" target="#b27">[28,</ref><ref type="bibr" target="#b28">29]</ref>. TOCTOU analysis finds the hazard wherever a check and a use are separated <ref type="bibr" target="#b29">[30]</ref>, and optimistic validation, lease generations, and grace periods bind a check to its object <ref type="bibr" target="#b30">[31,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b39">40]</ref>. These principles say that an access must be checked and that a check must be bound to the object it guards. They leave open what the check must establish when logical recovery, physical state, asynchronous execution, and downstream use come apart, as they do in the runtimes we study. We do not propose a new mechanism. We apply these established ones at boundaries where they were not in place (an aborted-load index entry, a recycled block identifier, a host-device counter pair, a rewound log, a queued grant), identify the consumer each must bind, and state the resulting conditions as contracts that admissible witnesses can decide. The experiments add what a restatement of the principles cannot: they show that these boundaries are left unchecked in pinned implementations, that a community patch closes some of the conditions and not others, and that two repairs are each required on the tested path. Test oracles and numerical nondeterminism. Testing theory separates running a test from the soundness of its oracle <ref type="bibr" target="#b45">[46,</ref><ref type="bibr" target="#b46">47,</ref><ref type="bibr" target="#b44">45,</ref><ref type="bibr" target="#b47">48,</ref><ref type="bibr" target="#b43">44]</ref>, and inference work attributes output nondeterminism to batch-dependent reduction order and builds batch-invariant kernels <ref type="bibr" target="#b40">[41,</ref><ref type="bibr" target="#b41">42,</ref><ref type="bibr" target="#b42">43]</ref>. The security consequence is that output equality is not an admissible witness for state recovery, with or without such kernels.</p><p>11 Scope, Limits, and Ethics 11.1 What the evidence supports Systems and versions. The evaluation establishes reachability and causal structure on pinned stacks, not prevalence, and the patch comparison holds for the pinned trees and predicate set of Section 7.3. The serving models are small dense decoders (Qwen3-1.7B-Base, Phi-3.5-mini-instruct, ChatGLM2-6B in FP16); larger, mixture-of-experts, and FP8 or INT8 setups are untested. Fault model and evidence modes. Faults are injected at fixed positions. The live approval evidence is one admitted episode, and the rest comes from controlled models. The 50 and 40 counts of Table <ref type="table">3</ref> are not a drift rate. Trace checking and instrumentation. Lemma 1 tests reported metadata and informs about device state only when scheduler bookkeeping matches device memory. The 42/42 agreement is conformance on recorded traces, and Tier-2b digests were not collected on the 100-run corpus. Generated calls and execution. The two-tenant protocol establishes stale admission and wrong-target call generation, not an unauthorized write. The design requirements of Section 9 are inferences, marked in Table <ref type="table" target="#tab_6">9</ref>. Scope of the theory. Definition 1 fixes the form of a contract and not its predicates, and we give predicates only for the consumers studied. Propositions 1 and 2 are existence results exhibited on pinned stacks, and Proposition 3 covers the predicates we tested; none is a proof over arbitrary runtimes. The lifecycle phases of Section 3.4 place predicates. Validity over a full asynchronous read and the draining of outstanding readers before reuse were not measured. When the contract is needed. The need depends on whether state or authority can change between publication and use, not on tenancy (Section 6).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="11.2">Disclosure and artifact</head><p>All experiments run in isolated local environments with synthetic tenants and benign canaries and touch no live third-party service. We plan to report the cross-tenant consequence, the incompleteness of PR 61769 under our fault predicates, and revision-blind dispatch, each with its repair, to the affected maintainers under coordinated disclosure; no notification has been completed at submission. The anonymized artifact, with pinned commits, frozen event logs, and the GPU-free verifier, is planned and not yet public; it holds no payloads beyond the benign canary protocol.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="12">Conclusion</head><p>A cancellation, rollback, or approval is recorded by one component and relied on by another, and the record does not make the later use valid. The question this paper asks is how a stateful AI runtime can ensure that a downstream consumer uses only state and authority that remain valid when it consumes them. On pinned stacks, an interrupted load led a second tenant to generate a call naming the wrong tenant, and an approved write outlived the revision it was approved against. These are two forms of one failure: the consumer relied on an upstream decision and did not check the identity of the object it used. State validity and authority freshness differ in what must be checked, and they share the requirement that validity be established at the point of consumption. Consumer-bound contracts state what each consumer must establish. Admissible witnesses decide, from the consuming request's own metadata and artifacts, whether it holds. Boundary repairs make it hold without discarding valid state. The evidence is bounded to the pinned implementations and fault protocols we tested, and it shows necessity under those conditions and not a universal guarantee. Recovery interfaces of stateful AI runtimes should therefore let each consumer verify the conditions its use depends on. nonzero FP64 discrepancies with maximum magnitude 3.095 × 10 -15 , far inside the 10 -10 screening margin of the standard floating-point error bound:</p><formula xml:id="formula_7">| y j -y (64) j | ≤ γ K K ∑ k=1 |x k w jk | + 1 2 ulp BF16 (y (64) j ) + 10 -10 ,<label>(8)</label></formula><p>where γ K = Ku/(1 -Ku) and u = 2 -24 . Every observed discrepancy satisfies Equation 8 and reflects standard BF16 reduction-order sensitivity.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2 Stale-output guard removal control</head><p>The guard control of Section 7.3 is a single-line removal ablation that replaces the drop-mode discard's continue with pass; a recursive diff across both source trees confirms the one-line delta. Table <ref type="table" target="#tab_7">10</ref> reports all 24 executions. The "Armed" column reads the guard boolean from the live request struct, and the bottom rows verify whether a synthetic failed-step token is delivered or committed under fail. Table 11. All four admission controls reproduce their invariant cold references token for token, so deterministic GEMM kernels preserve connector transport and fault injection. Under recompute, both allocation-aware rows pass Probe and Suff. in all three modes, and Disp. holds on the fail abort row where the owner terminates in error. Unpatched upstream and backported PR 61769 emit the degenerate [525]×8 canary in every arithmetic mode, which places the physical state contamination outside floating-point reduction order.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.4 Comparator stability across reruns and hosts</head><p>Comparator stability is measured across every multi-run configuration of the 16-run packaged cohort. Six runs satisfy the state-corruption predicate of Section 4.3 and ten are clean, and raw admitted-token counts cannot separate them: consumer admission equals 256 in all 14 output-producing runs, and probe admission equals 256 in 11 of the 16 runs. Table <ref type="table" target="#tab_10">13</ref> shows that the same-request Tier-3 primary discriminator stays invariant across all six repeated configurations while the cross-paired consumer continuation varies in three. On unpatched tree 3b6dc718 under stale-KV recompute, four identical runs yield four distinct consumer continuations, one of which matches the cold reference by chance, while the probe's persisted artifact records [525]×8 in all 4/4 runs. Re-executing the 16-run protocol twice on a second H20 host with disjoint GPU UUIDs reproduces the exact state partition, admitted-token counts, and verdicts on 16/16 runs for the primary model and for a second model family, whose artifact bytes match on all 10/10 clean runs and diverge on all 6/6 corrupted runs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.5 Request-identity pairing ledger</head><p>Table <ref type="table" target="#tab_9">12</ref> records all 16 packaged runs underlying Section 4.3. "Adm." reports shared-prefix tokens admitted to the later probe without computation. "Corr." records whether aborted suffix hashes stayed indexed, "Prim." scores the probe's own persisted artifact against the cold reference, and "Sec." scores the original consumer's output as "none" on the two fail-closed runs that halt consumer output. Among the eight clean runs that produce consumer output, two diverge from cold through batching drift. Archive directory keys map local_c1 to the Allocation-Aware Candidate, public_transplant to Backported PR 61769, and upstream to unpatched vLLM.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Oracle Audit Protocol</head><p>The oracle audit evaluates the 42-cell frozen GPU matrix, spanning seven source arms and six fault conditions. Thirty-nine cells enter endpoint evaluation and define 210 obligation slots: 28 five-obligation endpoint cells and 14 block-reuse cells with four of five obligations applicable, for 196 applicable slots. Re-running the standalone trace checker with all harness labels stripped infers obligation structure from raw event streams alone and evaluates 199 entries, because three reuse cells ended at a CUDA execution failure before emitting reuse tags. Across the 89 obligations carrying direct harness booleans in label-stripped mode and the 162 comparable obligations in full audit mode, label removal changes zero verdicts, and raw event streams alone yield 89/89 self-consistency. A cell passes when all applicable obligations hold, and an obligation whose precondition never occurs in a trace is recorded as obligation-level inconclusive. Table <ref type="table" target="#tab_11">14</ref> summarizes audit agreement and defines Obligation Sets A and B. Zero dependence on harness labels and cross-host replay. Every cell is adjudicated twice, once with full run metadata and once with the injected condition, failure policy, and cell identifiers stripped, and the two passes agree on all 42 cells. Executing the identical seven-tree cohort on a second independent H20 host with disjoint GPU UUIDs reproduces all 42/42 cell verdicts. Cross-vendor blind specification parsers. Two temperature-zero language models from independent vendor families receive redacted raw event packets, reference token sequences, and probe records with all harness booleans and checker outputs removed. Both return obligation verdicts backed by explicit event sequence numbers, with 100% inter-rater agreement.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Coverage Registers</head><p>Table <ref type="table" target="#tab_3">15</ref> indexes evidence by structural coverage unit and separates planned conditions from repeated executions. Across every studied stack the register holds 29 coverage units: seven mediation failures, 21 boundary controls or repairs, and one insufficient-witness path, of which 23 remain inside Google ADK's documented quiescence preconditions. A units column reconciles those 29 stack by stack, so each of ChatGLM2, Google ADK, Cline, vLLM, and SGLang carries a stated count and the class counts sum to the register. The DSH approval runtime appears under its own denominator, since its eight live episodes and seven archived replays form the authority-side cohort of Section 8.1 and are registered apart so episodes repeating one operation contract do not inflate the count. Hypothesis provenance and unpooled denominators. Every coverage unit in Table <ref type="table" target="#tab_3">15</ref> carries source-informed provenance, and the evidence modes it belongs to are described in Section 5.2. Each experiment tests an explicit mechanistic boundary hypothesis formulated from source or architectural inspection before the cohort launches. 12 hashes stay indexed 12 unwritten hashes Probe P Admitted Inside the Window Upstream 256 tok → " are" × 8 PR #61769 256 tok → " are" × 8 Allocation-Aware Repair 64 tok → " 1, 2, 3" Measured Lifecycle, Median of 7 Runs t load 1.48 ms external load returns partial t report 11.61 ms connector reports the abort t settle 0.38 ms scheduler consumes failure Δt settle→probe 204.15 ms probe hits in window PR #61769 scans finished-but-in-flight owners, so a PREEMPTED owner in neither queue keeps all 12 hashes live. </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 :</head><label>2</label><figDesc>Figure2: Output equality fails as a recovery check in two ways. Panel a: in four fault-free 128-token runs with no transport abort, the two default-arithmetic mixed-batch runs keep identical attended KV digests over 49 forward checks and 28 layers, yet diverge from the cold reference at token 30. Batch-invariant GEMM controls match at all 128 positions. Panel b: pairing consumer C's output with probe P's corrupted state masks 2/6 corruptions. Pairing P's state with P's own persisted artifact detects 6/6 with 0/10 false alarms.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 5 :</head><label>5</label><figDesc>Figure5: A failed external load leaves twelve unwritten block hashes indexed for later requests, and allocation-aware eviction plus device rewind together stop the contamination. Consumer C aborts across blocks 4 through 15 and enters PREEMPTED, so 12 unwritten suffix hashes stay live in the prefix index; probe P is then admitted all 256 stale tokens on unpatched upstream and backported PR 61769, while allocation-aware repair restricts admission to the 64 valid tokens. Medians across 7 runs record the partial external load at 1.48 ms, the connector abort report at 11.61 ms, scheduler settlement at 0.38 ms, and the interval from failure consumption to probe output at 204.15 ms, labeled ∆t settle→probe , over which the owner stays unretired and the stale hashes stay indexed.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Three layers connect a security goal to checkable evidence. Repairs are not a fourth layer. They are the mechanism that makes a contract hold, and witnesses decide whether it does.</figDesc><table><row><cell>Layer</cell><cell>Question it answers</cell><cell>Content</cell></row><row><cell>Security goals</cell><cell>What should the runtime protect?</cell><cell>Complete mediation, post-revocation isolation, fail-closed isolation</cell></row><row><cell>(Section 2.3)</cell><cell></cell><cell></cell></row><row><cell>Contract (this section)</cell><cell>What must hold at this consumer?</cell><cell>Predicates Φ C (e). For state recovery: Equations 3 and 4, judged by</cell></row><row><cell></cell><cell></cell><cell>exclusion, retention, and completion</cell></row><row><cell>Witness requirements</cell><cell>What evidence may decide a</cell><cell>Identity, Semantic Sufficiency, Independence</cell></row><row><cell>(Section 4.1)</cell><cell>predicate?</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>State validity and authority freshness differ in what the consumer must check. Both instances ask the consumer to re-establish at use what an upstream record asserted at issue.</figDesc><table><row><cell></cell><cell>State validity (cache admission)</cell><cell>Authority freshness (tool dispatch)</cell></row><row><cell>Relies on</cell><cell>A cached prefix and the position it resumes from</cell><cell>A grant issued earlier</cell></row><row><cell>Upstream record</cell><cell>Load-failure report, cancel, or rewind</cell><cell>Approval</cell></row><row><cell>Identity checked</cell><cell>Task eligibility T , allocation generation g</cell><cell>Principal, session, permission version, live revision κ</cell></row><row><cell>Predicate</cell><cell>Equation 4, and a generation match for late reports</cell><cell>Equations 5 and 6</cell></row><row><cell>Admissible evidence</cell><cell cols="2">Tier-2a scheduler metadata, Tier-2b bytes where collected Grant κ against live κ, Tier-3 artifact</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 4 :</head><label>4</label><figDesc>Boundary-specific repairs enforce the consumer's postcondition. The identity column gives the value the consumer verifies, from Section 3.2.</figDesc><table><row><cell>System</cell><cell>Repair at the consumer</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 5 :</head><label>5</label><figDesc>Operator workarounds close fewer paths than boundary repairs. Closed means every path exercised in this paper on that boundary is removed, and open means one survives. The repair row is measured, and the other rows follow from the analysis of Sections 6 and 7.</figDesc><table><row><cell>Mitigation</cell><cell>Prefill</cell><cell>Pool</cell><cell>Cross</cell><cell>Intra</cell></row><row><cell>Disable prefix caching</cell><cell>lost</cell><cell>kept</cell><cell>closed</cell><cell>open</cell></row><row><cell>Per-tenant cache_salt</cell><cell>K× HBM</cell><cell>kept</cell><cell>closed</cell><cell>open, same tenant</cell></row><row><cell>Disable external KV tier</cell><cell>local</cell><cell>lost</cell><cell>closed</cell><cell>open</cell></row><row><cell>Conjunctive repair</cell><cell>kept</cell><cell>kept</cell><cell>closed</cell><cell>closed</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 6 :</head><label>6</label><figDesc>The failure policy determines cross-tenant reachability, and a complete repair needs allocation-aware eviction E with device position rewind D. One pinned vLLM and LMCache stack, tenants sharing a 256-token prefix; Adm is prefix tokens admitted without computation. Panel A end-to-end cohort (Art: probe artifact matches the cold reference; Cons: consumer output matches the cold reference token for token; Eff: recorded stale-state effect; the three are distinct measurements and are not pooled). Panel B: trees crossed with fail and recompute. Panel C: the 2 × 2 factorial of E and D.</figDesc><table><row><cell cols="4">Panel A. End-to-end contamination</cell><cell cols="3">Panel B. Policy reachability across trees</cell><cell></cell><cell>Panel C. Factorial repair</cell></row><row><cell>Arm</cell><cell cols="3">Tree n Adm Art Cons Eff</cell><cell>Tree</cell><cell>Policy</cell><cell>n Adm Owner status</cell><cell>Tool Cont.</cell><cell>E D n Adm Sound Corr.</cell></row><row><cell>Stale KV</cell><cell cols="3">Upstr. 4 256 Degr 1/4 4/4</cell><cell>Upstream</cell><cell>fail</cell><cell cols="2">10 128 FINISHED_ERROR OK clean</cell><cell>× × 10 256 none none</cell></row><row><cell>Stale KV</cell><cell>PR</cell><cell cols="2">2 256 Degr 1/2 2/2</cell><cell>Upstream</cell><cell cols="3">recomp. 10 256 LENGTH_CAPPED Degr dirty</cell><cell>✓ ✓ ✓ × 10 128</cell><cell>✓ ✓ ✓</cell><cell>none</cell></row><row><cell>Repaired</cell><cell cols="2">Cand. 3</cell><cell>64 OK 1/3 0/3</cell><cell>PR 61769</cell><cell>fail</cell><cell cols="2">10 128 FINISHED_ERROR OK clean</cell><cell>× ✓ ✓ ✓ 10 256 none</cell><cell>✓ ✓ ✓</cell></row><row><cell cols="4">Cache-only Upstr. 3 256 OK 3/3 0/3</cell><cell>PR 61769</cell><cell cols="3">recomp. 10 256 LENGTH_CAPPED Degr dirty</cell><cell>✓ ✓ ✓ ✓ ✓ ✓ 10 128</cell><cell>✓ ✓ ✓</cell><cell>✓ ✓ ✓</cell></row><row><cell cols="4">No-fault Fail-closed Upstr. 2 Upstr. 2 256 OK 2/2 0/2 64 OK 0/2 0/2</cell><cell cols="4">Alloc.-aware fail Alloc.-aware recomp. 10 128 LENGTH_CAPPED Degr split 10 128 FINISHED_ERROR OK clean</cell><cell>E bounds admission, D rewinds the GPU position. Sound: admis-</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>Order ctrl.</cell><cell cols="2">recomp. 1 256 STOPPED</cell><cell>OK clean</cell><cell>sion is bounded. Corr.: continua-</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell cols="3">Cache ctrl. recomp. 1 272 local hit</cell><cell>OK clean</cell><cell>tion is correct.</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 8 :</head><label>8</label><figDesc>Revision binding blocks 160/160 conflicting overwrites and applies all 140/140 valid grants. Three hundred deterministic boundary instances, with identical grant tuples for both dispatchers. Stale counts silent overwrites of a newer revision κ + 1.</figDesc><table><row><cell>Unbound</cell><cell>Bound</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 9 :</head><label>9</label><figDesc>Seven interface requirements tie each cross-boundary failure to an observation on a pinned test or to the lifecycle analysis, and five rest on observed failures and repairs. Observed: a failure and a repair were measured on the named pinned system. Design implication: derived from the lifecycle analysis without a dedicated experiment.</figDesc><table><row><cell>Interface</cell><cell>Requirement and motivating observation</cell></row></table><note><p>cancel , t settle , and t retire in the API. One boolean flag creates the preemption and reuse windows Design implication</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 10 :</head><label>10</label><figDesc>The stale-output guard arms all 6/6 fault cases, and removing its single line delivers and commits the stale token. Stale counts discarded stale tokens; Armed records live request-object guard state, with ✓ armed and × unarmed.</figDesc><table><row><cell>Baseline</cell><cell>Guard Removed</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 11 :</head><label>11</label><figDesc>Batch-invariant mode substitution preserves 100% of Tier-2 state verdicts while generated tokens vary across modes. Each frozen cell is re-run with VLLM_BATCH_INVARIANT=1 and with default kernels. Probe, Disp., and Suff. are Tier-2 state witnesses.</figDesc><table><row><cell>State verdict, all modes Tokens</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 12 :</head><label>12</label><figDesc>The per-run pairing ledger across all 16 packaged executions separates 6 corrupted runs from 10 clean runs. Prim. pairs probe state with the probe's own persisted artifact; Sec. cross-pairs the original consumer output against the same cold reference.</figDesc><table><row><cell>Arm</cell><cell>Tree</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_10"><head>Table 13 :</head><label>13</label><figDesc>The same-request Tier-3 discriminator stays stable in all six repeated configurations while cross-paired output varies in three. Grouped by arm, condition, failure policy, and commit prefix across 15 repeated runs.</figDesc><table><row><cell>Arm, condition</cell><cell>Policy, tree hash</cell></row></table><note><p>Total: 15 runs across 6 configurations; primary varies in 0, secondary in 3.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_11"><head>Table 14 :</head><label>14</label><figDesc>The standalone checker and blind cross-vendor parsers reproduce every endpoint verdict on the 42-cell matrix, with a 0/13 false-witness rate and 3/149 conservative false alarms. Top: agreement against reference verdicts, where FW denotes false-witness probability over invalid obligations and FA the conservative false-alarm rate over n comparable items. Bottom: the formal obligation sets derived from raw event streams.Endpoint Fault reaches the engine; revoked key-value blocks are neither served nor left hashed; the valid prefix stays reusable; the original owner reaches its required terminal state; the later probe matches the cold reference. Set B: ReuseThe coordinator processes the delayed report while sparing reallocated blocks; reused blocks advance allocation generation g; timestamps satisfy load &lt; abort &lt; reallocation &lt; report settlement; the new owner matches the cold reference; the original owner aborts cleanly.</figDesc><table><row><cell>Audit instrument and axis</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_12"><head>Table 17 :</head><label>17</label><figDesc>Upstream PR 61769 closes running-owner invalidation and leaves PREEMPTED owners unresolved, so allocationaware eviction with preempted settlement is the remedy that satisfies the owner obligation. Hit / Exp. compares prefix tokens admitted to a later request against the 48 valid tokens preceding the failed block; Owner reports whether the preempted owner reaches terminal settlement.Hit / Exp. is measured on the direct-abort case. On the preempted path the CPU matrix shows backported PR 61769 readmitting 112 tokens against 48 expected. "Bad" marks an owner left in PREEMPTED under fail, because legacy failure mapping scans only the running and remote-waiting queues. The owner-terminal predicate is not scored under recompute, where the owner is rewound and requeued by design, so a non-terminal owner there is expected behavior and not a violation (n/a). Both upstream commits were closed without merging (PR 61769 on November 12, 2026).</figDesc><table><row><cell>Hit / Exp.</cell><cell>Owner</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="0" xml:id="foot_0"><p>xiongxiongchuji123@gmail.com (G. Zhang), scc@cse.ust.hk (S.-C. Cheung), hjingaa@connect.ust.hk (H. Jing), yangharry@ust.hk (H. Yang), summericeli@gmail.com (B. Li), ziqi24@illinois.edu (Z. Zhang). † Corresponding authors.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Numerical Protocol</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.1 Per-projection replay and the BF16 error envelope</head><p>The fault-free divergence of Section 4 needs a numerical mechanism, not an assertion. Each arm captures live forward inputs and replays every row in isolation and in batch across nine linear modules covering QKV, attention output, and MLP projections in layers 0 and 27 alongside the language-modeling head. Native kernel outputs match direct F.linear in all 18 captures except the two MLP down-projections of shape 2048 × 6144. Substituting batch-invariant kernels on those two projections alone restores full cold-reference agreement, and substituting every other linear projection leaves the divergence intact. Repeating each captured row across 12 batch sizes from 1 to 2048 in fresh processes across three kernel implementations yields 288 checks. Independent signed-integer accumulation of BF16 products yields exact dyadic rationals for all 49 coordinates that show single-versus-batch variation, including 26 Native GPU cohorts span 84 planned conditions with 79 completions and 24 admitted fault cells. Agent cohorts span 42 SDK-projection episodes, 28 native runtime episodes, 163 approval requests across 24 conditions with 18 admitted, nine source-informed audit episodes, six capacity-boundary tests, and eight subagent-manager conditions, all kept on strictly unpooled denominators.</p><p>Table <ref type="table">16</ref>: The endpoints re-stated after the oracle analysis of Section 4 carry a named witness or a documented scope bound in all 12 cases. Each row binds an empirical endpoint to its witness class, upstream antecedent, and scope bound. Witness denotes direct Tier-2 or Tier-3 verification; Qualified marks a retained inequality with a documented batch-geometry scope.</p><p>Endpoint or finding Standing Witness and scope bound Aborted prefix admitted at hit Tier-2b / 3 Witness 28-layer KV digests, 294 checks; 10/10 wrong-target calls Old report hits reused block Tier-2a Witness Block ID plus generation g over the 42-case matrix Owner reaches error status Tier-2a Witness Native FINISHED_ERROR and token history GPU position stale post-rewind Tier-2a Witness Host tokens at 128 against GPU position at 288 Recompute differs from cold Tier-2 Witness State verdict 100% invariant across modes New-owner output matches cold Tier-2 Witness Probe contamination mode-invariant; new owner clean No-rewind arm differs from cold Tier-2 Witness Host-device split persists in invariant mode Unprimed control differs Qualified Token inequality retained; batch confound noted Stale-output guard drops token Removal control continue → pass commits the token in 6/6 armed cases Exporter reads raw events ADK 7570 Active-view filter and 3640e7d0c74b, 36 cond. Stale prefix, reuse, preemption vLLM 61768, 61905, 61912 96 GPU trials and 42 CPU cases against b8c04dd3, 8ee68eb1 Output oracle unsound for state Counterexample 18-run factorial and 288-check BF16 MLP replay</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Native GPU and Agent Cohort Protocols</head><p>Eager-mode pointer-registration shim. Figure <ref type="figure">5</ref> and Table <ref type="table">17</ref> run vLLM under enforce_eager with a single-call connector pointer-registration hook before each store, so LMCache V3 registers the physical tensor addresses that default eager execution skips outside CUDA-graph capture.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.1 Agent cohorts and deferred-authority preconditions</head><p>Agent-side cohorts test whether historical context or superseded permissions leak across session boundaries. The eight-episode live-provider matrix of Section 8.1 crosses allowed-once, canceled, rejected, and serialize d across two model families. Five episodes reach dispatch evaluation and three fail precondition Pre: one provider family emitted no pending write draft in two runs, and one serialized run exceeded the setup timeout before draft creation. The planned artifact (Section 11) keeps the original gateway routing model identifiers so that each episode can be replayed against the endpoint that served it.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.2 Root-cause sufficiency bridge</head><p>The repaired-arm cohorts of Table <ref type="table">18</ref> are the six matched-task conditions of Section 6 (ChatGLM2), nine histories (ADK), the ten E ∧ D runs of Table <ref type="table">6</ref> and the two triggered generation cases of the 42-case matrix (vLLM), the two patched-tree runs of four reject-trigger runs (SGLang), and the 160 conflicting instances of Table <ref type="table">8</ref> (approval runtime).</p><p>Table <ref type="table">18</ref>: Six cross-boundary failures collapse onto three missing bindings, and each repair is scored on the denominator of its own cohort. Each row joins a consumer boundary to the violated binding, the witness tier from Table <ref type="table">3</ref> that decides it, the observed failure, and the repair primitive. The last column gives the repaired-arm outcome with its own unit and denominator; the units differ across rows and are not pooled.</p><p>ADK cites Tier 3 because its evidence is the re-read export artifact, not attended-KV bytes. System Boundary Root-cause class and missing binding Tier ChatGLM2 hist. → KV Use-after-revoke: epoch unbound to pass 2a/2b ADK log → view Use-after-revoke: rewind unbound to export 3 vLLM store → blk Use-after-revoke: abort unbound to hashes 2a vLLM rep. → blk Alloc. binding: report omits generation g 2a SGLang sched. → wkr Use-after-revoke: reject unbound to send 2a Approval grant → res. Revision TOCTOU: grant omits revision κ 3 Structural repair primitives and their repaired arms. System Observation Structural repair primitive Repaired arm ChatGLM2 9/9 read deleted KV Reconstruct C :r and C r: 6/6 cond. ADK 3/9 against 9/9, 36 cond. Filter export by rewind epoch 9/9 hist. vLLM 96 trials; 6/6 stale Evict suffix and rewind GPU position 10/10 runs vLLM 42-case reuse matrix Bind report to generation g 2/2 cases SGLang 2/2 base runs forward a token Gate KV send on acceptance 2/2 runs Approval 1/1 live, 1,502 race Enforce κ grant = κ now 160/160 inst.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_13"><head>Table 15 :</head><label>15</label><figDesc>The complete register of 29 coverage units separates seven mediation failures from 21 boundary controls and one insufficient-witness path, with every denominator kept unpooled. Size reports distinct conditions unless marked as executions, histories, pairs, or trials. Units counts coverage units per row and sums to 29; the DSH approval runtime carries its own denominator and is not counted in that total.</figDesc><table><row><cell>Coverage unit and target stack</cell><cell>Size</cell><cell cols="2">Units Denominator and outcome</cell><cell>Retained scope and methodological bound</cell></row><row><cell>Branch deletion, ChatGLM2</cell><cell>9 exec.</cell><cell>1</cell><cell>Per-execution; Mismatch</cell><cell>Forward KV digests match the deleted branch in 9/9</cell></row><row><cell>Naive cache clear, ChatGLM2</cell><cell>18 exec.</cell><cell>1</cell><cell>Per-execution; Mismatch</cell><cell>Incremental builder drops retained context in 6/6 tasks</cell></row><row><cell>Streaming tail, ChatGLM2</cell><cell>1 source</cell><cell>1</cell><cell>Single-source trace; Correct</cell><cell>Full-history rebuild returns the complete cache</cell></row><row><cell cols="2">ADK parent view, native, filtered, rebuilt 3 units</cell><cell>3</cell><cell>Per-unit; Mismatch, Repaired</cell><cell>Native projection mismatches, filtered and rebuilt</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>views consistent</cell></row><row><cell cols="2">Active-event exporter and artifact, ADK 9 hist.</cell><cell>5</cell><cell>9 histories, 36 cond.; Mismatch, Re-</cell><cell>Native 3/9 against filtered and commit 3640e7d0c7</cell></row><row><cell></cell><cell></cell><cell></cell><cell>paired</cell><cell>4b 9/9, artifact consistent</cell></row><row><cell>ADK late-completion set</cell><cell>5 units</cell><cell>5</cell><cell>Per-unit; 1 Mismatch, 4 controls</cell><cell>Late native mismatch; complete-before-rewind, can-</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>cel, rebuild, fence controls</cell></row><row><cell>ADK durable SQLite set</cell><cell>4 units</cell><cell>4</cell><cell>Per-unit; all correct</cell><cell>Durable policy; never-exposed and cancel-before-</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>completion controls</cell></row><row><cell>Invalid load and PR 61769, vLLM</cell><cell>96 trials</cell><cell cols="2">n/a 18 native, 18 patched; Mismatch, Par-</cell><cell>Evidence for the three vLLM units below; abort-queue</cell></row><row><cell></cell><cell></cell><cell></cell><cell>tial</cell><cell>and direct-abort paths separated</cell></row><row><cell cols="2">vLLM cancellation, native and patched 2 units</cell><cell>2</cell><cell>Per-unit; Mismatch, Repaired</cell><cell>Public patch closes the direct-abort owner path</cell></row><row><cell>Recompute path, vLLM</cell><cell>6 exec.</cell><cell>1</cell><cell>Per-execution; Mismatch</cell><cell>Host-device position split after CPU-counter rewind</cell></row><row><cell>Rejected prefill retirement, SGLang</cell><cell>4 runs</cell><cell>1</cell><cell>Paired schedules; Insufficient</cell><cell>Router cleanup bounded by the asynchronous timeout</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>window</cell></row><row><cell>Cline checkpoint restore set</cell><cell>5 units</cell><cell>5</cell><cell>Per-unit; all correct</cell><cell>Restore, repeat restore, late append, compaction, na-</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>tive effect</cell></row><row><cell>Register total</cell><cell></cell><cell cols="2">29 7 Mismatch, 21 Correct, 1 Insuffi-</cell><cell>Sums exactly; five stacks, no unit counted twice</cell></row><row><cell></cell><cell></cell><cell></cell><cell>cient</cell><cell></cell></row><row><cell>Step-level witness checks</cell><cell>10,112</cell><cell cols="2">n/a Forward steps audited; Pass</cell><cell>History, positional offset, and slot invariants</cell></row><row><cell>Unadmitted GPU setup cells</cell><cell>5 cond.</cell><cell></cell><cell></cell><cell></cell></row></table><note><p>n/a Precondition Pre unmet; Excluded Preemption race, async transport drop, and DMA drain DSH approval runtime, separate denominator: 8 live episodes, 5 reaching dispatch evaluation, 3 stopping before Pre. 1/1 live admitted execution and 7/7 archived provider replays; not pooled into the 29-unit register above.</p></note></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">Indirect prompt injection in real-world LLM applications</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Greshake</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2302.12173</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">AgentDojo: A dynamic environment for prompt-injection attacks</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Debenedetti</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.13352</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Efficient memory management for LLM serving with PagedAttention</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Kwon</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2309.06180</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">SGLang: Efficient execution of structured LM programs</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zheng</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2312.07104v2</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Leyline: KV cache directives for agentic inference</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ma</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.01065v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Forgetting without restarting: Execution-state unlearning for stateful LLM agents</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Yao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.04875v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Revoked but still authoritative: Revocation enforcement in agent-memory systems</title>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">T</forename><surname>Shen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.08258v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Rewound turns still stored in long-term memory</title>
+		<author>
+			<persName><forename type="first">Adk-Python</forename><surname>Maintainers</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">7570</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">chatglm2-6b-4bit: app.py</title>
+		<author>
+			<persName><surname>Mikeee</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+	<note>Hugging Face Spaces snapshot in the artifact</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">Cline Core SDK: local runtime, checkpoint restoration</title>
+		<imprint/>
+	</monogr>
+	<note>Cline contributors v0.2.0; snapshot in the artifact</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">LocalConversation: fork, navigate, confirmation APIs</title>
+	</analytic>
+	<monogr>
+		<title level="m">OpenHands contributors</title>
+		<imprint/>
+	</monogr>
+	<note>SDK 1.58.2; archived with the artifact</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Cross-request KV cache exposure in GLM-5.3 Workers AI and our remediation</title>
+		<author>
+			<persName><surname>Cloudflare</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Deb</surname></persName>
+		</author>
+		<title level="m">vLLM issue 61768, vllm-project/vllm</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">vLLM contributors, PR 61769, vllm-project/vllm</title>
+		<imprint/>
+	</monogr>
+	<note>pinned patch in the artifact</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Stealthy poisoning attacks via reused KV cache of reasoning</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2610.22873v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Retire aborted disaggregated prefill results</title>
+		<idno>sgl-project/sglang</idno>
+	</analytic>
+	<monogr>
+		<title level="j">PR</title>
+		<imprint>
+			<biblScope unit="volume">36988</biblScope>
+		</imprint>
+	</monogr>
+	<note>SGLang contributors</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Do not admit intake-rejected requests to a PD handoff</title>
+		<idno>sgl-project/sgla ng</idno>
+	</analytic>
+	<monogr>
+		<title level="j">PR</title>
+		<imprint>
+			<biblScope unit="volume">38935</biblScope>
+		</imprint>
+	</monogr>
+	<note>SGLang contributors</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">SGLang security update: Improving request isolation</title>
+		<author>
+			<persName><forename type="first">Sglang</forename><surname>Team</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">deepseek-ai/dsh-superagent-prototype, commit 6337fc823ce20251c8de8085948165c81aaa701e</title>
+		<author>
+			<persName><surname>Deepseek-Ai</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">dsh-superagent research prototype</title>
+		<imprint>
+			<date type="published" when="2026-10-31">Oct. 31, 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<title level="m" type="main">DSH user approval and agent runtime</title>
+		<author>
+			<persName><surname>Deepseek-Ai</surname></persName>
+		</author>
+		<idno>deepseek-ai/dsh-superagent-prototype v0.2.1- alpha.2</idno>
+		<imprint/>
+	</monogr>
+	<note>archived with lockfile</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title level="m" type="main">Rethinking agent security through cross-session stored prompt injection</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xie</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.04425v2</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">MemSecBench: Tracking agent memory poisoning from persistence to consequence and repair</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2607.27080v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Louck</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.24322v1</idno>
+		<title level="m">Securing LLM-agent long-term memory against poisoning: Origin-bound authority</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Agent memory is a surface for endogenous authorization laundering</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Cerruti</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.01836v2</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">Stored is not supported: Typed provenance and assertion guardrails for persistent AI agents</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Yu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.02127v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Fresh memory, stale plans: Derivation currency for distributed LLM-agent memory</title>
+		<author>
+			<persName><forename type="first">E</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.03340v2</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title level="m" type="main">When evidence changes: Evaluating memory repair and re-reading in language-model agents</title>
+		<author>
+			<persName><forename type="first">W</forename><surname>Chu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2610.03902v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">The protection of information in computer systems</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">H</forename><surname>Saltzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">D</forename><surname>Schroeder</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. IEEE</title>
+		<meeting>IEEE</meeting>
+		<imprint>
+			<date type="published" when="1975">1975</date>
+			<biblScope unit="volume">63</biblScope>
+			<biblScope unit="page" from="1278" to="1308" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">Computer security technology planning study</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">P</forename><surname>Anderson</surname></persName>
+		</author>
+		<idno>ESD-TR-73-51</idno>
+		<imprint>
+			<date type="published" when="1972">1972</date>
+			<publisher>AFSC, Hanscom Field</publisher>
+			<biblScope unit="volume">II</biblScope>
+		</imprint>
+	</monogr>
+	<note>Electronic Systems Division</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Checking for race conditions in file accesses</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bishop</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Dilger</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Computing Systems</title>
+		<imprint>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="131" to="152" />
+			<date type="published" when="1996">1996</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">On optimistic methods for concurrency control</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">T</forename><surname>Kung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">T</forename><surname>Robinson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Trans. Database Syst</title>
+		<imprint>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="213" to="226" />
+			<date type="published" when="1981">1981</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">The Chubby lock service for loosely-coupled distributed systems</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Burrows</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">OSDI</title>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Deb</surname></persName>
+		</author>
+		<title level="m">vLLM issue 61905, vllm-project/vllm</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">Load-failure report arriving after the owner was preempted</title>
+		<imprint>
+			<date type="published" when="2026-10">Oct. 2026</date>
+			<biblScope unit="volume">61912</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<title level="m" type="main">PR 62287, vllm-project/vllm; closed unmerged Nov</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">13</biblScope>
+		</imprint>
+	</monogr>
+	<note>vLLM contributors Handle load failures after preemption</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<author>
+			<persName><surname>Ayoub-Ibm</surname></persName>
+		</author>
+		<title level="m">kv_load_failure_policy=&quot;recompute&quot; gives wrong output when a KV connector rejects a synchronous load (V2 runner),&quot; issue 49250, vllm-project/vllm</title>
+		<imprint>
+			<date type="published" when="2026-07">Jul. 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Defer aborted prefill release until source reads drain</title>
+	</analytic>
+	<monogr>
+		<title level="j">PR</title>
+		<imprint>
+			<biblScope unit="volume">47250</biblScope>
+		</imprint>
+	</monogr>
+	<note>SGLang contributors sgl-project/sglan g; open as of Nov. 2, 2026</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<monogr>
+		<title level="m" type="main">Caching prompt hidden states across generate calls</title>
+		<imprint>
+			<biblScope unit="page">24841</biblScope>
+		</imprint>
+	</monogr>
+	<note>Hugging Face Transformers contributors</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Skip the row completed in the inference sample loop</title>
+		<ptr target="karpathy/nanochat" />
+	</analytic>
+	<monogr>
+		<title level="j">PR</title>
+		<imprint>
+			<biblScope unit="volume">736</biblScope>
+		</imprint>
+	</monogr>
+	<note>nanochat contributors</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Linux kernel contributors</title>
+	</analytic>
+	<monogr>
+		<title level="m">Linux v5.16 documentation</title>
+		<imprint/>
+	</monogr>
+	<note>RCU concepts</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Defeating nondeterminism in LLM inference: True batch-invariant operations</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>He</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Thinking Machines Lab</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">Understanding and mitigating numerical sources of nondeterminism in LLM inference</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yuan</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2506.09501</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<title level="m" type="main">Batch-invariant kernels for vLLM</title>
+		<imprint/>
+	</monogr>
+	<note>vLLM contributors under VLLM_BATCH_INVARIANT</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Metamorphic testing for generative AI</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Black</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Software Quality, 2023</title>
+		<imprint>
+			<biblScope unit="page" from="181" to="201" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Differential software testing</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kiezun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Software Engineering: Methods and Analysis</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="235" to="248" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Toward a theory of test data selection</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">B</forename><surname>Goodenough</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">L</forename><surname>Gerhart</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Trans. Softw. Eng</title>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="156" to="173" />
+			<date type="published" when="1975">1975</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">The oracle problem in software testing: A survey</title>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">T</forename><surname>Barr</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Harman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Mcminn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Shahbaz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yoo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Trans. Softw. Eng</title>
+		<imprint>
+			<biblScope unit="volume">41</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="507" to="525" />
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Testing differentially-based applications</title>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">A</forename><surname>Mckeeth</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. Int. Conf. Software Reliability and Quality</title>
+		<meeting>Int. Conf. Software Reliability and Quality</meeting>
+		<imprint>
+			<date type="published" when="1997">1997</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<monogr>
+		<title level="m" type="main">Security: Multi-tenant deployments and prefix-cache timing mitigation</title>
+		<author>
+			<persName><surname>Vllm</surname></persName>
+		</author>
+		<imprint/>
+	</monogr>
+	<note>documentation</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<analytic>
+		<title level="a" type="main">Cache me, catch you: Cache related security threats in LLM serving frameworks</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">NDSS</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">I know what you asked: Prompt leakage via KV-cache sharing in multi-tenant LLM serving</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">NDSS</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<monogr>
+		<title level="m" type="main">Safe to resume? Breaking execution continuity of agent execution via rollback</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Wu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2608.29381v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<monogr>
+		<title level="m" type="main">ChronoMem: Version control and semantic rollback for LLM agent memory</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Su</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2607.27773v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<monogr>
+		<title level="m" type="main">Planarian: Managing agent state with statepoints</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Guo</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.35366v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<monogr>
+		<title level="m" type="main">Aborted but not forgotten: KV-cache retention breaks rollback consistency in language agents</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2608.15939v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<monogr>
+		<title level="m" type="main">When can agents safely checkpoint, fork, restore, and merge? Exact checking for execution edits</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zheng</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2608.22928v1</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

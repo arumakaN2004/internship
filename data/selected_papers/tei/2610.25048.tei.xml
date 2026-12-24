@@ -1,0 +1,1390 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">PACT: NVFP4 Data-Flow LoRA Fine-Tuning on Consumer GPUs</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-10-18">18 Oct 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Lei</forename><surname>Gao</surname></persName>
+							<email>leig@usc.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Southern California</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Hossein</forename><forename type="middle">Entezari</forename><surname>Zarch</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Southern California</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Chaoyi</forename><surname>Jiang</surname></persName>
+							<email>chaoyij@usc.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Southern California</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Murali</forename><surname>Annavaram</surname></persName>
+							<email>annavara@usc.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Southern California</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">PACT: NVFP4 Data-Flow LoRA Fine-Tuning on Consumer GPUs</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-10-18">18 Oct 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">63963DFA0C45B971AD5A51ABE5B2473B</idno>
+					<idno type="arXiv">arXiv:2610.25048v1[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:55+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Fine-tuning language models on consumer GPUs is constrained by computation and memory. Although LoRA reduces trainable parameters and optimizer state, frozen projections remain expensive, and activations retained for backward can dominate memory usage. We present PACT, a LoRA fine-tuning system that accelerates frozen projections with native NVFP4 GEMMs while reducing quantization and dequantization overhead and limiting quantization error. To reduce activation memory, PACT reuses quantized RMSNorm outputs and saves gate/up activations in NVFP4 for backward. To limit numerical error, it preserves BF16 inputs for forward nonlinear operations and calibrates frozen weights offline using GPTQ adapted to NVFP4 scales and quantized activations. Fused nonlinear kernels and cached forward and backward weight layouts reduce quantization and dequantization overhead. Evaluations across multiple models and tasks on a 16 GB RTX 5080 show lower memory usage and faster LoRA fine-tuning with competitive accuracy, enabling model adaptation on resource-constrained consumer hardware.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Large language models (LLMs) are increasingly fine-tuned to adapt to a user's private data, personal writing style, or specialized downstream task <ref type="bibr" target="#b12">(Hu et al., 2022;</ref><ref type="bibr" target="#b8">Gao et al., 2025;</ref><ref type="bibr" target="#b25">Tan et al., 2024)</ref>. Performing this adaptation on the device that holds the data keeps sensitive data local, avoids the latency and recurring cost of cloud round trips, and enables continual learning <ref type="bibr" target="#b30">(Xu et al., 2024;</ref><ref type="bibr" target="#b33">Zhu et al., 2023)</ref>. In this setting, the practical target is often a small language model (SLM) in the 1B to 3B range, which can fit on a consumer GPU before fine-tuning but still faces severe training-time compute and memory pressure.</p><p>Low-rank adaptation (LoRA) <ref type="bibr" target="#b12">(Hu et al., 2022)</ref> 512 1024 2048 0 10 20 Peak mem (GB)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>47% 64% 78%</head><p>Llama3.2-1B</p><p>Frozen weights Activations LoRA + Adam 512 1024 2048 43% 60%</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>75%</head><p>Llama3.2-3B Sequence length (batch 4) reduces the number of trainable parameters by freezing pretrained weights and optimizing small adapter matrices. This substantially reduces gradient and optimizer storage, but the frozen projections are still evaluated in the forward pass and used to propagate input gradients during backward. Standard BF16 LoRA therefore retains substantial computation, while saved activations become a major memory cost as the batch size and sequence length grow. Figure <ref type="figure" target="#fig_0">1</ref> illustrates this activationdominated regime on a consumer GPU.</p><p>Existing methods address these costs through different mechanisms. QLoRA <ref type="bibr" target="#b6">(Dettmers et al., 2023)</ref> compresses frozen weights to four bits while retaining higher-precision computation and activations. Mixed-precision training accelerates matrix multiplications by quantizing their operands <ref type="bibr" target="#b4">(DeepSeek-AI, 2024;</ref><ref type="bibr">NVIDIA, 2025b)</ref>, but it does retain quantized activations for backward computation. Consequently, retained activations can remain a substantial memory cost even when weights and computation use low precision. These approaches motivate jointly designing the computation and storage of a fine-tuning system.</p><p>NVIDIA Blackwell GPUs provide native NVFP4 matrix multiplication, offering a hardware basis for this design. At batch size 4 and sequence length 1,024, our representative linear-layer measurements show that NVFP4 GEMMs are approximately 6-7× faster than BF16 GEMMs (Table <ref type="table">1</ref>). Realizing this benefit during training requires carefully designing the data flow to reduce the overhead of quantization and dequantization operations while limiting quantization error across both the forward and backward passes.</p><p>Layer d in × d out BF16 NVFP4 Speedup query 3072 × 3072 0.690 ms 0.113 ms 6.1× gate/up 3072 × 8192 1.778 ms 0.304 ms 5.8× down 8192 × 3072 1.818 ms 0.267 ms 6.8× Table 1: GEMM latency for representative Llama-3B projections. NVFP4 provides approximately 6-7× acceleration over BF16 on a RTX 5080 GPU.</p><p>We introduce PACT, an NVFP4-based LoRA fine-tuning system that combines accelerated frozen projections with compressed activation storage. To accelerate computation, PACT uses native NVFP4 GEMMs for the forward and input-gradient computations of all seven frozen projections in each decoder layer. To reduce activation memory, PACT reuses quantized RMSNorm outputs for backward and saves separate NVFP4 copies of the gate/up activations. To reduce quantization error, SiLU-multiply uses the original BF16 gate/up values in forward, which are released after use. To reduce overhead caused by quantization and dequantization operations, fused kernels are implemented to produce both the compressed backward state and the quantized inputs required by subsequent projections, avoiding additional GPU memory traffic.</p><p>Frozen base weights provide a complementary opportunity to further reduce quantization error at the offline phase. PACT adapts GPTQ <ref type="bibr" target="#b7">(Frantar et al., 2023)</ref> to NVFP4 by evaluating representable block scales and constructing calibration statistics from quantized activations. This aligns weight calibration with the activation precision used during training. To further improve computation efficiency, PACT caches quantized weight representations in the layouts required by forward and inputgradient GEMMs, avoiding repeated weight quantization during training.</p><p>Our contributions are:</p><p>• We design an NVFP4 LoRA data flow that combines accelerated frozen projections with compressed activation storage. It reuses quantized RMSNorm outputs and saves gate/up activations in NVFP4 for backward while preserving BF16 inputs for forward nonlinear computation.</p><p>• We reduce quantization and dequantization overhead through fused Triton kernels and cached weight layouts. We also adapt GPTQ to NVFP4 block scales and quantized calibration inputs to reduce weight quantization error offline.</p><p>• We evaluate PACT across language and vision-language tasks on a 16 GB consumer GPU. Compared with BF16 LoRA, PACT reduces peak memory by 47% to 51% and achieves 1.7× to 1.9× training-step speedups at matched batch shapes, with an average classification accuracy gap of at most 2.6 percentage points.</p><p>2 Background Quantization. Quantization <ref type="bibr" target="#b9">(Gholami et al., 2021;</ref><ref type="bibr" target="#b20">Nagel et al., 2021)</ref> reduces numerical precision by mapping a high-precision tensor X to a finite set of discrete levels, thereby lowering memory footprint and computational cost. Formally, for a target integer or floating-point type with k-bit codes having dynamic range [-Q max , Q max ], each element is quantized as</p><formula xml:id="formula_0">xi = round C x i s , s = max(|X|) Q max ,<label>(1)</label></formula><p>where s is the per-tensor scaling factor and round C rounds to the nearest representable value in the target codebook C. The code for xi is stored in k bits.</p><p>Block-scaled quantization. The NVIDIA Blackwell architecture (NVIDIA, 2025a) introduces hardware acceleration for block-scaled formats. Unlike per-tensor methods, block-scaled quantization operates on small groups of elements, each with its own scaling factor. Specifically, MXFP4 groups 32 E2M1 elements under one E8M0 scale <ref type="bibr" target="#b23">(Rouhani et al., 2023)</ref>, whereas NVFP4 groups 16 E2M1 elements under one E4M3 scale <ref type="bibr">(NVIDIA, 2025b)</ref>. Although Blackwell supports both formats, this work focuses on NVFP4 for its finer-grained block size and higher-precision scaling factor. A detailed comparison is provided in Appendix A.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Low-rank adaptation (LoRA).</head><p>LoRA <ref type="bibr" target="#b12">(Hu et al., 2022)</ref> is a parameter-efficient fine-tuning method that freezes the pretrained weight W 0 ∈ R dout×d in and models its update ∆W ∈ R dout×d in as a low-rank product, W ′ = W 0 + ∆W = W 0 + BA, where A ∈ R r×d in and B ∈ R dout×r are the trainable low-rank factors with r ≪ min(d in , d out ), while W 0 remains frozen throughout training. The forward pass is computed as</p><formula xml:id="formula_1">Y = XW ⊤ 0 + XA ⊤ B ⊤ , (<label>2</label></formula><formula xml:id="formula_2">)</formula><p>where A is initialized randomly and B is initialized to zero, so that ∆W = 0 at the start of fine-tuning and the pretrained behavior is preserved.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">PACT</head><p>PACT uses native NVFP4 GEMMs to accelerate frozen projections (Section 3.1) and stores selected activations in NVFP4 for backward (Section 3.2), as shown in Figure <ref type="figure" target="#fig_1">2</ref>. To limit quantization error, it preserves BF16 inputs for forward SiLUmultiply and calibrates frozen weights offline (Section 3.3). Fused kernels combine nonlinear computation with quantization and dequantization to reduce conversion overhead and intermediate memory traffic. Cached forward and backward weight layouts further avoid repeated weight quantization during training.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">NVFP4 GEMM Acceleration</head><p>Linear layers. To accelerate both forward and backward computation, PACT executes all seven frozen projections in each decoder layer with native NVFP4 GEMMs, including query, key, value, attention output, gate, up, and down. For a frozen weight W 0 and input X, the forward and inputgradient computations are</p><formula xml:id="formula_3">Y BF16 = X W⊤ 0 NVFP4 × NVFP4 ,<label>(3)</label></formula><formula xml:id="formula_4">∇X BF16 ≃ Q(∇Y) W0,b NVFP4 × NVFP4 .<label>(4)</label></formula><p>We use X = Q(X) for a quantized tensor and X = D( X) for its reconstruction.</p><p>The backward weight W0,b is prepared separately as described in Section 3.3. Quantized operands include their scales. Both GEMMs accumulate in FP32 and return BF16 outputs. To reduce quantization overhead, PACT fuses quantization into the RMSNorm and SiLUmultiply kernels that produce the projection inputs. Q_proj K_proj V_proj FlashAttention Out_proj Up_proj Gate_proj Down_proj RMSNorm RMSNorm SiLU &amp; Multiply Add Add Decoder Block × N pre-attention act post-norm act post-attention act up act gate act retain for backprop retain for backprop BF16 Operation NVFP4 Operation BF16 retained &amp; discarded activation for backprop NVFP4 retained &amp; discarded activation for backprop These kernels read BF16 inputs, compute in FP32, and write NVFP4 outputs directly. This avoids a separate quantization kernel and the additional write and read of a higher-precision output. Before each input-gradient GEMM, PACT quantizes the BF16 output gradient using an FP32 tensor scale and unsigned E4M3 (UE4M3) block scales. Appendix B.2 gives the scaling details.</p><p>LoRA layers. As illustrated in Figure <ref type="figure" target="#fig_2">3</ref>, the LoRA branch reuses the reconstructed input X and keeps its trainable factors A, B in BF16. With the adapter scaling factor set to one, as in our experiments, the forward pass is</p><formula xml:id="formula_5">Y = X W⊤ 0 NVFP4 GEMM + ( XA ⊤ )B ⊤ BF16 GEMMs .<label>(5)</label></formula><p>Backward computes</p><formula xml:id="formula_6">∇X ≃ Q(∇Y) W0,b + (∇YB)A,<label>(6)</label></formula><formula xml:id="formula_7">∇B = (∇Y) ⊤ ( XA ⊤ ),<label>(7)</label></formula><formula xml:id="formula_8">∇A = (∇YB) ⊤ X.<label>(8)</label></formula><p>The base input-gradient term uses NVFP4, while the adapter terms use BF16. The BF16 GEMMs are evaluated in the order indicated by the parentheses, avoiding the need to form the full weight update matrix BA.</p><p>Attention and residual operations remain in BF16, with the complete precision allocation given in Appendix B.1 and the operator algorithms in Appendix B.4. RMSNorm Quant Frozen Base Weights NVFP4 FPROP NVFP4 GEMM LoRA Adapter Weights BF16 FPROP BF16 GEMM Activation to layer i+1 BF16 Activation Gradient BF16 DGRAD NVFP4 GEMM Quant DGRAD BF16 GEMM Activation gradient to layer i-1 BF16 From layer i+1 </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">NVFP4 Activation Storage Reduction</head><p>Beyond accelerating GEMMs, PACT reduces memory by storing selected backward state in NVFP4. RMSNorm reuses its quantized output, while SiLUmultiply uses BF16 gate/up inputs in forward and retains separate NVFP4 copies for backward. Customized RMSNorm and SiLU-multiply kernels limit the overhead of storing and reconstructing these compressed activations.</p><p>Reuse RMSNorm outputs for backward. At the pre-attention RMSNorm, standard LoRA training saves the normalization input for RMSNorm backward and its output for adapter weight gradients. PACT instead reuses the NVFP4 output already produced for the Q/K/V projections. Together with a per-token normalization statistic, this output supports both adapter weight gradients and approximate RMSNorm backward, eliminating the separately saved input. The pre-MLP RMSNorm likewise retains its NVFP4 output for normalization backward.</p><p>Specifically, let y = γ ⊙ x, where x = r x x and r x is the inverse root-mean-square statistic. For elementwise nonzero γ, the normalized input can be approximated as x ≃ ȳ/γ. Using the reconstructed output ȳ and the saved FP32 statistic r x , backward computes</p><formula xml:id="formula_9">∇x ≃ r x γ ⊙ ∇y - ȳ γ mean(ȳ ⊙ ∇y) . (<label>9</label></formula><formula xml:id="formula_10">)</formula><p>Compress MLP intermediates for backward. SiLU-multiply backward requires the gate and up activations. To compress this state without adding quantization error to the forward inputs, PACT evaluates SiLU-multiply using the original BF16 values and saves separate NVFP4 copies. A fused kernel reads the BF16 gate/up values g, u, computes z = SiLU(g) ⊙ u in FP32, and quantizes z for the down projection. It also writes the NVFP4 gate/up copies in the same pass, avoiding separate kernels for saved-state quantization. The BF16 originals can then be released.</p><p>During backward, a fused kernel reconstructs the saved NVFP4 values on chip and computes approximate gradients</p><formula xml:id="formula_11">∇g ≃ ∇z ⊙ ū ⊙ SiLU ′ (ḡ), (<label>10</label></formula><formula xml:id="formula_12">) ∇u ≃ ∇z ⊙ SiLU(ḡ). (<label>11</label></formula><formula xml:id="formula_13">)</formula><p>Fusing dequantization with derivative computation reduces conversion overhead by avoiding separate writes and reads of reconstructed gate/up tensors in GPU memory. The kernel returns BF16 gradients, which are subsequently quantized for the gate and up input-gradient GEMMs.</p><p>Analytical activation storage reduction. Within each decoder layer, PACT stores the pre-attention and pre-MLP RMSNorm outputs and the gate/up activations in NVFP4, while retaining the attention state in BF16. These choices yield the following estimate of activation storage relative to BF16 LoRA. Let U = 2bsd bytes denote the storage required for one BF16 hidden-state tensor, where b, s, and d are the batch size, sequence length, and hidden dimension, respectively. Including block scales, NVFP4 requires approximately 28% of the storage of BF16. Using Llama-3B dimensions and counting the attention query, key, value, and output tensors at hidden width, the retained activation storage per layer is approximately</p><formula xml:id="formula_14">0.56U two norm outputs + 1.50U gate/up + 4U attention ≃ 6.1U. (12)</formula><p>Under the same accounting, BF16 LoRA finetuning requires approximately 12.3U , yielding an estimated 2× reduction in retained activation memory.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">NVFP4 Weight Quantization and Calibration</head><p>Frozen weights allow PACT to further reduce quantization error before training. PACT adapts GPTQ by selecting representable NVFP4 block scales and constructing calibration statistics from quantized activations. It then caches the calibrated weights in the layouts required by forward and input-gradient GEMMs. Since the weights remain fixed, both calibration and layout preparation are performed only once.</p><p>NVFP4-aware scale selection. NVFP4 represents weights using the E2M1 codebook, an FP32 tensor scale s W , and UE4M3 scales shared by contiguous groups of 16 weights. Scale selection must therefore account for rounding in both the weight values and their block scales. Larger scales increase the representable range, while smaller scales improve resolution at the cost of clipping.</p><p>PACT evaluates candidate scales after rounding them to UE4M3, measuring reconstruction error with E2M1 weights. For W 0 ∈ R dout×d in , groups follow the forward reduction dimension d in . Given a current, error-compensated group w j , a candidate factor f defines</p><formula xml:id="formula_15">s j (f ) = UE4M3 f max |w j | 6s W ,<label>(13)</label></formula><formula xml:id="formula_16">ŵj (f ) = s W s j (f ) E2M1 w j s W s j (f ) .<label>(14)</label></formula><p>Here, UE4M3 and E2M1 round to the corresponding representable values. We choose the candidate that minimizes ∥w j -ŵj (f )∥ 2 2 and hold its scale fixed during subsequent column quantization. The candidate set covers both scale expansion and clipping. Appendix B.2 provides the search factors and tensor-scale definition.</p><p>Calibration under quantized activations. To account for activation quantization during weight calibration, PACT constructs GPTQ's calibration statistics from reconstructed NVFP4 inputs X = D(Q(X)). This aligns the calibration objective with the activation precision used during training:</p><formula xml:id="formula_17">min Ŵ0 ∈W NVFP4 ∥ XW ⊤ 0 -X Ŵ⊤ 0 ∥ 2 F ,<label>(15)</label></formula><formula xml:id="formula_18">H = 2 m X⊤ X, (<label>16</label></formula><formula xml:id="formula_19">)</formula><p>where m is the number of calibration token rows and W NVFP4 denotes the set of representable weight tensors. To reduce this output discrepancy, PACT quantizes columns sequentially and compensates the remaining weights for each column's quantization error using inverse-Hessian updates. Both scale selection and error compensation therefore account for the numerical representation used by PACT's forward GEMMs.</p><p>Forward and backward weight layouts. The forward GEMM uses NVFP4 W⊤ 0 , while the inputgradient GEMM uses a separately quantized representation W0,b . However, NVFP4 groups weights along the GEMM reduction dimension, which changes from d in in forward to d out in backward. Simply transposing the packed forward representation therefore does not produce the required backward layout. PACT reconstructs and transposes the calibrated forward weights, then requantizes them into NVFP4 along the new reduction dimension using separate block and tensor scales. Caching both layouts removes weight transposition and requantization from the training loop, reducing conversion overhead in both forward and backward computation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Experiments</head><p>We evaluate PACT's adaptation quality, training speed, and memory usage, and compare it with alternative approaches to reducing activation memory.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Models, Protocol, and Baselines</head><p>Models and datasets. We study three openweight LLMs with 1 to 3B parameters: Llama-3.2-1B, Llama-3.2-3B <ref type="bibr" target="#b11">(Grattafiori et al., 2024)</ref>, and Qwen2.5-1.5B <ref type="bibr">(Yang et al., 2024)</ref>. We abbreviate the two Llama models as Llama-1B and Llama-3B. Our classification and multiple-choice benchmarks include SST-2 for sentiment classification <ref type="bibr">(Wang et al., 2019b)</ref>, ARC-Easy and ARC-Challenge for science question answering <ref type="bibr" target="#b2">(Clark et al., 2018)</ref>, and WinoGrande for commonsense reasoning <ref type="bibr" target="#b24">(Sakaguchi et al., 2021)</ref>. We also evaluate five Super-GLUE tasks <ref type="bibr">(Wang et al., 2019a)</ref>: BoolQ for reading comprehension, RTE for textual entailment, WSC for coreference resolution, WiC for wordsense disambiguation, and COPA for causal reasoning. To evaluate open-ended generation, we use SQuAD for reading comprehension <ref type="bibr" target="#b22">(Rajpurkar et al., 2016)</ref>, GSM8K for mathematical reasoning <ref type="bibr" target="#b3">(Cobbe et al., 2021)</ref>, and SAMSum for dialogue summarization <ref type="bibr" target="#b10">(Gliwa et al., 2019)</ref>. For vision-language adaptation, we fine-tune the language decoder of Qwen2.5-VL-3B-Instruct <ref type="bibr">(Bai et al., 2025)</ref> on the image-based questions in Sci-enceQA <ref type="bibr" target="#b17">(Lu et al., 2022)</ref>.</p><p>Baselines. We compare PACT with four baselines: zero-shot evaluation, BF16 LoRA as the higher-precision reference, QLoRA with 4-bit NF4 frozen weights, BF16 activations and no gradient checkpointing, and NVFP4 TE. NVFP4 TE is NVIDIA's TransformerEngine (NVIDIA, 2026) implementation of NVFP4 mixed-precision pretraining, which we modify to support LoRA fine- tuning. Its linear GEMMs run on NVFP4 tensor cores, while non-linear operators, the LoRA branch, and saved activations remain in BF16.</p><p>Hyperparameters and hardware. For the matched classification experiments, we use rank-16 LoRA adapters on the query and value projections and train for up to 500 optimizer steps or two epochs, whichever comes first. For each task and method, we sweep learning rates {10 -5 , 5× 10 -5 , 10 -4 , 5×10 -4 } and select the rate with the highest mean accuracy across seeds 42, 43, and 44. All main experiments use PyTorch 2.11.0, FlashAttention 2.8.3, and CUDA 13.2 on a single RTX 5080 GPU with 16 GB of memory. Appendix C provides the task-specific training and evaluation settings.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Adaptation Quality</head><p>Classification. Table <ref type="table" target="#tab_0">2</ref> shows that PACT preserves substantial fine-tuning gains, improving average accuracy over zero-shot evaluation by more than 11 percentage points across the three models. Its average accuracy exceeds TE on all three models and remains within 0.3 points of QLoRA on Llama-3B and Qwen2.5-1.5B, despite also quantizing activations and input-gradient GEMM operands. Relative to BF16 LoRA, the average gap is 0.9 to 1.3 points on these two models and 2.6 points on Llama-1B. Sensitivity remains task-dependent: Llama-1B shows larger losses on WSC and WiC, while slightly improving on RTE and matching BF16 on COPA.</p><p>Open-ended generation.</p><p>Table 3 reports SQuAD F1, GSM8K exact match, and SAMSum Model Method SQuAD GSM8K SAMSum F1 EM R-L Llama-1B BF16 LoRA .806 .170 .418 QLoRA .793 .161 .413 TE .761 .131 .405 PACT .782 .148 .408 Llama-3B BF16 LoRA .837 .393 .444 QLoRA .845 .373 .442 TE .832 .338 .435 PACT .842 .371 .444 Qwen2.5-1.5B BF16 LoRA .833 .606 .423 QLoRA .822 .565 .423 TE .797 .493 .417 PACT .824 .585 .416 Table 3: Generation quality on SQuAD, GSM8K, and SAMSum. PACT exceeds TE on eight of nine model and task combinations. ROUGE-L. PACT outperforms TE on eight of nine model and task combinations and generally approaches QLoRA. On Llama-3B, it slightly exceeds BF16 on SQuAD (0.842 vs. 0.837) and matches it on SAMSum, although both tasks show modest gaps on the smaller models. GSM8K remains more sensitive, with PACT trailing BF16 by about two percentage points across all three models. Nevertheless, on Qwen2.5-1.5B, PACT exceeds QLoRA and TE on GSM8K by 2.0 and 9.2 points, respectively.</p><p>Vision-language adaptation. We extend PACT to the language decoder of Qwen2.5-VL-3B while keeping the vision encoder and merger frozen in BF16. On ScienceQA image questions ( Table 4: ScienceQA image-question accuracy before and after adaptation. Image-prompt calibration narrows the gap between PACT and BF16 LoRA.</p><p>points to 0.917, bringing PACT within 1.9 points of BF16 LoRA. These results demonstrate that PACT also supports effective multimodal adaptation when calibrated with representative inputs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Memory and Throughput</head><p>Fixed-shape execution. Figure <ref type="figure">4</ref> compares training-step time and peak memory at batch size 4. At sequence length 1,024, PACT achieves 1.7× to 1.9× speedups over BF16 LoRA on Llama-1B and Qwen2.5-1.5B while reducing peak memory by 47% to 51%. It also enables Llama-3B training where BF16 runs out of memory. Across all three models, PACT outperforms QLoRA and TE in both speed and memory usage. These gains come from jointly reducing computation and activation storage: QLoRA compresses frozen weights but retains BF16 GEMMs and activations, while TE accelerates GEMMs but retains higher-precision saved state.</p><p>The memory savings also enable longer sequences. At length 2,048, PACT fits all three models and is the only evaluated method that fits Llama-3B at batch 4, using 13.11 GB. On Qwen2.5-1.5B, it uses roughly half the memory of QLoRA (8.04 vs.</p><p>Model Method Tested batch Tokens/s Llama-1B BF16 LoRA 10 17,162 QLoRA 12 16,800 TE 12 27,113 PACT 26 31,723 Llama-3B BF16 LoRA 2 6,217 QLoRA 4 6,454 TE 4 12,738 PACT 10 14,985 Qwen2.5-1.5B BF16 LoRA 4 12,365 QLoRA 8 13,140 TE 4 17,935 PACT 16 22,949</p><p>Table 5: Throughput at each method's largest tested fitting batch at sequence length 1,024. PACT supports larger batches and achieves the highest throughput on all three models.</p><p>15.61 GB). These measurements include weights, activations, and temporary buffers, whereas Equation 12 estimates only retained activation storage.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Capacity and throughput.</head><p>Table <ref type="table">5</ref> shows how PACT's memory savings translate into larger batches and higher throughput at sequence length 1,024. PACT supports batches of 26, 10, and 16 on Llama-1B, Llama-3B, and Qwen2.5-1.5B, respectively, compared with 10, 2, and 4 for BF16 LoRA. At each method's largest tested fitting batch, PACT achieves 1.85× to 2.41× the throughput of BF16, 1.75× to 2.32× that of QLoRA, and 1.17× to 1.28× that of TE. These gains combine faster execution with increased batch capacity. The reported batches are the largest found by a discrete search. Appendix D compares PACT with other activation memory reduction methods such as gradient checkpointing and HyC-LoRA <ref type="bibr" target="#b28">(Wang et al., 2025)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>End-to-end training time.</head><p>To evaluate whether per-step speedups translate into shorter training runs, Figure <ref type="figure" target="#fig_3">5</ref> compares training time on Llama-1B with matched update budgets of 1,000 steps for BoolQ and 537 steps for ARC-Easy. All four methods use batch size 16 and the same task-specific learning rate, with three seeds per method. Sequences are padded to the longest sequence in each batch, so the padded sequence length may vary across training steps. Time is measured as the number of updates multiplied by the median step time, excluding evaluation and offline calibration. PACT has the lowest wall-clock training time on both tasks, indicating that its operator-level acceleration can shorten training runs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Related Work</head><p>Mixed-Precision Training. The seminal work of <ref type="bibr" target="#b18">Micikevicius et al. (2018)</ref> introduced FP16based mixed-precision training: a forward pass casts higher-precision weights and activations to lower-precision at the GEMM boundary, executes the linear-layer GEMM in lower-precision, and writes back a higher-precision output. Recent works <ref type="bibr" target="#b19">(Micikevicius et al., 2022;</ref><ref type="bibr"></ref> DeepSeek-AI, 2024; NVIDIA, 2025b) extend the approach to FP8 and FP4. Quantizing GEMM operands alone does not necessarily reduce the memory occupied by saved activations. PACT combines native NVFP4 GEMMs with NVFP4 storage of selected backward state.</p><p>Post-Training Quantization (PTQ) and Quantization-Aware Training (QAT). PTQ <ref type="bibr" target="#b5">(Dettmers et al., 2022;</ref><ref type="bibr" target="#b7">Frantar et al., 2023;</ref><ref type="bibr" target="#b29">Xiao et al., 2023;</ref><ref type="bibr" target="#b14">Lin et al., 2024)</ref> converts pretrained models to low-bit representations for efficient inference, typically using a small calibration dataset. QAT <ref type="bibr" target="#b13">(Jacob et al., 2018;</ref><ref type="bibr" target="#b20">Nagel et al., 2021;</ref><ref type="bibr" target="#b16">Liu et al., 2024;</ref><ref type="bibr" target="#b1">Chen et al., 2025)</ref> instead simulates quantization during training so that parameters adapt to rounding error. Fake-quantization QAT retains higher-precision GEMMs and adds quantization overhead, rather than directly accelerating training. Both primarily target deployment efficiency. PACT uses offline calibration to prepare frozen weights, then executes base-projection GEMMs directly in NVFP4 during fine-tuning.</p><p>Memory-Efficient Edge Training. <ref type="bibr" target="#b15">Lin et al. (2022)</ref> restrict trainable parameters to selected layers and channels, enabling on-device training within 256 KB. PockEngine <ref type="bibr" target="#b33">(Zhu et al., 2023)</ref> similarly reduces backward computation through sparse updates. FwdLLM <ref type="bibr" target="#b31">(Xu et al., 2023)</ref> avoids storing backward activations through backpropagationfree gradient estimation, while MobiZO <ref type="bibr" target="#b8">(Gao et al., 2025)</ref> uses parallelized zeroth-order optimization. These approaches reduce training work or change gradient estimation. PACT retains first-order LoRA optimization and targets computation and storage precision. HyC-LoRA <ref type="bibr" target="#b28">(Wang et al., 2025)</ref> reduces retained activation memory through hybrid compression, but the computation is still performed in higher-precision.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>PACT accelerates LoRA fine-tuning with native NVFP4 GEMMs and reduces memory usage by compressing activations retained for backward. Its data flow is designed to reduce quantization and dequantization overhead while limiting quantization error across forward and backward computation. Experiments on a 16 GB RTX 5080 demonstrate faster training and lower memory usage with competitive adaptation quality across language and vision-language tasks. These results support practical model adaptation on memory-constrained consumer GPUs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>This work focuses on SLMs in the 1B to 3B range, where activation memory is a major bottleneck for LoRA fine-tuning on memory-constrained edge hardware. Scaling PACT to larger models may introduce additional numerical and systems challenges. PACT currently retains attention computation in BF16. Extending NVFP4 computation to FlashAttention is a direction for future work. Our evaluation also uses a single memory-constrained GPU. Multi-GPU and datacenter settings, where communication, sharding, and pipeline parallelism alter the trade-offs, remain unexplored. Finally, PACT targets transformer decoders with LoRA adapters. Extending its low-precision computation and activation storage to other architectures and adaptation methods remains future work. This work develops an efficiency method for SLM finetuning and does not introduce new model capabilities or deployment risks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Comparison of MXFP4 and NVFP4</head><p>MXFP4 and NVFP4 pair four-bit E2M1 values with a shared block scale. The E2M1 codebook contains 15 distinct values, {0, ±0.5, ±1, ±1.5, ±2, ±3, ±4, ±6}. (17)</p><p>Table 6 compares their block sizes and scale formats. Including the eight-bit block scale, MXFP4 requires 4 + 8/32 = 4.25 bits per element, and NVFP4 requires 4 + 8/16 = 4.5 bits per element. This accounting excludes padding and the additional FP32 tensor scale used for weights and backward gradients in PACT. Property MXFP4 NVFP4 Block size 32 16 Element format E2M1 E2M1 Block-scale format E8M0 E4M3 Bits per element 4.25 4.50</p><p>Table 6: MXFP4 and NVFP4 format parameters, showing that NVFP4 uses smaller groups and more precise block scales at a slightly higher storage cost.</p><p>Block size. Sharing a scale among fewer elements limits the number of values affected by an outlier within a block. PACT uses NVFP4's groups of 16 along the reduction dimension of each GEMM, allowing adjacent groups to use different scales.</p><p>Scale precision. E8M0 represents power-of-two scales, while E4M3 provides three mantissa bits within each exponent. NVFP4 therefore permits finer scale adjustment, which PACT accounts for when selecting weight block scales. NVFP4 activation storage is approximately 4.5/16 = 28% of BF16 before padding and auxiliary statistics.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Implementation Details</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.1 Precision and Saved State</head><p>Table <ref type="table">7</ref> separates the formats used for forward computation, retained state, and backward computation. All seven frozen projections in every decoder layer use NVFP4 operands. Nonlinear arithmetic and reductions use FP32, while attention, residuals, and adapter computation retain BF16 tensors. This precision allocation applies to the Q/V-only adapter configuration used in our main experiments.</p><p>The quantized pre-attention RMSNorm output is shared by the Q/K/V projections, the Q/V adapters, and RMSNorm backward. The MLP retains its quantized RMSNorm output and gate/up copies for the nonlinear backward kernels. The downprojection input can be released after forward because the frozen down projection needs only its weight and output gradient during backward. The quantized input to the frozen attention output projection can also be released after forward, although the BF16 attention output remains part of the attention backward state. These lifetimes explain the retained-state terms in Equation 12.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.2 Quantizer and Weight Preparation</head><p>Weight scales. For a frozen weight W 0 , PACT uses the FP32 tensor scale s W = max |W 0 |/(448• 6), with a positive floor for zero-valued inputs. Each row is partitioned into groups of 16 along the forward reduction dimension. The scale search in Section 3.3 evaluates nine factors: 1.5, 1.25, 1.0, 0.95, 0.90, 0.85, 0.80, 0.75, and 0.70. Each candidate scale is rounded to UE4M3 before measuring reconstruction error. The selected group scale remains fixed during subsequent column quantization and error compensation.</p><p>Calibration settings. GPTQ uses processing blocks of 128 columns, groups of 16 columns, and diagonal damping equal to 1% of the mean Hessian diagonal. Projections are processed in the order Q/K/V, attention output, gate/up, and down. Text calibration uses 128 sequences of length 512 sampled from the WikiText-2 training split with seed zero. The input Hessian is accumulated from reconstructed NVFP4 activations, so weight calibration uses the activation precision of the forward GEMMs. ScienceQA image-prompt calibration uses 128 training prompts containing images. Weight preparation is performed once and cached for subsequent fine-tuning runs.</p><p>Backward layout. PACT reconstructs the calibrated forward weight, transposes it, casts it to BF16, and applies round-to-nearest NVFP4 quantization along the new reduction dimension. The resulting representation W0,b has its own tensor and block scales. Both packed layouts are cached and reused throughout fine-tuning. Their reconstructed values may differ because their quantization groups follow different dimensions, so the base input-gradient GEMM approximates the backward pass of the forward weight representation.</p><p>Activation and gradient scales. The fused RM-SNorm and SiLU-multiply forward kernels use block scales without an additional tensor scale in the default configuration. Before an input-gradient</p><p>Component Forward computation State retained for backward Backward computation Frozen projections NVFP4 GEMMs with FP32 accumulation and BF16 output Cached forward and backward NVFP4 weight layouts NVFP4 input-gradient GEMMs RMSNorm BF16 input and FP32 normalization NVFP4 output and FP32 per-token normalization statistic FP32 reconstruction and reduction, BF16 gradient SiLU-multiply BF16 gate/up inputs and FP32 arithmetic Separate NVFP4 gate/up copies FP32 reconstruction and derivatives, BF16 gradients Attention and RoPE BF16 tensors Standard attention backward state Standard attention backward path LoRA branch BF16 GEMMs on reconstructed inputs Shared NVFP4 input and BF16 adapter parameters BF16 adapter gradients and input gradients Residuals BF16 addition As required by the surrounding operators BF16 gradient accumulation Embeddings and LM head Higher-precision path As required by the original operators Original operators and fused cross-entropy</p><p>Table 7: PACT's precision allocation, showing how native NVFP4 projections and compressed backward state coexist with higher-precision computation.</p><p>GEMM, the backward quantizer uses</p><formula xml:id="formula_20">s ∇Y = max |∇Y| 448 • 6 (<label>18</label></formula><formula xml:id="formula_21">)</formula><p>with a positive floor, followed by UE4M3 scales for groups of 16 values. The GEMM epilogue applies the product of the gradient and weight tensor scales. Keeping these scales on the device avoids a hostside scalar read during each GEMM. Tensor scaling adapts the quantizer to the gradient range, although sufficiently small values can still round to zero.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.3 Nonlinear Backward Computation</head><p>For RMSNorm, the saved FP32 statistic is</p><formula xml:id="formula_22">r x = 1 d d i=1 x 2 i + ϵ -1/2 . (<label>19</label></formula><formula xml:id="formula_23">)</formula><p>With frozen normalization weights γ, PACT reconstructs the normalized input from the saved output as x ≃ ȳ/γ and evaluates Equation 9. This removes the separate retained input tensor. For a zero normalization weight, the implementation sets the corresponding reconstructed coordinate to zero to avoid division by zero. The reconstruction is approximate because the retained output is quantized. For SiLU-multiply, let σ denote the sigmoid function. The backward kernel reconstructs ḡ and ū from their saved NVFP4 copies and evaluates</p><formula xml:id="formula_24">∇g ≃ ∇z ⊙ ū ⊙ σ(ḡ) ⊙ [1 + ḡ ⊙ (1 -σ(ḡ))], (<label>20</label></formula><formula xml:id="formula_25">) ∇u ≃ ∇z ⊙ ḡ ⊙ σ(ḡ).<label>(21)</label></formula><p>Reconstruction and derivative evaluation take place within the same kernel, which writes BF16 gradients. Subsequent input-gradient GEMMs quantize these gradients using the scaling scheme in Appendix B.2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.4 Operator Algorithms</head><p>Algorithms 1 and 2 summarize the nonlinear and LoRA linear operators. Quantized tensors include their scales. A nonlinear operator consumes BF16 inputs, performs arithmetic in FP32, and writes packed NVFP4 outputs. Its retained state is chosen for the backward expressions in Appendix B.3. The implementation pads token rows to multiples of 128 and stores scales in the layout required by the NVFP4 GEMM kernels. RMSNorm first computes the per-token statistic, then normalizes and quantizes its output. SiLU-multiply produces its quantized output and two retained input copies in one fused kernel. Nonlinear outputs are quantized before they are written to global memory, avoiding a separate higher-precision output buffer.</p><p>The adapter GEMMs contract with the rank-r factors first, as shown in Algorithm 2. This keeps intermediate tensors low-rank and gives adapter computation a cost proportional to bsr(d in + d out ) without materializing a dense adapter weight update. Frozen projections without adapters omit the adapter computations and do not retain their input solely for weight-gradient computation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Training and Evaluation Protocol</head><p>Compute budget. We estimate the total computational cost of this study at approximately 200 Algorithm 1 PACT nonlinear forward operations produce NVFP4 projection inputs while retaining compressed backward state. Quantize and store z ← Q(z) for the down projection 12:</p><p>Quantize and retain g ← Q(g) and ũ ← Q(u) for backward 13:</p><p>Release the BF16 gate/up outputs after their forward use 14:</p><p>return z 15: end procedure GPU hours on an RTX 5080, including calibration, hyperparameter search, training, evaluation, and profiling.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.1 Task Formulation and Prompts</head><p>We formulate fine-tuning as conditional generation and compute next-token cross-entropy only on the target tokens. Table <ref type="table" target="#tab_2">8</ref> summarizes the input and target structures. Classification uses short verbalized labels, while COPA and WinoGrande use candidate continuations. Generation tasks use an answer, reasoning solution, or summary as the target. Prompt and padding positions are masked out of the loss.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2 Classification and Multiple Choice</head><p>The main classification protocol uses rank-16 adapters on Q/V projections with adapter scaling equal to one. Fine-tuning uses AdamW and a constant learning rate selected from the sweep in Section 4.1. Only adapter parameters are updated. Dataset order and subsampling follow seeds 42, 43, and 44. We first average the scores for a learning rate across seeds, then select the best mean for each task and method. The Avg. column of Table <ref type="table" target="#tab_0">2</ref> weights the nine tasks equally, and zero-shot scores are reported before adaptation. For label-based tasks, evaluation selects the most likely candidate answer token. COPA and WinoGrande compare the mean log-probability of target tokens for each candidate continuation, with paired candidates kept together.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.3 Open-Ended Generation</head><p>Generation runs use 500 optimizer steps, up to 4,000 training examples, and 500 evaluation examples per seed. We select the learning rate with the highest mean score among rates with completed runs for all three seeds, using candidates 10 -4 and 5 × 10 -4 . Evaluation is greedy, with no sampling and one beam. SQuAD generates at most 50 tokens and is scored with normalized token F1. GSM8K generates at most 320 tokens and uses exact match of the extracted final number. SAMSum generates at most 80 tokens and uses ROUGE-L F1. Generation stops at the configured newline or end-ofsequence token.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.4 Vision-Language Adaptation</head><p>ScienceQA uses image-bearing training and validation examples and evaluates answer-letter accuracy on 1,000 examples. The image encoder and merger remain frozen, and adaptation changes only the decoder adapters. PACT uses micro-batch size 4 with four accumulation steps, while BF16 uses microbatch size 2 with eight accumulation steps, giving the same effective batch size of 16. Runs train for 500 steps. Text calibration is evaluated with learning rates 5 × 10 -5 , 10 -4 , and 5 × 10 -4 . The image-prompt calibration result averages three runs at 5 × 10 -4 . Calibration prompts come from the training split.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Comparison with Activation-Memory Reduction Methods</head><p>We compare PACT with decoder-layer checkpointing and HyC-LoRA <ref type="bibr" target="#b28">(Wang et al., 2025)</ref> to evaluate the memory savings and execution costs of recomputation and activation compression.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.1 Gradient Checkpointing</head><p>Table 9 compares Llama-1B configurations at batch size 4 and sequence length 1,024. Checkpointed BF16 LoRA uses less memory than PACT alone but takes substantially longer per step. Combining PACT with checkpointing reduces peak memory to 2.27 GB, using 28% less memory and running 1.95× faster than checkpointed BF16 LoRA. Activation compression and recomputation therefore provide complementary benefits. Checkpointing uses non-reentrant recomputation Llama-1B Step (ms) Peak (GB) BF16 LoRA 240 7.06 BF16 + checkpointing 310 3.14 PACT 125 3.72 PACT + checkpointing 159 2.27 Table 9: Training time and peak memory with decoderlayer checkpointing.</p><p>for each decoder layer. At sequence length 1,024, it increases the largest tested fitting batch from 10 to 78 for BF16 LoRA and from 26 to 88 for PACT. These capacity gains do not imply proportional throughput improvements.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.2 HyC-LoRA</head><p>We evaluate the released HyC-LoRA implementation on Llama-1B using the same RTX 5080, comparing each method with its own uncompressed reference at batch size 4 and sequence length 512. Two-bit HyC-LoRA reduces allocated memory by 37% but increases step time by 13% (Table <ref type="table" target="#tab_3">10</ref>). PACT reduces peak memory by 44% and step time by 45% relative to BF16 LoRA. These withinimplementation results show that PACT combines memory savings with faster execution by reusing quantized activations and accelerating frozen projections with native NVFP4 GEMMs. HyC-LoRA also enables larger workloads, including 8×512 and 4×1024, that exceed its uncompressed reference's memory capacity. Absolute values are not directly comparable across the two methods because their implementations and configurations differ. Table 11: Training-step time breakdown for Llama-1B.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E Training-Step Time Breakdown</head><p>The BF16 GEMM category includes decoder projections, adapters, and the output head. Profile totals differ from the uninstrumented measurements in Figure <ref type="figure">4</ref>, and category times need not sum exactly to the reported total.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: GPU memory composition during BF16 LoRA fine-tuning at batch size 4. Activations dominate memory at longer sequence lengths.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: PACT decoder data flow. Native NVFP4 projections accelerate computation, while NVFP4 storage reduces retained activations. Attention backward state remains in BF16.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: PACT LoRA linear-layer forward and backward paths, using NVFP4 for frozen base weights and BF16 for trainable adapter computation.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Llama-1B accuracy versus wall-clock training time. PACT has the lowest training time for the same number of training steps.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><figDesc>1: procedure RMSNORMFORWARD(X, γ, ϵ) 2:Read BF16 X and compute each token's inverse RMS rx in FP32 3: Compute Y ← γ ⊙ (r x X)</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Algorithm 2</head><label>2</label><figDesc>PACT LoRA linear forward and backward operations combine NVFP4 base GEMMs with BF16 adapter computation. Require: NVFP4 input X, cached NVFP4 weights W0 , W0,b , BF16 adapters A, B Forward 1: Y base ← X W⊤ 0 using an NVFP4 GEMM 2: Reconstruct X ← D( X) in BF16 for the adapter branch 3: Y ← Y base + ( XA ⊤ )B ⊤ using BF16 adapter GEMMs 4: Retain the shared NVFP4 input X for adapter gradients 5: return Y Backward, given BF16 ∇Y 6: Quantize ∇Y ← Q(∇Y) with tensor and block scales 7: ∇X base ← ∇Y W0,b using an NVFP4 GEMM 8: Reconstruct X ← D( X) in BF16 9: ∇X ← ∇X base + (∇YB)A 10: ∇B ← (∇Y) ⊤ ( XA ⊤ ) 11: ∇A ← (∇YB) ⊤ X 12: return ∇X, ∇A, ∇B</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 2 :</head><label>2</label><figDesc>Classification and multiple-choice accuracy across nine tasks. PACT retains most of the BF16 fine-tuning gains and exceeds TE in average accuracy on all three models.</figDesc><table><row><cell>Model</cell><cell>Method</cell><cell cols="6">SST-2 RTE BoolQ WSC WiC COPA WinoG. ARC-E ARC-C Avg.</cell></row><row><cell></cell><cell>Zero-shot</cell><cell>.589 .520</cell><cell>.584 .365 .500</cell><cell>.730</cell><cell>.575</cell><cell>.472</cell><cell>.313 .516</cell></row><row><cell></cell><cell cols="2">BF16 LoRA .946 .816</cell><cell>.811 .635 .705</cell><cell>.777</cell><cell>.645</cell><cell>.755</cell><cell>.475 .729</cell></row><row><cell>Llama-1B</cell><cell>QLoRA</cell><cell>.944 .786</cell><cell>.817 .635 .705</cell><cell>.767</cell><cell>.622</cell><cell>.728</cell><cell>.433 .715</cell></row><row><cell></cell><cell>TE</cell><cell>.932 .785</cell><cell>.802 .571 .657</cell><cell>.793</cell><cell>.602</cell><cell>.698</cell><cell>.372 .690</cell></row><row><cell></cell><cell>PACT</cell><cell>.940 .823</cell><cell>.790 .551 .665</cell><cell>.777</cell><cell>.612</cell><cell>.729</cell><cell>.444 .703</cell></row><row><cell></cell><cell>Zero-shot</cell><cell>.589 .473</cell><cell>.680 .413 .500</cell><cell>.780</cell><cell>.661</cell><cell>.803</cell><cell>.667 .618</cell></row><row><cell></cell><cell cols="2">BF16 LoRA .955 .889</cell><cell>.876 .625 .722</cell><cell>.870</cell><cell>.752</cell><cell>.866</cell><cell>.738 .810</cell></row><row><cell>Llama-3B</cell><cell>QLoRA</cell><cell>.955 .862</cell><cell>.875 .641 .714</cell><cell>.877</cell><cell>.736</cell><cell>.860</cell><cell>.712 .804</cell></row><row><cell></cell><cell>TE</cell><cell>.953 .866</cell><cell>.870 .615 .708</cell><cell>.867</cell><cell>.713</cell><cell>.844</cell><cell>.690 .792</cell></row><row><cell></cell><cell>PACT</cell><cell>.950 .866</cell><cell>.869 .638 .721</cell><cell>.870</cell><cell>.737</cell><cell>.846</cell><cell>.707 .801</cell></row><row><cell></cell><cell>Zero-shot</cell><cell>.573 .805</cell><cell>.717 .471 .558</cell><cell>.770</cell><cell>.598</cell><cell>.869</cell><cell>.707 .674</cell></row><row><cell></cell><cell cols="2">BF16 LoRA .945 .863</cell><cell>.841 .619 .724</cell><cell>.830</cell><cell>.660</cell><cell>.906</cell><cell>.816 .800</cell></row><row><cell>Qwen2.5-1.5B</cell><cell>QLoRA</cell><cell>.944 .842</cell><cell>.843 .625 .700</cell><cell>.813</cell><cell>.638</cell><cell>.904</cell><cell>.786 .788</cell></row><row><cell></cell><cell>TE</cell><cell>.935 .839</cell><cell>.825 .571 .714</cell><cell>.797</cell><cell>.634</cell><cell>.878</cell><cell>.781 .775</cell></row><row><cell></cell><cell>PACT</cell><cell>.941 .853</cell><cell>.837 .615 .703</cell><cell>.823</cell><cell>.625</cell><cell>.899</cell><cell>.782 .787</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 4</head><label>4</label><figDesc>Figure 4: Training-step time and peak memory at fixed batch size and sequence length. PACT lowers both costs and fits workloads that exceed the memory budget of other methods.</figDesc><table><row><cell>),</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 8 :</head><label>8</label><figDesc>Task input and target structures, showing how classification, generation, and vision-language adaptation share a target-token training objective.</figDesc><table><row><cell>Task</cell><cell>Input structure</cell><cell>Target</cell></row><row><cell>SST-2</cell><cell>Sentence followed by "It was"</cell><cell>terrible / great</cell></row><row><cell>RTE</cell><cell cols="2">Premise and a question asking whether the hypothesis is true Yes / No</cell></row><row><cell>BoolQ</cell><cell>Passage followed by the question</cell><cell>Yes / No</cell></row><row><cell>WSC</cell><cell>Text and a question about the pronoun's referent</cell><cell>Yes / No</cell></row><row><cell>WiC</cell><cell>Word, two sentences, and a question about shared meaning</cell><cell>Yes / No</cell></row><row><cell>COPA</cell><cell>Premise followed by "because" or "so"</cell><cell>Candidate continuation</cell></row><row><cell>WinoGrande</cell><cell>Sentence prefix before the blank</cell><cell>Option and sentence suffix</cell></row><row><cell cols="2">ARC-Easy / ARC-Challenge Question, labeled options, and "Answer:"</cell><cell>Answer letter</cell></row><row><cell>SQuAD</cell><cell>Title, context, question, and "Answer:"</cell><cell>Short answer</cell></row><row><cell>GSM8K</cell><cell>Question followed by "Answer:"</cell><cell>Solution and final number</cell></row><row><cell>SAMSum</cell><cell>Dialogue followed by "Summary:"</cell><cell>Dialogue summary</cell></row><row><cell>ScienceQA</cell><cell>Image, question, and labeled options</cell><cell>Answer letter</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 10 :</head><label>10</label><figDesc>HyC-LoRA allocated memory and step time. Shapes denote batch size × sequence length. The abbreviation n/a indicates unmeasured timing.</figDesc><table><row><cell>Shape</cell><cell>HyC-LoRA setting</cell><cell>MiB ms</cell></row><row><cell cols="2">4×512 Own baseline</cell><cell>9,706 194</cell></row><row><cell></cell><cell>2-bit compression</cell><cell>6,112 219</cell></row><row><cell></cell><cell>4-bit compression</cell><cell>6,341 n/a</cell></row><row><cell cols="2">8×512 Own baseline</cell><cell>OOM n/a</cell></row><row><cell></cell><cell>2-bit compression</cell><cell>9,627 425</cell></row><row><cell></cell><cell cols="2">4-bit compression 10,088 n/a</cell></row><row><cell cols="2">4×1024 Own baseline</cell><cell>OOM n/a</cell></row><row><cell></cell><cell cols="2">2-bit compression 10,140 490</cell></row><row><cell></cell><cell cols="2">4-bit compression 10,607 n/a</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 11 profiles</head><label>11</label><figDesc>Llama-1B at batch size 4 and sequence length 1,024. PACT shifts frozenprojection computation to NVFP4, substantially reducing GEMM time. Attention, higher-precision operations, and quantization overhead remain, limiting the whole-step speedup relative to individual NVFP4 GEMMs.</figDesc><table><row><cell>CUDA-time category (ms)</cell><cell cols="2">BF16 LoRA PACT</cell></row><row><cell>BF16 GEMMs</cell><cell>202.7</cell><cell>48.9</cell></row><row><cell>NVFP4 GEMMs</cell><cell>0</cell><cell>25.6</cell></row><row><cell>Quantization / fused kernels</cell><cell>0</cell><cell>17.1</cell></row><row><cell>Attention</cell><cell>12.9</cell><cell>12.7</cell></row><row><cell>Elementwise / other</cell><cell>21.5</cell><cell>21.8</cell></row><row><cell>Reported profile total</cell><cell>239.4</cell><cell>130.1</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqin</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuejing</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jialin</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenbin</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sibo</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Dang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shijie</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Humen</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingkun</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhaohai</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianqiang</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pengfei</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheren</forename><surname>Fu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2502.13923</idno>
+		<title level="m">Yiheng Xu, and 8 others. 2025. Qwen2.5-VL technical report</title>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Effi-cientQAT: Efficient quantization-aware training for large language models</title>
+		<author>
+			<persName><forename type="first">Mengzhao</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenqi</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiahao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaipeng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ping</forename><surname>Luo</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.acl-long.498</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 63rd Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Long Papers</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="10081" to="10100" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Isaac</forename><surname>Cowhey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oren</forename><surname>Etzioni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tushar</forename><surname>Khot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Sabharwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carissa</forename><surname>Schoenick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oyvind</forename><surname>Tafjord</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.05457</idno>
+		<title level="m">Think you have solved question answering? try ARC, the AI2 reasoning challenge</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<author>
+			<persName><forename type="first">Karl</forename><surname>Cobbe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vineet</forename><surname>Kosaraju</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Bavarian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heewoo</forename><surname>Jun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Plappert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jerry</forename><surname>Tworek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Hilton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Reiichiro</forename><surname>Nakano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Hesse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Schulman</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2110.14168</idno>
+		<title level="m">Training verifiers to solve math word problems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<author>
+			<persName><forename type="first">Deepseek-Ai</forename></persName>
+		</author>
+		<idno type="arXiv">arXiv:2412.19437</idno>
+		<title level="m">DeepSeek-V3 technical report</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">8-bit matrix multiplication for transformers at scale</title>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Dettmers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Younes</forename><surname>Belkada</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<idno type="DOI">10.52202/068431-2198</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<title level="s">LLM.int</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page" from="30318" to="30332" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">QLoRA: Efficient finetuning of quantized LLMs</title>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Dettmers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Artidoro</forename><surname>Pagnoni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ari</forename><surname>Holtzman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<idno type="DOI">10.52202/075280-0441</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="10088" to="10115" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">GPTQ: Accurate post-training quantization for generative pre-trained transformers</title>
+		<author>
+			<persName><forename type="first">Elias</forename><surname>Frantar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Torsten</forename><surname>Saleh Ashkboos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Hoefler</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Alistarh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">MobiZO: Enabling efficient LLM fine-tuning at the edge via inference engines</title>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Ziashahabi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Niu</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.emnlp-main.1022</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2025 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="20206" to="20223" />
+		</imprint>
+	</monogr>
+	<note>Salman Avestimehr, and Murali Annavaram</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Gholami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sehoon</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhen</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhewei</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><forename type="middle">W</forename><surname>Mahoney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kurt</forename><surname>Keutzer</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2103.13630</idno>
+		<title level="m">A survey of quantization methods for efficient neural network inference</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">SAMSum corpus: A humanannotated dialogue dataset for abstractive summarization</title>
+		<author>
+			<persName><forename type="first">Bogdan</forename><surname>Gliwa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iwona</forename><surname>Mochol</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maciej</forename><surname>Biesek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aleksander</forename><surname>Wawer</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D19-5409</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2nd Workshop on New Frontiers in Summarization</title>
+		<meeting>the 2nd Workshop on New Frontiers in Summarization</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="70" to="79" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<author>
+			<persName><forename type="first">Aaron</forename><surname>Grattafiori</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhimanyu</forename><surname>Dubey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Jauhri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinav</forename><surname>Pandey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhishek</forename><surname>Kadian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ahmad</forename><surname>Al-Dahle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aiesha</forename><surname>Letman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akhil</forename><surname>Mathur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alan</forename><surname>Schelten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Vaughan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amy</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Angela</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anirudh</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anthony</forename><surname>Hartshorn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aobo</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Archi</forename><surname>Mitra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Archie</forename><surname>Sravankumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Artem</forename><surname>Korenev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arthur</forename><surname>Hinsvark</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2407.21783</idno>
+		<title level="m">The Llama 3 herd of models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page">542</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelong</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Quantization and training of neural networks for efficient integer-arithmetic-only inference</title>
+		<author>
+			<persName><forename type="first">Benoit</forename><surname>Jacob</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Skirmantas</forename><surname>Kligys</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Menglong</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Howard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hartwig</forename><surname>Adam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dmitry</forename><surname>Kalenichenko</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="2704" to="2713" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">AWQ: Activation-aware weight quantization for ondevice LLM compression and acceleration</title>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaming</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haotian</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shang</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Ming</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Chen</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangxuan</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingyu</forename><surname>Dang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuang</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of Machine Learning and Systems (MLSys)</title>
+		<meeting>Machine Learning and Systems (MLSys)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="page" from="87" to="100" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">On-device training under 256KB memory</title>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ligeng</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Ming</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Chen</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuang</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+		<idno type="DOI">10.52202/068431-1667</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="22941" to="22954" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">LLM-QAT: Data-free quantization aware training for large language models</title>
+		<author>
+			<persName><forename type="first">Zechun</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Barlas</forename><surname>Oguz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Changsheng</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ernie</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pierre</forename><surname>Stock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yashar</forename><surname>Mehdad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yangyang</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raghuraman</forename><surname>Krishnamoorthi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vikas</forename><surname>Chandra</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2024.findings-acl.26</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2024</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="467" to="484" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Learn to explain: Multimodal reasoning via thought chains for science question answering</title>
+		<author>
+			<persName><forename type="first">Pan</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swaroop</forename><surname>Mishra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tony</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Qiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai-Wei</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song-Chun</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oyvind</forename><surname>Tafjord</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashwin</forename><surname>Kalyan</surname></persName>
+		</author>
+		<idno type="DOI">10.52202/068431-0182</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="2507" to="2521" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Mixed precision training</title>
+		<author>
+			<persName><forename type="first">Paulius</forename><surname>Micikevicius</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sharan</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonah</forename><surname>Alben</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gregory</forename><surname>Diamos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Erich</forename><surname>Elsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Garcia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boris</forename><surname>Ginsburg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Houston</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oleksii</forename><surname>Kuchaiev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ganesh</forename><surname>Venkatesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Wu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">Paulius</forename><surname>Micikevicius</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dusan</forename><surname>Stosic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neil</forename><surname>Burgess</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marius</forename><surname>Cornea</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pradeep</forename><surname>Dubey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Grisenthwaite</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sangwon</forename><surname>Ha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Heinecke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Judd</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Kamalu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Naveen</forename><surname>Mellempudi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stuart</forename><surname>Oberman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Shoeybi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Siu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Wu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2209.05433</idno>
+		<title level="m">FP8 formats for deep learning</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<author>
+			<persName><forename type="first">Markus</forename><surname>Nagel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marios</forename><surname>Fournarakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rana</forename><surname>Ali Amjad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelysei</forename><surname>Bondarenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mart</forename><surname>Van Baalen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tijmen</forename><surname>Blankevoort</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2106.08295</idno>
+		<title level="m">A white paper on neural network quantization</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<author>
+			<persName><surname>Nvidia</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2509.25149.NVIDIA.2026</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Pretraining large language models with NVFP4</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">SQuAD: 100,000+ questions for machine comprehension of text</title>
+		<author>
+			<persName><forename type="first">Pranav</forename><surname>Rajpurkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Konstantin</forename><surname>Lopyrev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Percy</forename><surname>Liang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D16-1264</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2016 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2016 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="2383" to="2392" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">Darvish</forename><surname>Bita</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ritchie</forename><surname>Rouhani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ankit</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mathew</forename><surname>More</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alireza</forename><surname>Hall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Summer</forename><surname>Khodamoradi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dhruv</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marius</forename><surname>Choudhary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Cornea</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kristof</forename><surname>Dellinger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dusan</forename><surname>Denolf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Venmugil</forename><surname>Stosic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maximilian</forename><surname>Elango</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Golub</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phil</forename><surname>Heinecke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dharmesh</forename><surname>James-Roxby</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Jani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Kolhe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ada</forename><surname>Langhammer</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Li</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2310.10537</idno>
+		<title level="m">Microscaling data formats for deep learning</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page">14</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">WinoGrande: An adversarial winograd schema challenge at scale. Communications of the</title>
+		<author>
+			<persName><forename type="first">Keisuke</forename><surname>Sakaguchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Le</forename><surname>Ronan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chandra</forename><surname>Bras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Bhagavatula</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Choi</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3474381</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<publisher>ACM</publisher>
+			<biblScope unit="volume">64</biblScope>
+			<biblScope unit="page" from="99" to="106" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Democratizing large language models via personalized parameterefficient fine-tuning</title>
+		<author>
+			<persName><forename type="first">Zhaoxuan</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingkai</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yijun</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheyuan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bing</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meng</forename><surname>Jiang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2024.emnlp-main.372</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2024 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="6476" to="6491" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">SuperGLUE: A stickier benchmark for general-purpose language understanding systems</title>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yada</forename><surname>Pruksachatkun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikita</forename><surname>Nangia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanpreet</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Michael</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Hill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Omer</forename><surname>Levy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><forename type="middle">R</forename><surname>Bowman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">GLUE: A multi-task benchmark and analysis platform for natural language understanding</title>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanpreet</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Michael</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Hill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Omer</forename><surname>Levy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><forename type="middle">R</forename><surname>Bowman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">HyC-LoRA: Memory efficient LoRA fine-tuning with hybrid activation compression</title>
+		<author>
+			<persName><forename type="first">Yujin</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shunan</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zongle</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yichen</forename><surname>You</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liu</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huazhong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongpan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongyang</forename><surname>Jia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of Machine Learning and Systems (MLSys)</title>
+		<meeting>Machine Learning and Systems (MLSys)</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">7</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">SmoothQuant: Accurate and efficient post-training quantization for large language models</title>
+		<author>
+			<persName><forename type="first">Guangxuan</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mickael</forename><surname>Seznec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julien</forename><surname>Demouth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="38087" to="38099" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<author>
+			<persName><forename type="first">Jiajun</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qun</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xin</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyuan</forename><surname>Ling</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2409.00088</idno>
+		<title level="m">On-device language models: A comprehensive review</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<author>
+			<persName><forename type="first">Mengwei</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongqi</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaozong</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shangguang</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2308.13894</idno>
+		<title level="m">FwdLLM: Efficient FedLLM using forward gradient</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">An</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baosong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beichen</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengyuan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dayiheng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haoran</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huan</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianhong</forename><surname>Tu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianwei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianxin</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaxi</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingren</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junyang</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Dang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2412.15115</idno>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+	<note>and 23 others. 2024. Qwen2.5 technical report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Pock-Engine: Sparse and efficient fine-tuning in a pocket</title>
+		<author>
+			<persName><forename type="first">Ligeng</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lanxiang</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Chen</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei-Ming</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuang</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3613424.3614307</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 56th Annual IEEE/ACM International Symposium on Microarchitecture (MICRO)</title>
+		<meeting>the 56th Annual IEEE/ACM International Symposium on Microarchitecture (MICRO)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

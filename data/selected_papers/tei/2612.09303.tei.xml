@@ -1,0 +1,2077 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Ask Twice, Search Once: Semantic Query Augmentation with a Weighted Retriever</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-12-09">9 Dec 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Mark</forename><surname>Athugodage</surname></persName>
+							<email>m.athugodage@yahoo.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">HSE University</orgName>
+								<address>
+									<settlement>Moscow</settlement>
+									<country key="RU">Russia</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Dmitry</forename><surname>Ilvovsky</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">HSE University</orgName>
+								<address>
+									<settlement>Moscow</settlement>
+									<country key="RU">Russia</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Ask Twice, Search Once: Semantic Query Augmentation with a Weighted Retriever</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-12-09">9 Dec 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">715FB2578005E33397F50CC97C84AD95</idno>
+					<idno type="arXiv">arXiv:2612.09303v2[cs.AI]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:59+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Information Retrieval</term>
+					<term>Efficient Methods for NLP</term>
+					<term>Frame Semantics</term>
+					<term>Semantic Augmentation</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Retrieval quality is often limited by the query itself: a single user query rarely matches the phrasing of relevant documents in the target collection. Multi-query augmentation methods address this by generating several rewrites, but they run a separate search for each rewrite. In this paper, we introduce SemaRAG, a technique that enriches queries with explicit semantic signals before retrieval. We explore two complementary augmentation strategies: frame identification, i.e., producing a structured semantic frame (an event type with its description and roles), and paraphrasing. The core of SemaRAG is a Weighted Retriever that performs a single, unified search over a pre-clustered index, combining the original query with its augmented counterpart without the latency of multiple retrieval passes. Evaluated on multiple benchmarks in English, Japanese, French, and Russian, SemaRAG outperforms the dense retriever baseline in most cases and achieves competitive results against DMQR-RAG, RAG-Fusion, HyDE, and Agentic RAG. Among the two strategies, paraphrasing offers the best trade-off between latency and retrieval quality. An ablation of adaptive fusion shows that an additional consistency term is redundant: it has no effect on ranking when the query and its augmentation are weighted equally and helps only when the query weight is suboptimal, leaving the query weight as the single parameter to tune. We further show that the Weighted Retriever can improve in quality under cluster pruning (i.e., probing only a fraction of the index) while substantially reducing search time. Our results demonstrate that principled semantic augmentation can be both efficient and robust across languages and domains.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.">Introduction</head><p>Retrieval systems are ubiquitous in modern AI applications, ranging from conventional search to Retrieval-Augmented Generation (RAG), which improves the factual accuracy of large language models (LLMs) <ref type="bibr" target="#b19">[20]</ref>, and memory systems that allow agents to recall previous interactions with users <ref type="bibr" target="#b44">[45,</ref><ref type="bibr" target="#b9">10]</ref>. However, most existing retrieval systems rely exclusively on the user's original query, which frequently underspecifies the actual information need or employs phrasing that misaligns with the document collection <ref type="bibr" target="#b50">[51,</ref><ref type="bibr" target="#b31">32]</ref>. Existing approaches (see section 2) mostly address post-retrieval processing: they run several separate retrievals and differ mainly in how they aggregate the results. Semantic nuances -implicit roles, causal relations, alternative phrasingsare lost, leading to suboptimal retrieval. Existing query enrichment methods (e.g., HyDE, Agentic RAG, simple paraphrasing) are powerful in ranking documents but either lack explicit semantic control, incur high latency <ref type="bibr" target="#b29">[30]</ref>, or fail to ensure sufficient diversity.</p><p>To address these limitations, we propose SemaRAG, a technique for explicit semantic augmentation before retrieval. We explore two complementary strategies: (i) frame semantics <ref type="bibr" target="#b17">[18]</ref> -generating structured frames with an LLM, and (ii) paraphrasing <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b73">73]</ref> -creating natural language query variants. Our motivation for using frame semantics is that frames provide an explicit, human-interpretable representation of events and participants, which can guide retrieval toward passages that match the underlying semantic structure of the query, rather than relying solely on surface lexical overlap. Moreover, practical application of frame semantics in contemporary NLP remains an open question <ref type="bibr" target="#b14">[15,</ref><ref type="bibr" target="#b48">49,</ref><ref type="bibr" target="#b45">46]</ref>, which we address here.</p><p>The core innovation is a Weighted Retriever -a novel retrieval method that takes embeddings of both the original and augmented queries and performs a single unified search to find relevant documents for both queries. Unlike RAG-Fusion <ref type="bibr" target="#b47">[48]</ref>, which issues multiple independent searches, our method searches only once. This makes the search itself faster and allows explicit control over the contribution of each query through weights.</p><p>The resulting pipeline consists of two steps: an LLM first generates a semantic augmentation of the user query, and the Weighted Retriever then searches for the original query and its augmentation simultaneously, without reranking. We compare SemaRAG with a standard dense retriever (Baseline), DMQR-RAG, RAG-Fusion, HyDE and Agentic RAG, using three embedding models ranging from 0.5B to 8B parameters.</p><p>In summary, we make the following contributions:</p><p>• A Weighted Retriever that combines the original and the augmented query in a single search, with explicit control over the contribution of each.</p><p>• An extensive evaluation on benchmarks in four languages (English, French, Russian and Japanese), showing that SemaRAG improves over the dense Baseline on most datasets and remains competitive with DMQR-RAG, RAG-Fusion, HyDE and Agentic RAG, while paraphrasing offers the best trade-off between efficiency and quality.</p><p>• Ablation studies of the Weighted Retriever's main parameters: the query weight, the adaptive-fusion term and the number of probed clusters.</p><p>The remainder of the paper is organised as follows. First, section 2 reviews related work on similar existing solutions. Then, section 3 describes semantic augmentation and the Weighted Retriever. Next, section 5 presents the datasets, embedding models and baselines, and section 6 reports and analyses the results. In subsection 7.1, we study how the proposed Weighted Retriever could be extended with adaptive fusion based on the distances from each candidate to the query and to its semantic augmentation. In the same section, we also study how different weights affect retrieval quality. In subsection 7.3, we study how cluster pruning affects retrieval quality and search time. Finally, section 8 addresses possible questions about the method and outlines directions for future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Related work</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1.">Fundamental limitations of retrieval and possible solutions</head><p>A research by Google DeepMind shows, both theoretically and empirically, that modern dense retrievers can retrieve only a limited span of document combinations, a limitation inherent to the single-vector embedding paradigm itself <ref type="bibr" target="#b69">[69]</ref>. The authors demonstrate that for a corpus of 325K documents, the number of possible top-20 combinations reaches 7.1 × 10 91 , which exceeds the estimated number of atoms in the observable universe. To study this effect, they introduce LIMIT, a dataset with a 50K-document corpus and 1,000 queries: although the queries are simple, all state-of-the-art models fail on them. The authors find that model performance depends crucially on the embedding dimensionality, and that fine-tuning on the target task does not resolve the problem, as results remain essentially unchanged. At the same time, they show that multi-vector retrievers such as GTE-ModernColBERT perform significantly better than single-vector models, and that cross-encoders yield a substantial further improvement, albeit at a considerably higher computational cost.</p><p>MUVERA <ref type="bibr" target="#b15">[16]</ref> addresses the high cost of multi-vector retrieval by mapping the multi-vector representations of queries and documents to Fixed Dimensional Encodings (FDEs), single vectors whose dot product approximates the Chamfer (MaxSim) similarity, so that candidates can be retrieved with standard MIPS and then reranked with the exact Chamfer similarity. This replaces the complex multi-stage pipelines of ColBERTv2 and PLAID with a single-vector search.</p><p>A recent survey <ref type="bibr" target="#b53">[54]</ref> further systematizes the weaknesses of dense retrievers. Compressing text into a single vector efficiently encodes high-frequency semantic concepts but discards low-frequency information, such as identifiers or rare technical terms, that the model treats as redundant, a phenomenon the authors term lexical collapse. The same mechanism explains poor domain transfer: a model trained on the statistical regularities of its training data projects unfamiliar terms into its learned geometric space and associates them with unrelated concepts, since it cannot construct the hyperplanes needed to separate relevant documents in the new domain, whereas sparse retrievers remain robust owing to exact term matching. Among the remedies, late-interaction architectures such as ColBERT <ref type="bibr" target="#b26">[27]</ref> and Poly-encoders <ref type="bibr" target="#b21">[22]</ref> offer higher representational fidelity but have historically been difficult to deploy, as they are incompatible with standard indexing systems and require specialized indices such as PLAID <ref type="bibr" target="#b51">[52]</ref>. Instruction-tuned embedders such as INSTRUCTOR <ref type="bibr" target="#b56">[57]</ref> and E5-Mistral <ref type="bibr" target="#b66">[66]</ref> take a different approach: rather than mapping a document to a static, context-independent point, they condition the representation on a natural-language task description. Other methods inject task-specific signals directly into the encoder. For example, TempRetriever embeds query and document timestamps into the dense representation space and substantially outperforms standard baselines on time-sensitive benchmarks such as ArchivalQA, while Temporal Span Masking (TSM) masks time-specific spans during training, forcing the encoder to learn temporal dependencies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2.">Retrieval with multiple vectors</head><p>Instead of relying on a single query representation, several methods exploit multiple vectors to better capture different aspects of information. DMQR-RAG <ref type="bibr" target="#b32">[33]</ref> generates several semantically different query rewrites using four fixed strategies (general rewriting, keyword extraction, pseudo-answer generation, and core content compression), adaptively selects a subset per query, and launches a separate retrieval for each. <ref type="bibr" target="#b47">[48]</ref> propose a similar idea: 4-5 paraphrased queries are generated and their retrieval results are merged via Reciprocal Rank Fusion -though the authors note that the paraphrases tend to be semantically similar, limiting diversity. Multi-Head RAG <ref type="bibr" target="#b0">[1]</ref> goes one level deeper: instead of a single final-layer embedding, it pulls separate vectors from each attention head in the last decoder block -treating every head as its own semantic subspace. The query is split the same way, and the final ranking is assembled by voting across subspaces.</p><p>[8] propose AMER, a retriever that autoregressively generates multiple query embeddings, each of which is then used for retrieval. In a synthetic setting, the authors construct input vectors with five target vectors per input, obtained via fixed linear or MLP transformations. The model is trained with the InfoNCE objective. Since the order of targets is irrelevant, predicted embeddings are matched to gold documents using the Hungarian algorithm. To mitigate exposure bias, researchers apply scheduled sampling: during training, the model is fed either the gold vector or its own previous prediction, with the proportion of predictions gradually increasing to 0.8. An ablation confirms that this strategy exceeds always conditioning on the model's own predictions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3.">Paraphrase-based retrieval</head><p>Agentic RAG <ref type="bibr" target="#b55">[56]</ref> extends standard RAG by embedding autonomous AI agents that reflect, plan, use tools, and collaborate. These agents dynamically manage retrieval strategies, iteratively refine context, and orchestrate complex workflows. The key idea is that the agent may paraphrase the original query whenever it judges the previous retrieval results to be unsatisfactory, thereby steering the search toward more relevant information. HyDE <ref type="bibr" target="#b18">[19]</ref> offers a complementary, single-step approach: an LLM generates a hypothetical answer document and uses its embedding for retrieval, effectively bridging the query-document lexical gap without multi-step interaction. <ref type="bibr" target="#b20">[21]</ref> reflects on how to make retrievaloriented paraphrasing more efficient.</p><p>For query rewriting, <ref type="bibr" target="#b65">[65]</ref> train an LLM to produce more effective rewrites and find that GRPO-based optimization yields clear gains, while SFT alone does not. MuISQA <ref type="bibr" target="#b33">[34]</ref> propose a multi-stage retrieval pipeline. Given a query, the model first generates a hypothetical document and then uses it to produce several intent-specific queries, each of which is used for retrieval independently. The retrieved chunks are pooled and aggregated with Reciprocal Rank Fusion (RRF). To assess the quality of query formulation, i.e., the model's ability to capture the diverse underlying intents of a query, the authors introduce a dedicated metric, vector entropy. Query decomposition is another direction reviewed by <ref type="bibr" target="#b53">[54]</ref>, who distinguish three families of approaches: (1) training models with reinforcement learning to generate useful sub-queries; (2) prompting off-the-shelf LLMs to produce query variants, as in RAG-Fusion; and</p><p>(3) reasoning-based retrieval, which interleaves reasoning steps with retrieval calls, as in Interleaving Retrieval. The authors also note that some systems use environmental feedback to optimize sub-query generation for downstream retrieval utility rather than for immediate semantic similarity to the original query. Some similar techniques include Rewrite-Retrieve-Read <ref type="bibr" target="#b36">[37]</ref>, Multi-Paraphrasing Enhanced RAG <ref type="bibr" target="#b28">[29]</ref>, Hypothesis-Conditioned Query Rewriting <ref type="bibr" target="#b6">[7]</ref>, etc.</p><p>Zendel et al. <ref type="bibr" target="#b71">[71]</ref> conduct a linguistic analysis of different query rewriting strategies and find that LLM-generated rewrites tend to exhibit surface-level diversity yet often fail to capture the actual intents behind user queries. In terms of retrieval, however, LLM-generated queries typically retrieve a more diverse set of documents than human-written ones, with lower variance in retrieval effectiveness.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4.">Frame Semantics and retrieval</head><p>Generative FrameNet <ref type="bibr" target="#b38">[39]</ref> uses LLMs to synthesise task-specific semantic frames and relations, improving re-call over both keyword and LLM-generated search terms; its evaluation on the Entailment Bank demonstrates gains in recall on encyclopedic knowledge. Following a similar intuition, FS-RAG <ref type="bibr" target="#b37">[38]</ref> stores facts under automatically generated frames, and queries evoke frames together with their relations, which improves recall for complex QA. FrameRTE <ref type="bibr" target="#b34">[35]</ref> adopts a "frame first, then extract" paradigm for zero-shot relation triplet extraction: it constructs Relation Semantic Frames from FrameNet, then applies a three-stage pipeline (frame evocation, frame-guided extraction, validation) with an LLM.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Weighted retriever</head><p>Scoring. SemaRAG employs a Weighted Retriever to efficiently process the semantic representation of a single query. Suppose that we have vectors Q (denotes query) and P, which is vector of semantically augmented query (paraphrase):</p><formula xml:id="formula_0">{Q, P} ⊂ R d , Q P<label>(1)</label></formula><p>Let C i be a vector for chunk i in our index. We define similarities among vectors Q, P, and C i as follows:</p><formula xml:id="formula_1">s Q (i) = cos(Q, C i ); s P (i) = cos(P, C i )<label>(2)</label></formula><p>Instead of issuing two independent searches and merging the results (like Multi-Query, etc.), the approach performs a single search by first selecting a union of relevant clusters (determined by both Q and P), thus expanding the search space. Then, each candidate document is scored using a weighted combination of its similarities to Q and P. The final score for each chunk is computed as follows:</p><formula xml:id="formula_2">score(i) = w Q s Q (i) + w P s P (i) (<label>3</label></formula><formula xml:id="formula_3">)</formula><p>Where w Q + w P = 1. Notable features:</p><p>• Low latency -unified search with a single pass per query.</p><p>• Controllable balance between the original query and its augmentation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Candidate selection.</head><p>Chunk embeddings are L2-normalized and partitioned into K cells by k-means <ref type="bibr" target="#b42">[43]</ref>; each cell is represented by its normalized centroid µ k . N n (x) denotes the n cells whose centroids are closest to x. Given the query Q and its augmentation P (both normalized), Weighted Retriever probes the union of their neighbourhoods,</p><formula xml:id="formula_4">J = N n p (Q) ∪ N n p (P), n p ≤ |J| ≤ 2n p ,<label>(4)</label></formula><p>and scores every chunk in these cells. Selection does not depend on the weights: they enter only the scoring step concluding with score(i) (Eq. 3). In main experiments we run n p = K so that all experiments (with Flat indexing) can be compared on similar ground. With n p = K, J covers the whole index and retrieval is exact search as Flat.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.">Grounding for Semantic Augmentation</head><p>For each user query q, the retriever operates on two vectors: the embedding of the original query, Q = φ(q), and the embedding of a semantic augmentation, P = φ(a), where a is a text produced by a large language model from q alone. We study two families of augmentation that differ in the kind of knowledge they make explicit. A semantic frame describes the situation evoked by the query: its participants, their roles, the actions they perform, and the setting in which they act. A paraphrase restates the information need in different words, without introducing a situational structure. Both are produced by the same model, under the same decoding settings (temperature = 0.7), and are consumed by the retriever in exactly the same way; any difference between them in retrieval quality is therefore attributable to the content of the augmentation rather than to the pipeline. We use zero-shot prompting with structured output, with no reasoning trace.</p><p>A key difference from RAG-Fusion, DMQR-RAG, and similar methods is that the LLM generates only a single semantic augmentation (either a frame or a paraphrase), which keeps the latency of the augmentation step low. In principle, the Weighted Retriever extends naturally to n vectors (e.g., three vectors: the original query, its frame, and its paraphrase); however, each additional vector requires an extra LLM generation and increases the cost of retrieval itself. Moreover, since the candidate region is the union of the clusters probed by each query vector, it grows up to linearly with n, as do the number of similarity computations and the memory required for scoring. In the limit, the union covers most of the index, and the search degenerates into an exhaustive scan, which defeats the purpose of cluster-based retrieval.</p><p>Overall, our approach is language-agnostic, as frames and paraphrases can be generated for multiple languages beyond the two considered in this study. Frames are generated directly in the language of the query and the corpus, and the method does not rely on any language-specific resource such as an annotated frame lexicon.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.">Frame Semantics</head><p>Most studies even in recent years refer to frame identification as non-LLM-generation process. RCIF generates embeddings for each frame label, description, lexical units and frame elements, then stores it in vector database and select the most relevant ones by similarity score -then LLM chooses the most relevant frame <ref type="bibr" target="#b16">[17]</ref>. Some earlier works try to finetune encoder-decoder models like T5 for frame classification task.</p><p>However, using LLM for frame identification becomes more frequent in recent years. <ref type="bibr" target="#b13">[14]</ref> provides a comprehensive evaluation of LLMs for frame identification: the study finds that JSON-based formats yield the best performance, and fine-tuned Qwen 2.5 surpasses the previous state of the art by a large margin. Another study finds that prompting LLMs with straightforward, lightweight templates achieves robust frame identification performance without any fine-tuning tailored to the task <ref type="bibr" target="#b10">[11]</ref>.</p><p>Following these findings, we generate frames with Qwen3.8-27B-FP8 in JSON format. Our setting, however, departs from classic frame identification in two respects. First, the frame is not selected from a fixed inventory: the model generates it following the FrameNet pattern, so the representation is not limited by the coverage of an existing lexicon. Second, a single frame is generated per query, namely the one that best describes the situation the query is about. Frames that any query trivially evokes, such as those of asking, answering or reasoning, are excluded, as are metaphorical frames, since neither characterises the situation the user is looking for.</p><p>We considered two kinds of frame representation. An abstract frame contains only the frame name and a description of situation with no names -it works as a definition of the situation. A filled frame is generated with a description where names and numbers from the original query are mentioned. It also adds the roles with the concrete participants mentioned in the query and keywords for the situation. In general, we define the difference between abstract and filled frames such as that the last one describes the specific situation of the query rather than its general type. The filled frame performed better empirically, and we use it in all reported experiments. A filled frame consists of the following elements:</p><p>• Name of the frame;</p><p>• Description: a definition of the frame and of the actions associated with each role, covering the participants, actions, goal and context of the situation (at least three sentences);</p><p>• Roles: abstract roles aligned with the real participants of the query;</p><p>• Keywords: words associated with the frame, mainly those represented in the original query. In FrameNetstyle resources, the words that evoke a frame are represented as lexical units and frame elements, i.e. lemmas paired with a part of speech. For practical reasons we replace lexical units with keywords, which serve as a lightweight proxy for them <ref type="bibr" target="#b42">[43,</ref><ref type="bibr" target="#b68">68]</ref>: keywords are neither lemmatised nor tagged with a part of speech.</p><p>In our experiments, we tried with different strategies of using these items: applying full structure ("full"), using only description and roles ("desc+roles"), searching only with description field ("desc").</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.">Paraphrase</head><p>The paraphrase serves as a control augmentation. It provides a second, differently worded view of the query but introduces no situational structure. Comparing the two augmentations therefore separates the contribution of the frame structure from the effect of merely adding a reformulation of the query as a second vector. We use an expanded paraphrase rather than a minimal, meaning-preserving reformulation. The paraphrase must preserve the intent of the query while using synonyms, alternative phrasings and additional contextual detail, and it must be approximately 50% longer than the original query. A minimal reformulation would be several times shorter than a frame description, so a comparison between the two would be confounded by text length; the expansion brings both augmentations to a comparable length, so that the comparison bears on the type of content rather than on its amount.</p><p>The paraphrase is also required to be lexically distinct from the query, with at least 30% (ideally about half) of the tokens replaced. A paraphrase that largely reuses the wording of the query would be embedded close to it (P ≈ Q), and the second vector would add little information. Both the length and the lexical-distance requirements are given to the model as constraints and are not verified after generation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.">Experiment setup</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1.">Datasets</head><p>A detailed illustration of all datasets used in these experiments is provided in Table <ref type="table" target="#tab_0">1</ref>. One of the most notable benchmarks is BEIR <ref type="bibr" target="#b62">[62]</ref>, a heterogeneous benchmark for zero-shot evaluation of information retrieval models. For Japanese, we used a translated version of BEIR that includes only the following BEIR datasets <ref type="bibr" target="#b25">[26]</ref>: NFCorpus <ref type="bibr" target="#b3">[4]</ref>, TREC-COVID <ref type="bibr" target="#b49">[50]</ref>, and SCIDOCS <ref type="bibr" target="#b11">[12]</ref>. We also use two "authentic" Japanese datasets: JQaRA <ref type="bibr" target="#b58">[59]</ref> and JaCWIR <ref type="bibr" target="#b57">[58]</ref>. MIRAGE <ref type="bibr" target="#b61">[61]</ref> is a benchmark designed to evaluate retrieval performance across different languages, including English (887 queries), French (443), and Russian (1,350 queries). ClaimRAG-Law <ref type="bibr" target="#b12">[13]</ref> is a legal information retrieval benchmark focused on matching legal claims with relevant statutory laws or regulations; it includes datasets in English and French.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.">Algorithms</head><p>As the Baseline, we use exhaustive Flat indexing (Flat), which performs exact search and is therefore a strong competitor for the Weighted Retriever. Because the Weighted Retriever is clustering-based (it identifies the clusters most relevant to the query (Q) and its augmented version (F)), IVF might seem the natural baseline, since it is methodologically closest to our approach. IVF is an approximate nearestneighbor method that partitions the vector space into Voronoi cells via k-means and, at query time, scans only the n probe closest cells, drastically reducing the number of comparisons relative to Flat, which is exact but costs O(N) per query. It also differs from graph-based approaches such as HNSW, which navigate a hierarchical proximity graph <ref type="bibr" target="#b24">[25,</ref><ref type="bibr" target="#b40">41]</ref>. Nevertheless, we deliberately compare against Flat rather than IVF: competing with exact search shows the full strength of our method. For RAG-Fusion, DMQR-RAG, HyDE, and Agentic RAG we utilized FAISS Flat (default) indexing. We reproduce RAG-Fusion and DMQR-RAG as described in reference papers: DMQR-RAG does not imply which indexing strategy they use, RAG-Fusion also does not give a strict response to this question. HyDE and Agentic RAG does not have a single canonical paper for reference: different papers implement these algorithm on various indexing strategies. Weighted Retriever and the Baseline encode raw text, whereas DMQR-RAG and RAG-Fusion use the encoders' recommended input prefixes.</p><p>HyDE generates a single hypothetical answer passage via one LLM call and searches the index with the embedding of that passage alone, rather than the original query; if generation fails, retrieval falls back to the query itself. Agentic RAG performs up to two sequential retrieval steps, with the agent choosing even the initial query: at each step it is shown truncated previews (500 characters) of the top-5 documents retrieved so far and either stops or issues one follow-up query, each step retrieving the top-20 passages into a shared pool capped at 50 candidates, which is then re-ranked by similarity to the original query rather than to the follow-up queries. We implement DMQR-RAG with 4 rewrites. These methods are prompt-sensitive, and we report results obtained with the prompt variants that performed best in preliminary tuning.</p><p>We also compare our method with naive concatenation into a single prompt for further retrieval: query+frame (framecomb), query+paraphrase (paracomb). In case of framecomb, frame refers to desc+roles structure as it was empirically shown as the best among frame formats.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.">Evaluation strategy</head><p>We report six complementary retrieval metrics, each capturing a different aspect of ranking quality in RAG.</p><p>MRR computes the mean reciprocal rank of the first relevant passage and is particularly informative for single-answer RAG tasks where the position of the first correct source dominates user experience <ref type="bibr" target="#b63">[63,</ref><ref type="bibr" target="#b43">44]</ref>; it should be read as the expected inverse position of the earliest correct evidence, and it becomes uninformative for multi-hop RAG because it ignores all remaining relevant passages <ref type="bibr" target="#b19">[20]</ref>. Retrieval Accuracy@k should be read as a query-level hit rate, i.e., the proportion of queries for which at least one relevant passage is retrieved within the top-k, and it does not reflect ranking depth or graded relevance <ref type="bibr" target="#b62">[62,</ref><ref type="bibr" target="#b41">42]</ref>. MAP averages precision at relevant ranks across queries, providing a recallsensitive summary of ranking quality under binary relevance assumptions, and is one of the crucial metrics for multi-hop RAG <ref type="bibr" target="#b41">[42,</ref><ref type="bibr" target="#b19">20]</ref>. nDCG@k is normalized discounted cumulative gain at k, which supports graded relevance and position discounting, and is especially suitable for RAG because retrieved chunks often differ in utility and their order affects generation <ref type="bibr" target="#b22">[23]</ref>. Precision@k measures the fraction of retrieved top-k passages that are relevant, reflecting context purity, but its absolute values are typically low because the maximum achievable precision is bounded by the ratio of relevant passages to k and because sparse relevance judgments in benchmarks such as BEIR treat unjudged documents as non-relevant <ref type="bibr" target="#b62">[62,</ref><ref type="bibr" target="#b41">42]</ref>. It should therefore be interpreted relative to the random baseline and to other systems rather than to 1.0, and it does not account for the order within the top-k <ref type="bibr" target="#b19">[20]</ref>. Recall@k measures the fraction of all relevant passages retrieved within the top-k and is critical in RAG because missing evidence cannot be reliably recovered during generation <ref type="bibr" target="#b30">[31,</ref><ref type="bibr" target="#b19">20]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Implementation and variance.</head><p>All experiments we conducted on two seeds (42, 101) minimizing the possibility of randomness, results showing mean score between two seeds.</p><p>All six metrics are computed by one dataset-agnostic implementation: nDCG@k, Recall@k, MAP and P@k via pytrec_eval, the library underlying BEIR's own evaluator, and MRR@k/Accuracy@k via a custom per-query implementation that reproduces BEIR's EvaluateRetrieval exactly <ref type="bibr" target="#b62">[62]</ref>. Every benchmark is first converted into the same (corpus, queries, qrels) schema BEIR uses, and whenever the official beir package is available its aggregate evaluator is run on the same output and crosschecked against our per-query numbers (tolerance 10 -5 ); discrepancies are logged, not hidden. We report two distinct kinds of variance: query-level bootstrap confidence intervals (2000 resamples) within a run, and mean/std/t-CI across random seeds, since both corpus clustering and LLM sampling are stochastic -the former bounds sampling noise from a finite query set, the latter bounds the pipeline's own non-determinism.</p><p>Cross-dataset comparability. Identical code does not imply identical scope, and this matters for reading our tables. BEIR, JBEIR and JaCWIR score open, full-corpus retrieval, where negatives are effectively the whole collection; JQaRA restricts the corpus to the union of candidate pools across all queries in a split rather than the full Wikipedia collection; MIRAGE and ClaimRAG-Law use closed pools (the judged MIRACL pool, and 39/87 statute fragments respectively) with no unjudged negatives outside the pool at all, which mechanically inflates precision/recall/nDCG relative to opencorpus settings. Relevance scale and provenance also vary: JQaRA keeps graded labels (nDCG there is not on the binary scale used elsewhere), JBEIR is binary unless matching graded English qrels are available. All comparisons in this work are therefore made within a fixed (dataset, embedding model) pair; raw metric values are never aggregated across benchmarks of different scope or relevance type.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4.">Experimental settings</head><p>All experiments share the same retrieval and generation settings. We chunk documents with each embedding model's tokenizer (512 tokens, 64-token overlap) and generate paraphrases with Qwen3.8-27B-FP8 <ref type="bibr" target="#b46">[47]</ref> at temperature 0.7. The only parameters varied across experiments are those specific to SemaRAG; unless stated otherwise, all tables and figures use a query weight of 0.5. We evaluate our method with three embedding models: bge-m3 <ref type="bibr" target="#b8">[9]</ref>, multilingual-e5-large <ref type="bibr" target="#b67">[67]</ref>, and Qwen3-Embedding-8B <ref type="bibr" target="#b72">[72]</ref>. All indexing was conducted in fp32 on an NVIDIA V100 32 GB; for Qwen3-Embedding-8B on large datasets Touché2020 and HotpotQA, we used bfloat16 on an A100 80 GB. We did not use fp32 for these datasets because such embeddings took up a lot of disk space and consumed a considerable amount of GPU memory during indexing.</p><p>All experiments were run with two random seeds (42 and 101) to account for sampling variability; we report the mean across seeds.</p><p>For frames, we use one-shot prompting with an example of an ideal frame structure, validated by an expert in Frame Semantics. For paraphrases, we use zero-shot prompting. The English prompts were written by the authors; for the other languages, the authors either wrote the prompts themselves or used AI tools. For each language, we adapted the prompts empirically in preliminary experiments, so they are not fully semantically equivalent across languages. We use neither Chain-of-Thought prompting nor any other reasoning strategy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Choice of LLM.</head><p>All methods use a single LLM. We chose the Qwen family as it is currently the most widely adopted open-weight LLM family <ref type="bibr" target="#b27">[28]</ref>. We do not vary the LLM for two reasons: • Controlled comparison. Our goal is to compare retrieval strategies rather than LLMs. All methods, including ours, share the same LLM for every generative step, so that observed differences can be attributed to the method itself rather than to the generator.</p><p>• Low model sensitivity of the generative steps.</p><p>Neither paraphrase nor frame generation requires frontier-level capabilities. For paraphrasing, query reformulation has been shown to work with 7-8B LLMs <ref type="bibr" target="#b32">[33]</ref> and even with a 770M-parameter T5 rewriter <ref type="bibr" target="#b36">[37]</ref>; paraphrasers distilled from an LLM into models about 1000 times smaller lose only about 4% in human evaluation <ref type="bibr" target="#b23">[24]</ref>; and LLM-generated paraphrases are rated by humans as comparable in quality to human-written text <ref type="bibr" target="#b64">[64]</ref>. Frame generation is closely related to zero-shot structured information extraction, where recent small open-weight models (e.g., 4B parameters) match or surpass commercial LLMs <ref type="bibr" target="#b4">[5]</ref>, and LLMs have been shown to identify semantic frames effectively without task-specific supervision <ref type="bibr" target="#b10">[11]</ref>. Since these results were obtained with models considerably smaller than Qwen3.8-27B, we expect the relative ranking of methods to be largely insensitive to the choice of a comparably sized openweight LLM. A systematic cross-model study is left to future work. Upon comparing Frame-based approach and Paraphrasebased, we observe that the second one shows better results on several evaluation metrics. Across different Frame-based approaches, we see that desc+roles (using description with roles as the second query) works slightly better. Frame vector representations usually deviate significantly from other embeddings, introducing noise into retrieval. However, this divergence allows for the retrieval of documents further from the query. This behavior stands in stark contrast to paraphrase embeddings, which is tightly clustered around the query and documents.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.">Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Detailed</head><p>Across the datasets we see the following picture. We see that SemaRAG shows up powerful on NFCorpus and its Japanese counterpart. This is because NFCorpus's indexed corpus contains scientific documents from Pubmed, while original queries are often a titles like "Phosphate is a vascular toxin". Paraphrasing helps to find more semantically relevant documents. In DMQR-RAG and RAG-Fusion each reformulation falls into its own sub-aspect, RRF only lifts documents that appear in several lists at once and ignores score magnitudes. Documents that are good for the topic overall but stand out in only one list are downranked/dropped. On SCIDOCS SemaRAG outperforms Baseline for the very same reason: the original query is just a title while semantic augmentation unveils the meaning properly. A similar behavior is visible on JBEIR-SciFact. 300 SciFact queries are scientific claims, formulated by experts based on paper citations, while the indexing corpus includes 5.2 thousand abstracts, which either agree or disagree with the claims. Claims and abstracts are written in different styles: claim is short generalization, while abstract mention methods, experiments and its results. Thus, semantic augmentation helps to find a more relevant documents. Interestingly, DMQR-RAG and RAG-Fusion show worse results than our method.</p><p>Our method also wins on TREC-COVID and its Japanese counterpart. Its original queries are very simple, more like key tags (example: "coronavirus origin"); its corpus has many relevant documents, which make it simple to find document "on relevant topic", but pretty hard -to rank documents correctly (and SemaRAG excel in this -as MRR shows).</p><p>On JQaRA SemaRAG completely surpasses Baseline. It consists of queries taken from Japanese quiz JAQKET, passages -from Japanese Wikipedia. The authors designed the dataset for re-ranking: for each query, there are 100 candidate passages retrieved by BM25, with about 10 positive ones on average. A positive passage is one that contains the answer. It turned out that there are dozens of documents "on the same topic" for each query, and semantic similarity to the question hardly distinguishes the correct passages from the incorrect ones. In our case it means that paraphrase augmentation helps to find more relevant documents. We did not compare against HyDE, Agentic RAG, DMQR-RAG and RAG-Fusion due to technical reasons.</p><p>On HotpotQA SemaRAG gets generally worse than DMQR-RAG, RAG-Fusion, HyDE, and Agentic RAG with minor exceptions. This behaviour may be explained by the multi-hop nature of the benchmark: each question requires two supporting passages that are often far apart in meaning. SemaRAG merges the query and its augmentation into a single search, which tends to land between the two hops and retrieve neither of them well. RAG-Fusion, DMQR-RAG, and Agentic RAG instead run several separate searches and combine their results, so different searches can reach different hops. This suggests that SemaRAG is better suited for queries with a single information need, while multi-hop questions benefit from decomposing the query into several searches.</p><p>On Touché-2020 and FiQA the results are mixed: the best-performing method depends on the embedder, although SemaRAG remains competitive. Our method generally surpasses Baseline and Agentic RAG on Touché-2020, but cannot match DMQR-RAG and RAG-Fusion. Interestingly, this datasets is one of very few cases where Frame-based approach is systematically better than Paraphrase-based: a possible explanation could be that this corpus comprises not just documents to be retrieved, but arguments -frames are stylistically are closer to this format. SemaRAG wins against Baseline (except for MRR, nDCG and MAP on bge-m3) on FiQA, but shows no confidence against DMQR-RAG and RAG-Fusion.</p><p>On Quora, we report results for bge-m3 and multilingual-e5-large only. Here SemaRAG falls behind Baseline and all query-rewriting methods by a clear margin. Since this pattern is consistent across both embedders, we did not extend the experiment to Qwen3-Embedding-8B. Interestingly, SemaRAG still comes out ahead of RAG-Fusion on this dataset. We attribute this to the nature of the task. Quora is a duplicatequestion retrieval benchmark: both queries and documents are short questions, and a relevant document is a rephrasing of the query itself. Duplicates often differ from merely related questions only in small details, which semantic augmentation tends to abstract away; descriptions and frames additionally move the query away from the interrogative form shared by all documents in the corpus. As a result, the augmented representation drifts towards topically related but non-duplicate questions. At the same time, dense encoders already perform close to the ceiling on this task, leaving little room for improvement through query reformulation. SemaRAG nevertheless outperforms RAG-Fusion, which we explain by the fact that SemaRAG retains the original query with a fixed weight, whereas RAG-Fusion fuses several related but distinct queries with equal weight.</p><p>SemaRAG trails both the Baseline and RAG-Fusion on JaCWIR for the similar reason as on Quora. The corpus consists of 513 thousand Japanese web pages, each represented only by its title and description, without the page content, and each query has exactly one relevant document. With a single relevant document, Recall@10 reduces to whether this document is retrieved at all, so a small shift in the query representation turns into a complete miss rather than a partial loss. We attribute the weaker performance of SemaRAG to two properties of the dataset. First, documents are short snippets whose relevance hinges on a few specific terms, such as the name of a product, service, or place; semantic augmentation abstracts the query away from these terms and moves its representation towards the topic in general. Second, the corpus contains many pages on the same topic, so retrieving a topically related page is not sufficient: the system has to single out one particular page among many similar ones. While this topical shift is beneficial on SCIDOCS, where relevance is defined at the level of the research topic, it is harmful here. RAG-Fusion, in contrast, issues several independent searches, including one with the original query, which both preserves exact term matching and gives the single relevant document several chances to be retrieved.</p><p>On the ClaimRAG-LAW datasets, SemaRAG also underperforms the dense baseline and the query-rewriting methods, with a few exceptions on the French subset. Both datasets are very small. The English subset (GDPR) contains 149 queries and only 39 unique reference passages, and the French subset (CIVIL) contains 168 queries and 87 passages. Each reference passage is a legal article or an excerpt of one. Since the released data provide only the reference passages and not the full texts of the regulations, our retrieval corpus consists exclusively of these passages, and a single passage is relevant to several queries. As a consequence, the task is closer to selecting the right article out of a few dozen candidates than to retrieval from a full legal corpus: a random ranking already achieves a Recall@10 of about 0.26 on GDPR and 0.11 on CIVIL. Moreover, the queries are unevenly distributed across passages: a single article accounts for 31 of the 149 GDPR queries and another for 37 of the 168 CIVIL queries, so a few articles strongly influence the aggregate scores. Our results are therefore not directly comparable to those reported by the dataset authors, who retrieve from the full text of each regulation.</p><p>The question-answer pairs were generated automatically with GPT-4 from the source regulations and then validated by a legal expert. The resulting queries closely follow the wording of their reference passages, which favours lexical matching; consistent with this, the dataset authors report that BM25 holds advantage over a dense retriever on this benchmark. Under such conditions, any reformulation of the query, including semantic augmentation, risks moving it away from the exact legal terminology that identifies the relevant article. The reference answers are also imperfect: 36 of the 149 GDPR answers and 18 of the 168 CIVIL answers are labelled as only partially correct. While this does not affect retrieval evaluation directly, it raises concerns about the overall annotation quality. These results may suggest that SemaRAG is not well suited to legal retrieval; however, given the small size of the benchmark, the concentration of queries on a few passages, and the limitations of the annotation, we refrain from drawing strong conclusions. We nevertheless acknowledge the contribution of the ClaimRAG-LAW authors, as it is the only multilingual legal RAG benchmark that covers non-English statutory law. Other legal RAG benchmarks exist, such as Legal RAG Bench <ref type="bibr" target="#b5">[6]</ref>; however, in our experiments we found their annotations even less reliable (see Appendix E for our results with bge-m3). On that benchmark SemaRAG yields better results than the Baseline and HyDE in MRR and Accuracy, but the Recall values are inconsistent with these metrics.</p><p>SemaRAG partially wins against Baseline on MIRAGE datasets, but seems weak against other methods. In our setup, the corpus for each language consists of the passages judged in MIRACL, so each query is effectively matched against its own pool of about ten candidates retrieved for it by strong first-stage systems. In 63-77% of the queries, depending on the language, this pool contains a non-relevant passage from the same Wikipedia article as a relevant one, so the task reduces to identifying the specific paragraph that contains the answer rather than the right topic. Semantic augmentation, which moves the query towards its general meaning, offers little help in this setting, whereas methods that draw on the parametric knowledge of the LLM, such as HyDE and Agen-tic RAG, can directly target the passage that states the answer to a factoid question. We represent Figure <ref type="figure" target="#fig_1">2</ref>, which summarizes all experiments. <ref type="foot" target="#foot_0">1</ref> It worth noticing that though in total it seems like SemaRAG falls behind other method in many cases, this effect is gained since we compare our method against numerous competitors. When analyzing failures, we see that there is no specific method which outperforms on all other methods in at least half of SemaRAG failures. Usually, a single method is good in a specific set of cases.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1.">Latency</head><p>We analyzed the latency of our method against Baseline, RAG-Fusion, DMQR-RAG, HyDE, and Agentic RAG. In all experiments, the LLM and the embedding model were deployed on a single NVIDIA H100 80GB PCIe GPU, while RAG pipelines were executed on separate CPU nodes (at most 15 concurrent processes) that queried the GPU server whenever embeddings or LLM inference were required. This setup gave us flexibility in running experiments in parallel; however, we cannot rule out that the GPU server was occasionally overloaded, which may have affected the absolute latency values. Latency measurements exclude the HotpotQA evaluations.  Table <ref type="table" target="#tab_1">2</ref> shows retrieval latency across different methods. Paraphrase-based approach works faster than any Frame-based method, which is obvious since generating a frame requires obtaining a JSON structure (with 4 fields), while for paraphrase we need just one field. We see that Paraphrase-based SemaRAG works faster than DMQR-RAG, RAG-Fusion and, in some cases, Agentic RAG and HyDE, depending on the embeddings behavior.</p><p>Baseline remains much more faster in average, though it depends on the size of corpora from which we retrieve. On small datasets, like NFCorpus, SemaRAG-Paraphrase (1.3seconds) is even faster than Baseline (1.7), whereas Frame-based approaches remain around 3 -4 seconds, HyDE -2.9, Agentic RAG -17. <ref type="bibr" target="#b22">23</ref>.</p><p>In subsection 7.3, we provide study on reducing search latency of SemaRAG with cluster pruning. Future work may lay in the vector of speeding up SemaRAG even more: for example, by reusing the KV cache for retrieval <ref type="bibr" target="#b70">[70,</ref><ref type="bibr" target="#b35">36]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.">Ablation studies</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.1.">Fusion behavior</head><p>A natural extension of the weighted score is to modulate it with a consistency term that rewards candidates lying close to both query vectors:</p><formula xml:id="formula_5">γ i = exp ⎛ ⎜ ⎜ ⎜ ⎜ ⎝ - ∥C i -Q∥ 2 2 + ∥C i -P∥ 2 2 2∥Q -P∥ 2 2 ⎞ ⎟ ⎟ ⎟ ⎟ ⎠ (<label>5</label></formula><formula xml:id="formula_6">)</formula><formula xml:id="formula_7">score ada (i) = score(i) • (α + (1 -α)γ i ) (<label>6</label></formula><formula xml:id="formula_8">)</formula><p>We study what effect α has on Weighted Retriever. Our research reveals that it remains completely stable with any α when w Q = 0.5. For w Q 0.5, it varies with α. This is because the adaptive fusion score combines a weighted similarity to the query (s Q ) and to the paraphrase (s P ) with a consistency term γ that rewards candidates lying close to both. When the two weights are equal (w Q = w P = 0.5), it turns out that γ i is driven entirely by the same weighted similarity Figure 6: Search time of the Weighted Retriever per query and variant as a function of the number of probed clusters n p (log scale; query encoding and LLM calls excluded). Hue encodes the embedding model and line style the dataset; lightness encodes the speed-up of each step over the next larger n p . The legend gives the overall speed-up at n p = 5 over n p = 50% K, where the clusters selected for the two query vectors already cover (almost) the whole index. The grid points were run on different CPU nodes, so absolute times are approximate.</p><p>that already determines the base score -it carries no independent information and never changes the ranking. Since the retrieval metrics depend only on the resulting ranking, not on the raw score values, α has no effect in the balanced case.</p><p>This symmetry breaks once the weights are unequal (e.g., w Q = 0.7). The base score is now skewed toward whichever vector (query or paraphrase) carries more weight, while the consistency term γ still treats both vectors symmetricallyit rewards candidates that are close to both, regardless of how the weights are split. The two signals can therefore disagree on how to rank candidates, which is why α starts to matter at all once w Q w P . However, as shown in Figure <ref type="figure" target="#fig_4">4a</ref>, α = 0 helps only for poorly chosen weights (w Q &lt; 0.5 or w Q = 1), whereas for w Q ∈ [0.5, 0.7] the best results are reached at α = 1. The consistency term thus merely compensates for a suboptimal w Q , so we omit it and keep w Q as the only adjustable parameter.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2.">Different weights</head><p>Generally, retrieval remains relatively good at w Q ∈ [0.5, 0.7], with w Q &gt; 0.7 showing degradation, and w Q &lt; 0.5 severely degrading quality. We see empirically that w Q higher than 0.5 shows slightly better results on small datasets (like NFCORPUS) -still, in this research we focus on w Q = 0.5 to show the strength of equal combination of query and semantic augmentation. On larger corpora, as seen on Figures <ref type="figure" target="#fig_4">4a</ref> and <ref type="figure" target="#fig_4">4b</ref>, higher w Q &gt; 0.5 does not always means better results.</p><p>Figure <ref type="figure" target="#fig_6">7</ref> shows ablation experiments on problematic for SemaRAG Quora dataset with single embeddingsmultilingual-e5-large. We see that w Q = 0.65 and w Q = 0.75 settings yield higher results (MRR@10) with α = 0, with margin becoming larger with the increasing α. On the other hand, w Q = 0.25 and w Q = 0.35 settings yield lower results in all conditions, and increasing α only make things worse.</p><p>Figure <ref type="figure">8</ref>: Gain in Recall@10 of SemaRAG over the Baseline against the semantic similarity between the augmented and the original query, for the paraphrase, desc+roles and full variants (bge-m3). Each point is one dataset: the x-axis shows the cosine similarity between the embeddings of the original and the augmented query, averaged over the queries of the dataset, and the y-axis shows the difference in Recall@10 between the SemaRAG variant and the Baseline. Colour denotes the dataset and marker shape its language, so the same dataset in different languages shares a colour. The line is a least-squares fit, and ρ is Spearman's rank correlation across datasets. This situation is very similar to those discussed in subsection 7.1, but this figure make it more clear that the difference is first of all -query weight. Thus, query weight is the most important parameter in SemaRAG -much more significant than alpha.</p><p>A more illustrative example is the challenging Webis-Touché 2020 dataset (Figure <ref type="figure">5</ref>). Regardless of the value of α, the metrics follow the same downward trend, and α only affects how steep the degradation is. At α = 0, the curve fluctuates considerably, but the overall drop is smaller. At α = 1, the decline is smoother but steeper. This dataset is a unique case: it is the only one in our experiments where w Q &lt; 0.5 tends to yield better results than w Q ≥ 0.5. In particular, the best Recall@10, MAP@10, Precision@10, Accuracy@10 and nDCG@10 are all achieved at w Q = 0.3. In section 6, we noted the unusual results obtained on this dataset; here we attempt to explain them. Webis-Touché 2020 consists of 382,545 arguments collected from online debate portals and only 49 queries, with a median query length of six words (e.g., "Should teachers get tenure?"). Thakur et al. <ref type="bibr" target="#b60">[60]</ref> showed that on this dataset dense retrievers are systematically outperformed by BM25, because they tend to retrieve very short documents (under 20 words), typically replies such as "I agree", which are rarely judged relevant. Removing these short documents from the corpus improves the dense retrievers, yet BM25 still remains the strongest. Consequently, methods that expand the query into argument-like text are better suited to this dataset. This may also explain why a lower w Q yields better results: a short question embeds.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.3.">Effect of Cluster Pruning</head><p>All results reported so far use exhaustive search over the cluster index (n p = K). This setting makes SemaRAG directly comparable with the Flat dense baseline and with HyDE, Agentic RAG, DMQR-RAG and RAG-Fusion, all of which retrieve from a Flat index. Exact search, however, gives the best quality an encoder can achieve at a cost that grows linearly with the corpus. In this ablation we ask how the Weighted Retriever behaves when only a fraction of the clusters is probed (n p &lt; K), and compare it with an IVF baseline that searches the same index.</p><p>We run the ablation on two large datasets from BEIR Touché-2020 and Quora, with the hyperparameters of Section 5; the only difference is that embeddings for Qwen3-Embedding-8B are computed in bfloat16. We probe n p ∈ {5, 10, 20} clusters, as well as n p = ⌈0.2K⌉ and n p = ⌈0.5K⌉, where K is the number of clusters in the index. Because K grows with the number of chunks, which depends on the encoder's tokenizer, the last two points differ across encoders: on Touché-2020, K = 403 for bge-m3 (n p = 81 and 202) and K = 391 for Qwen3-Embedding-8B (n p = 79 and 196). Frames and paraphrases are generated once per dataset and reused at every n p , so differences between grid points reflect the probing budget rather than variation in LLM sampling.</p><p>Figure <ref type="figure" target="#fig_8">10</ref> compares the IVF Baseline with SemaRAG. Both systems search the same cluster index (the same kmeans clustering with K clusters) at the same n p : the IVF Baseline probes 2n p clusters with a single query vector, matching SemaRAG, which probes up to n p clusters for each of its two vectors. At n p = 50% K, the IVF Baseline already scans every cluster. The "all" point is taken from the main runs, where the baseline is exact (Flat) search. The y-axis is shared within each dataset.</p><p>Figure <ref type="figure" target="#fig_0">11</ref> compares quality at n p &lt; K with quality at n p = K, showing whether the Weighted Retriever and the IVF Baseline lose (or gain) quality when fewer clusters are probed.</p><p>The results show that on Touché-2020 both SemaRAG variants outperform the IVF Baseline, whereas on Quora the IVF Baseline is better. This is not surprising, given that the Flat Baseline outperforms SemaRAG in our main experiments (see section 6). A more interesting result is how the methods react to cluster pruning. On Quora, quality remains stable down to n p = 20 (with multilingual-e5-large, the SemaRAG variants even gain slightly), while on Touché-2020 the SemaRAG variants generally achieve better quality with n p &lt; K. These changes, however, are limited: at most 6% in nDCG@10 relative to n p = K.</p><p>We conclude that the Weighted Retriever in most cases shows better results with much faster retrieval (see Figure <ref type="figure">6</ref>), although the quality at n p &lt; K depends heavily on the dataset and the encoder.</p><p>Figure <ref type="figure" target="#fig_0">11</ref>: Sensitivity of each method to cluster pruning. For every method (IVF Baseline, SemaRAG paraphrase, SemaRAG desc+roles), nDCG@10 at a given n p is expressed as the relative change, in percent, from the same method at n p = K: 100 • (︁ m(n p )/m(K) -1 )︁ . All curves therefore meet at zero at "all"; a curve that falls further below zero indicates that the method loses more quality when fewer clusters are probed. K in the lower-right corner of each panel is the number of clusters in the index.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8.">Discussion</head><p>Variance due to domain, language and embeddings. Overall, the results indicate that the gain over the Baseline tends to be a little larger when the paraphrase is semantically more distant from the original one; for frame the situation is opposite. This trend is illustrated in Figure <ref type="figure">8</ref>, although the figure compares datasets of different sizes and domains, so each point reflects the properties of its dataset as well as the effect of the augmentation. The trend also does not imply that an augmentation far to the original query inevitably yields lower performance. We get exclusively good results on Japanese benchmarks JQaRA and JBEIR. Still, the most variance is due to embeddings. SemaRAG tends to yield slighly worse results on Qwen3-Embedding-8B, which may be linked to its size.</p><p>Variance across seeds. Standard deviation due to seeds (between 42 and 101) is limited to 0.0071 for Baseline. For SemaRAG studies we observe deviations of up to 0.08 with α = 0, as seen on Figure <ref type="figure" target="#fig_3">3</ref>. In our main experiments frame and paraphrase augmentations are not cached across runs. For each seed, frames and paraphrases are generated anew by the LLM, as would happen in production. The reported results therefore include variance due to the decoder's sampling, in addition to variance due to index construction. Consequently, the reported deviation characterises the whole Se-maRAG system, not only the Weighted Retriever.</p><p>Combining two queries vs. weighted retrieving?. We show that our method works better than naive query concatenation (framecomb, paracomb). Most datasets show drastic quality reduction for query and frame concatention (framecomb), even compared to Baseline. For query and paraphrase concatention (paracomb) there is a notable deviation in results, though all of them show that SemaRAG based on paraphrase consistently outperforms Paracomb. To interpret this observation, we conducted an extensive analysis of the vector space. We observed that while simple framecomb offers comparable retrieval diversity and coverage, it introduces significant risks regarding information loss, semantic bias, and lack of control over weighting. Specifically, framecomb exhibits a strong augmented query bias. On Figure <ref type="figure" target="#fig_7">9</ref> we compute the cosine similarity between the embedding of the concatenated prompt and the arithmetic mean of the individual embeddings . The high similarity indicates that the encoder behaves nearly linearly for this type of text concatenation. This explains why framecomb yields competitive but biased results, as it effectively performs implicit linear mixing without the ability to control component weights. The fundamental reliability of framecomb depends heavily on the distinctness of the query components. Although the center similarity between queries and frames is 0.5206 (indicating partial differentiation), the similarity between queries and paraphrases is higher, leading to stronger semantic overlap. In contrast, our method allows for explicit weighting of the Query and Frame components, mitigating the inherent biases associated with rigid concatenation.</p><p>The framecomb variant degrades most severely under this constraint, falling well below every other augmentation strategy. We attribute this to an interaction between retrieval scope and augmentation noise: frame identification produces a verbose description-and-roles string that, concatenated into a single embedding with a short query shifts the resulting vector away from the query's true topical neighborhood; paraphrase-based concatenation (paracomb) is comparatively robust because the paraphrasing prompt is explicitly constrained to preserve the original query's meaning.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>How to improve SemaRAG results.</head><p>Our experiments point to several ways to further improve SemaRAG. First, the setting α = 0 with w Q ∈ [0.5, 0.75] consistently yields strong results, sometimes even surpassing the configurations reported in our main experiments. Second, prompt design is an important lever, as LLM outputs are known to be sensitive to prompt formulation <ref type="bibr" target="#b52">[53]</ref>. Third, chunk size matters, since its optimal value is task-dependent. We implemented the basic RecursiveCharacterTextSplitter in our study -using more elaborate splitters may improve results. A systematic exploration of these factors is left for future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="9.">Conclusions</head><p>In this paper, we introduced SemaRAG, a technique for explicit semantic augmentation prior to retrieval, together with a Weighted Retriever that fuses the original query with its augmented counterpart in a single unified search. We conducted a detailed study of the fusion mechanism, including an adaptive variant, and identified optimal parameter settings. We evaluated two complementary augmentation strategies, frame-based (structured predicate-argument frames generated by an LLM) and paraphrase-based (natural-language variants of the query), across multiple datasets in four languages, demonstrating the cross-lingual robustness of the method. Semantic augmentation improves retrieval quality in most cases, with paraphrasing providing the best speedaccuracy trade-off and often performing on par with or better than DMQR-RAG, RAG-Fusion, HyDE, and Agentic RAG. We also showed that simple query concatenation does not match the effectiveness of our dual-vector fusion. Further analysis shows that the Weighted Retriever can improve in quality under cluster pruning (n p &lt; K) while gaining significantly in speed. We do not claim that our method is universally best; indeed, our results show that no single method dominates across all settings. Nevertheless, SemaRAG performs best in many cases and is a practical solution for production-level pipelines. We encourage practitioners to choose the approach that best suits their goals and data characteristics.</p><p>We believe this method is promising for the rapidly growing field of RAG, and we hope it will help future researchers further improve retrieval. For SemaRAG itself, we see future work in scaling the approach.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="10.">GenAI Usage Declaration</head><p>The core idea, its development, experiment design, and analysis of results are the work of the authors. Coding agents were used (i) to reproduce the DMQR-RAG, RAG-Fusion, and HyDE, (ii) to write utility code such as plotting, and (iii) for debugging and code review during the experiments. The manuscript was drafted by the authors without AI assistance; GenAI tools were used solely for proofreading and language polishing.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="11.">Acknowledgments</head><p>The supercomputer of HSE University was used to conduct the computational research.</p><p>Table A.3: FiQA Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.4189 0.4086 0.3437 0.6111 0.2729 0.0958 desc 0.3923 0.3835 0.3192 0.5887 0.2497 0.0903 full 0.4227 0.4267 0.3524 0.6327 0.2780 0.0993 framecomb 0.2444 0.2561 0.1996 0.4159 0.1483 0.0586 paracomb 0.4379 0.4275 0.3614 0.6366 0.2870 0.1022 paraphrase 0.4892 0.4783 0.4078 0.6844 0.3285 0.1134 baseline 0.5012 0.4714 0.4104 0.6759 0.3329 0.1120 DMQR 0.512 0.486 0.422 0.697 0.342 0.116 RAG-Fusion 0.486 0.475 0.404 0.685 0.324 0.113 multilingual-e5-large desc+roles 0.4296 0.4323 0.3568 0.6343 0.2812 0.0978 desc 0.3849 0.3887 0.3181 0.5895 0.2478 0.0874 full 0.4281 0.4327 0.3582 0.6343 0.2827 0.0981 framecomb 0.3925 0.3991 0.3245 0.5941 0.2534 0.0871 paracomb 0.4592 0.4566 0.3840 0.6520 0.3077 0.1061 paraphrase 0.4813 0.4816 0.4062 0.6875 0.3270 0.1130 baseline 0.4569 0.4654 0.3875 0.6574 0.3088 0.1108 DMQR 0.518 0.525 0.445 0.728 0.363 0.123 RAG-Fusion 0.502 0.511 0.431 0.706 0.349 0.121 Qwen3-Embedding-8B desc+roles 0.5776 0.5984 0.5107 0.7878 0.4249 0.1419 desc 0.5324 0.5576 0.4707 0.7492 0.3879 0.1320 full 0.4919 0.5357 0.4381 0.7245 0.3539 0.1262 framecomb 0.5539 0.5661 0.4875 0.7515 0.4066 0.1346 paracomb 0.6331 0.6586 0.5705 0.8356 0.4842 0.1588 paraphrase 0.6309 0.6635 0.5696 0.8418 0.4805 0.1612 baseline 0.6078 0.6195 0.5379 0.8025 0.4522 0.1505 HyDE 0.6278 0.6677 0.5679 0.8380 0.4782 0.1585 Agentic RAG 0.6751 0.6801 0.6039 0.8596 0.5192 0.1633 DMQR 0.6581 0.6852 0.5958 0.8657 0.5079 0.1640 RAGFusion 0.6632 0.6891 0.5992 0.8688 0.5101 0.1653 Table A.4: JBEIR-NFCorpus Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.4689 0.1309 0.2779 0.6393 0.0974 0.2020 desc 0.4226 0.1163 0.2457 0.5944 0.0845 0.1789 full 0.4835 0.1383 0.2877 0.6594 0.1021 0.2091 framecomb 0.3321 0.0827 0.1769 0.5232 0.0517 0.1324 paracomb 0.4585 0.1300 0.2696 0.6548 0.0910 0.2023 paraphrase 0.5332 0.1626 0.3222 0.6981 0.1213 0.2324 baseline 0.5035 0.1544 0.3066 0.6842 0.1117 0.2220 HyDE 0.4870 0.1468 0.3021 0.6471 0.1097 0.2229 Agentic RAG 0.5087 0.1570 0.3103 0.6966 0.1127 0.2276 DMQR 0.5092 0.1577 0.3112 0.6904 0.1140 0.2248 RAGFusion 0.5068 0.1559 0.3094 0.6873 0.1124 0.2245 multilingual-e5-large desc+roles 0.4580 0.1392 0.2746 0.6703 0.0955 0.2014 desc 0.3715 0.1049 0.2131 0.5836 0.0673 0.1646 full 0.4592 0.1405 0.2737 0.6796 0.0937 0.2025 framecomb 0.4137 0.1185 0.2436 0.6068 0.0781 0.1830 paracomb 0.4616 0.1390 0.2797 0.6656 0.0967 0.2105 paraphrase 0.4654 0.1362 0.2773 0.6610 0.0977 0.2062 baseline 0.3979 0.1169 0.2245 0.6068 0.0754 0.1659 DMQR 0.4972 0.1550 0.3042 0.6811 0.1124 0.2217 RAGFusion 0.5102 0.1551 0.3112 0.6966 0.1143 0.2251 Qwen3-Embedding-8B desc+roles 0.4231 0.0995 0.2294 0.6099 0.0635 0.1817 desc 0.3771 0.0835 0.2005 0.5728 0.0513 0.1594 full 0.3677 0.0722 0.1785 0.5666 0.0422 0.1427 framecomb 0.5134 0.1582 0.3180 0.6935 0.1113 0.2372 paracomb 0.5572 0.1888 0.3667 0.7430 0.1357 0.2751 paraphrase 0.4810 0.1347 0.2856 0.6765 0.0897 0.2211 baseline 0.3746 0.0687 0.1764 0.5635 0.0420 0.1381 HyDE 0.5771 0.1936 0.3870 0.7647 0.1462 0.2916 Agentic RAG 0.5817 0.1825 0.3778 0.7461 0.1409 0.2796 DMQR 0.5778 0.1838 0.3773 0.7492 0.1419 0.2777 RAGFusion 0.5798 0.1807 0.3756 0.7430 0.1392 0.2780 Table A.5: JBEIR-SciFact Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.48 0.13 0.29 0.65 0.1 0.21 desc 0.44 0.12 0.26 0.62 0.09 0.19 full 0.49 0.14 0.29 0.66 0.1 0.21 framecomb 0.31 0.07 0.16 0.49 0.05 0.12 paracomb 0.46 0.13 0.27 0.67 0.09 0.2 paraphrase 0.5567 0.16 0.33 0.71 0.12 0.25 baseline 0.5175 0.1481 0.3101 0.6780 0.1151 0.2248 HyDE 0.5094 0.1452 0.3050 0.6935 0.1046 0.2344 Agentic RAG 0.5194 0.1501 0.3148 0.6873 0.1159 0.2303 DMQR 0.5564 0.1670 0.3402 0.7276 0.1226 0.2517 RAGFusion 0.5171 0.1506 0.3153 0.6904 0.1149 0.2322 multilingual-e5-large desc+roles 0.4127 0.1160 0.2518 0.5666 0.0848 0.1867 desc 0.3345 0.0943 0.1987 0.5077 0.0606 0.1556 full 0.4066 0.1136 0.2478 0.5573 0.0832 0.1844 framecomb 0.3759 0.1046 0.2245 0.5356 0.0688 0.1717 paracomb 0.4049 0.1172 0.2436 0.5836 0.0845 0.1807 paraphrase 0.4063 0.1242 0.2533 0.5820 0.0899 0.1868 baseline 0.4476 0.1358 0.2681 0.6440 0.0953 0.1949 HyDE 0.5343 0.1670 0.3309 0.7121 0.1234 0.2424 Agentic RAG 0.5211 0.1548 0.3276 0.6873 0.1216 0.2412 DMQR 0.5610 0.1820 0.3581 0.7554 0.1367 0.2613 RAGFusion 0.5300 0.1628 0.3368 0.6873 0.1258 0.2458 Qwen3-Embedding-8B desc+roles 0.3726 0.0981 0.2116 0.5356 0.0655 0.1636 desc 0.3396 0.0815 0.1834 0.4938 0.0535 0.1441 full 0.3006 0.0574 0.1426 0.4613 0.0364 0.1107 framecomb 0.4374 0.1305 0.2733 0.6022 0.0924 0.2080 paracomb 0.4885 0.1628 0.3228 0.6625 0.1191 0.2423 paraphrase 0.4467 0.1371 0.2802 0.6068 0.0986 0.2104 baseline 0.3747 0.0846 0.1928 0.5495 0.0553 0.1486 HyDE 0.6080 0.2032 0.4076 0.7802 0.1557 0.3031 Agentic RAG 0.6127 0.2014 0.4084 0.7895 0.1563 0.3025 DMQR 0.6096 0.2026 0.4169 0.7802 0.1631 0.3099 RAGFusion 0.6005 0.2024 0.4066 0.7740 0.1559 0.3031 Table A.8: Quora Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.84 0.93 0.85 0.96 0.8 0.13 desc 0.81 0.91 0.82 0.95 0.78 0.12 full 0.84 0.93 0.85 0.96 0.8 0.13 framecomb 0.6 0.77 0.62 0.81 0.56 0.1 paracomb 0.79 0.92 0.81 0.95 0.76 0.1 paraphrase 0.85 0.94 0.86 0.96 0.83 0.13 baseline 0.8769 0.9542 0.8844 0.9785 0.8476 0.1345 HyDE 0.7534 0.8820 0.7727 0.9150 0.7228 0.1216 Agentic RAG 0.8647 0.9340 0.8698 0.9599 0.8346 0.1314 RAGFusion 0.8223 0.9341 0.8381 0.9620 0.7928 0.1310 multilingual-e5-large desc+roles 0.8318 0.9190 0.8405 0.9476 0.8000 0.1284 desc 0.8149 0.9079 0.8237 0.9392 0.7807 0.1263 full 0.8329 0.9199 0.8416 0.9485 0.8011 0.1286 framecomb 0.7398 0.8632 0.7577 0.8983 0.7093 0.1186 paracomb 0.7235 0.8648 0.7465 0.8993 0.6940 0.1192 paraphrase 0.8331 0.9219 0.8431 0.9487 0.8028 0.1296 baseline 0.8650 0.9484 0.8724 0.9763 0.8323 0.1324 RAGFusion 0.8254 0.9377 0.8423 0.9630 0.7976 0.1317 Table A.9: Scidocs Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.2639 0.1477 0.1439 0.4675 0.0823 0.0728 desc 0.2325 0.1286 0.1249 0.4225 0.0703 0.0634 full 0.2682 0.1544 0.1487 0.4765 0.0853 0.0761 framecomb 0.1656 0.0946 0.0900 0.3200 0.0498 0.0466 paracomb 0.2796 0.1683 0.1605 0.4975 0.0941 0.0830 paraphrase 0.2990 0.1797 0.1715 0.5295 0.1005 0.0886 baseline 0.2647 0.1612 0.1514 0.4900 0.0865 0.0796 multilingual-e5-large desc+roles 0.2955 0.1669 0.1635 0.5110 0.0952 0.0825 desc 0.2598 0.1491 0.1441 0.4770 0.0828 0.0738 full 0.2953 0.1683 0.1639 0.5125 0.0952 0.0833 framecomb 0.2344 0.1341 0.1289 0.4390 0.0730 0.0663 paracomb 0.2993 0.1770 0.1703 0.5285 0.1000 0.0875 paraphrase 0.3186 0.1912 0.1828 0.5645 0.1073 0.0946 baseline 0.2856 0.1749 0.1642 0.5340 0.0938 0.0866 HyDE 0.2012 0.1153 0.1096 0.3760 0.0608 0.0568 Agentic RAG 0.2894 0.1736 0.1645 0.5310 0.0944 0.0858 DMQR 0.3138 0.1924 0.1813 0.5690 0.1046 0.0950 RAGFusion 0.3041 0.1846 0.1740 0.5570 0.1001 0.0911 Qwen3-Embedding-8B desc+roles 0.3829 0.2543 0.2347 0.6765 0.1395 0.1255 desc 0.3167 0.2073 0.1902 0.5835 0.1103 0.1025 full 0.2849 0.1976 0.1748 0.5875 0.0980 0.0976 framecomb 0.3861 0.2537 0.2374 0.6665 0.1442 0.1250 paracomb 0.4063 0.2748 0.2553 0.7020 0.1568 0.1356 paraphrase 0.3840 0.2677 0.2439 0.6880 0.1474 0.1323 baseline 0.3081 0.2105 0.1889 0.6120 0.1078 0.1040 Table A.10: TREC-COVID Evaluations</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Example illustrating the semantic augmentation process for an English question (not from benchmark)</figDesc><graphic coords="5,54.62,81.22,242.55,134.39" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: A visual overview of the results. Top left: share of cases in which a frame-based variant (desc, desc+roles or full) outperforms the paraphrase-based one, the reverse, or neither (a 3:3 tie). Top right: quality of the Weighted Retriever (MRR, averaged over embedding models) as a function of indexed corpus size, from from smallest one to largest -HotpotQA; shaded bands show one standard deviation. Bottom left: the central result: how SemaRAG compares with the Baseline and with HyDE, Agentic RAG, DMQR and RAG-Fusion; the hatched part marks cases in which SemaRAG outperforms every other method. Bottom center: the grey slice in detail. For each competitor, light bars count the cases in which it outperforms every SemaRAG variant, dark bars those in which it also outperforms every other competitor. No single method dominates: each prevails only within a narrow set of cases. Bottom right: MRR margin between the best SemaRAG variant and the Baseline on each dataset; markers denote embedding models, diamonds their mean.</figDesc><graphic coords="7,54.62,81.22,503.04,266.61" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><figDesc>evaluation results, comprising MRR@10, Recall@10, nDCG@10, MAP@10, Accuracy@10 and Precision@10 are shown in Appendices A-D. SemaRAG methods are highlighted in light gray. Best overall results are shown in bold. Red text indicates cases where the Frame-based approach outperforms the Paraphrase-based. Blue text indicates cases where the paraphrase-based approach outperforms the Frame-based. All other tables in this paper adhere to the same formatting conventions.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Seed stability across all our results (mean across embeddings and datasets)</figDesc><graphic coords="9,315.11,104.29,242.56,160.46" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Alpha-ablation experiments on TREC-COVID across all embeddings: (a) desc+roles, (b) paraphrase.</figDesc><graphic coords="10,112.47,276.39,387.35,193.67" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 5 :Figure 6 :</head><label>56</label><figDesc>Figure 5: Paraphrase weight-ablation experiments on Touché-2020 on Qwen3-Embedding-8B. A dashed line points to w Q = 0.5 baseline, which we apply in this paper</figDesc><graphic coords="11,117.50,81.22,377.29,191.64" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 7 :</head><label>7</label><figDesc>Figure 7: Paraphrase alpha-ablation experiments on Quora on multilingual-e5-large. The dashed line marks α = 0.7, the smallest α at which MRR@10 for w Q = 0.25 falls more than 0.04 below the w Q = 0.75</figDesc><graphic coords="11,315.11,309.64,242.56,155.93" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 9 :</head><label>9</label><figDesc>Figure 9: SemaRAG vs naive query concatenation nonlinearity on Touché-2020</figDesc><graphic coords="12,118.72,312.87,374.84,203.83" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 10 :</head><label>10</label><figDesc>Figure 10: Gain of SemaRAG over the IVF Baseline as a function of the probing budget. Each panel corresponds to one dataset and one embedding model and shows the difference in nDCG@10 between SemaRAG (paraphrase / desc+roles) and the IVF Baseline. Values above zero (green) mean that SemaRAG is better; values below zero (red) mean that the IVF Baseline is better. K in the lower-right corner of each panel is the number of clusters in the index.</figDesc><graphic coords="13,104.92,81.22,402.44,314.48" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><graphic coords="14,104.92,81.22,402.44,331.38" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Datesets</figDesc><table><row><cell>Benchmark</cell><cell>Datasets</cell><cell></cell><cell>Languages</cell><cell>Domains</cell></row><row><cell>BEIR</cell><cell>NFCorpus,</cell><cell>TREC-</cell><cell>English,</cell><cell>General,</cell></row><row><cell></cell><cell cols="2">COVID, SCIDOCS, Sci-</cell><cell>Japanese</cell><cell>Biomedical,</cell></row><row><cell></cell><cell cols="2">Facts, Touché-2020 [3],</cell><cell></cell><cell>Science,</cell></row><row><cell></cell><cell cols="2">Quora [55], FiQA [40],</cell><cell></cell><cell>Finance</cell></row><row><cell></cell><cell>HotpotQA</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="3">ClaimRAG-Law 2 datasets for each lan-</cell><cell>English,</cell><cell>Legal</cell></row><row><cell></cell><cell>guage</cell><cell></cell><cell>French</cell><cell></cell></row><row><cell>MIRAGE</cell><cell cols="2">3 datasets for each lan-</cell><cell>English,</cell><cell>General</cell></row><row><cell></cell><cell>guage</cell><cell></cell><cell>French, Rus-</cell><cell></cell></row><row><cell></cell><cell></cell><cell></cell><cell>sian</cell><cell></cell></row><row><cell>JQaRA</cell><cell>-</cell><cell></cell><cell>Japanese</cell><cell>General</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>(Wikipedia)</cell></row><row><cell>JaCWIR</cell><cell>-</cell><cell></cell><cell>Japanese</cell><cell>General</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>(non-</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>Wikipedia</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>web sites)</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Mean per-query latency (seconds), averaged all experiments</figDesc><table><row><cell>Pipeline</cell><cell cols="3">bge-m3 multilingual-e5-large Qwen3-Embedding-8B</cell></row><row><cell>Baseline</cell><cell>0.319</cell><cell>0.352</cell><cell>2.071</cell></row><row><cell>desc</cell><cell>23.074</cell><cell>19.839</cell><cell>38.141</cell></row><row><cell>desc+roles</cell><cell>23.566</cell><cell>20.345</cell><cell>39.228</cell></row><row><cell>full</cell><cell>23.710</cell><cell>20.474</cell><cell>39.308</cell></row><row><cell>paraphrase</cell><cell>12.437</cell><cell>13.425</cell><cell>30.755</cell></row><row><cell>HyDE</cell><cell>5.373</cell><cell>5.360</cell><cell>81.279</cell></row><row><cell cols="2">Agentic RAG 20.156</cell><cell>30.156</cell><cell>203.061</cell></row><row><cell cols="2">RAG-Fusion 15.057</cell><cell>18.334</cell><cell>82.221</cell></row><row><cell>DMQR</cell><cell>17.913</cell><cell>21.96</cell><cell>56.211</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Throughout Figure</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_1"><p>2, a case is a single dataset-embedding pair, and method A outperforms method B if it scores higher on at least four of the six metrics.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Appendix A. Detailed results on the BEIR benchmark</head><p>This appendix reports detailed results on the BEIR datasets. Each table corresponds to a single dataset; for example, the "FiQA Evaluations" table presents the results for the FiQA dataset with all three embedding models. Each table is divided into sections, one per embedding model.</p><p>This section also includes evaluations on JBEIR -a Japanese counterpart of BEIR.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Pipeline</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>MRR Recall nDCG Accuracy MAP Precision</head><p>bge-m3 desc+roles 0.5311 0.6894 0.5627 0.7067 0.5179 0.0777 desc 0.4450 0.6152 0.4808 0.6333 0.4337 0.0697 full 0.5441 0.7051 0.5770 0.7217 0.5314 0.0797 framecomb 0.4547 0.6183 0.4887 0.6367 0.4438 0.0698 paracomb 0.5947 0.7578 0.6273 0.7717 0.5807 0.0852 paraphrase 0.6078 0.7714 0.6402 0.7867 0.5927 0.0868 baseline 0.5642 0.7518 0.6025 0.7667 0.5499 0.0850 HyDE 0.5612 0.7362 0.5962 0.7567 0.5454 0.0827 Agentic RAG 0.5687 0.7451 0.6049 0.7600 0.5548 0.0843 DMQR 0.5674 0.7568 0.6070 0.7700 0.5542 0.0857 RAGFusion 0.5632 0.7518 0.6024 0.7667 0.5490 0.0850</p><p>multilingual-e5-large desc+roles 0.5528 0.7163 0.5839 0.7317 0.5352 0.0805 desc 0.4846 0.6443 0.5133 0.6633 0.4646 0.0728 full 0.5557 0.7296 0.5892 0.7450 0.5383 0.0818 framecomb 0.5246 0.6779 0.5545 0.6950 0.5100 0.0765 paracomb 0.6060 0.7809 0.6389 0.7967 0.5869 0.0875 paraphrase 0.6046 0.7738 0.6386 0.7900 0.5892 0.0865 baseline 0.5504 0.7216 0.5837 0.7433 0.5337 0.0810 HyDE 0.4687 0.6316 0.5005 0.6500 0.4531 0.0707 Agentic RAG 0.5767 0.7337 0.6067 0.7500 0.5595 0.0823 DMQR 0.5782 0.7227 0.6053 0.7367 0.5613 0.0813 RAGFusion 0.5608 0.7220 0.5930 0.7367 0.5457 0.0810 Qwen3-Embedding-8B desc+roles 0.6679 0.8607 0.7102 0.8683 0.6575 0.0973 desc 0.6310 0.8312 0.6746 0.8417 0.6204 0.0935 full 0.6271 0.8147 0.6683 0.8250 0.6178 0.0912 framecomb 0.6456 0.8434 0.6894 0.8500 0.6354 0.0955 paracomb 0.6989 0.8871 0.7400 0.8950 0.6879 0.1002 paraphrase 0.6981 0.8837 0.7385 0.8900 0.6874 0.1000 baseline 0.6744 0.8552 0.7110 0.8667 0.6590 0.0963 HyDE 0.6992 0.9039 0.7454 0.9067 0.6902 0.1027 Agentic RAG 0.7114 0.8782 0.7459 0.8867 0.6977 0.0997 DMQR 0.7152 0.8872 0.7514 0.8933 0.7028 0.1010 RAGFusion 0.7078 0.8839 0.7455 0.8900 0.6962 0.1007 Table A.6: JBEIR-TREC-COVID Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.8048 0.0174 0.6130 0.9900 0.0144 0.6760 desc 0.8017 0.0154 0.5515 0.9700 0.0126 0.6010 full 0.8447 0.0179 0.6249 0.9900 0.0150 0.6810 framecomb 0.6488 0.0121 0.4411 0.9500 0.0087 0.4900 paracomb 0.8043 0.0157 0.5822 0.9700 0.0133 0.6230 paraphrase 0.8675 0.0180 0.6710 0.9800 0.0159 0.7160 baseline 0.6576 0.0128 0.4631 0.9600 0.0095 0.4960 HyDE 0.8667 0.0181 0.6733 0.9800 0.0158 0.7080 Agentic RAG 0.7550 0.0154 0.5615 0.9600 0.0132 0.5920 DMQR 0.7237 0.0146 0.5301 0.9800 0.0113 0.5700 RAGFusion 0.6558 0.0120 0.4535 0.9600 0.0089 0.4800 multilingual-e5-large desc+roles 0.8512 0.0184 0.6530 1.0000 0.0155 0.7010 desc 0.8010 0.0157 0.5706 0.9900 0.0126 0.6140 full 0.8370 0.0188 0.6517 1.0000 0.0156 0.7110 framecomb 0.8987 0.0197 0.6946 1.0000 0.0172 0.7410 paracomb 0.8828 0.0192 0.6835 1.0000 0.0167 0.7290 paraphrase 0.8114 0.0180 0.6310 1.0000 0.0148 0.6780 baseline 0.6522 0.0127 0.4554 0.9600 0.0090 0.4900 HyDE 0.7850 0.0154 0.5441 0.9800 0.0130 0.5780 Agentic RAG 0.9307 0.0189 0.6800 1.0000 0.0175 0.7040 DMQR 0.8863 0.0211 0.7368 1.0000 0.0194 0.7900 RAGFusion 0.9492 0.0212 0.7471 1.0000 0.0194 0.7860 Qwen3-Embedding-8B desc+roles 0.8765 0.0202 0.7018 1.0000 0.0177 0.7500 desc 0.8213 0.0179 0.6463 0.9800 0.0150 0.6970 full 0.8194 0.0176 0.6181 1.0000 0.0145 0.6610 framecomb 0.9218 0.0202 0.7267 1.0000 0.0182 0.7720 paracomb 0.9517 0.0226 0.8104 1.0000 0.0211 0.8550 paraphrase 0.9533 0.0227 0.8130 1.0000 0.0214 0.8490 baseline 0.7812 0.0187 0.6392 1.0000 0.0150 0.6940 HyDE 0.9333 0.0225 0.8043 1.0000 0.0206 0.8520 Agentic RAG 0.9467 0.0237 0.8546 1.0000 0.0227 0.8820 DMQR 0.9500 0.0233 0.8446 1.0000 0.0220 0.8840 RAGFusion 0.9167 0.0230 0.8269 0.9800 0.0219 0.8660 Table A.7: NFCorpus Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.83 0.01 0.65 1 0.014 0.71 desc 0.87 0.01 0.6 1 0.013 0.66 full 0.86 0.01 0.65 1 0.014 0.7 framecomb 0.64 0.01 0.43 0.95 0.008 0.48 paracomb 0.79 0.01 0.6 0.98 0.013 0.63 paraphrase 0.84 0.01 0.68 1 0.016 0.73 baseline 0.7313 0.0149 0.5620 0.9600 0.0118 0.6020 HyDE 0.8692 0.0197 0.6889 1.0000 0.0179 0.7400 Agentic RAG 0.8490 0.0157 0.6172 0.9800 0.0134 0.6400 DMQR 0.8520 0.0185 0.6877 0.9800 0.0161 0.7160 RAGFusion 0.8030 0.0163 0.5885 0.9800 0.0134 0.6300 multilingual-e5-large desc+roles 0.9304 0.0171 0.6800 1.0000 0.0152 0.7070 desc 0.8076 0.0142 0.5665 0.9700 0.0115 0.6050 full 0.9237 0.0176 0.6883 1.0000 0.0156 0.7180 framecomb 0.9328 0.0188 0.7192 1.0000 0.0169 0.7460 paracomb 0.8413 0.0184 0.6942 1.0000 0.0157 0.7290 paraphrase 0.8021 0.0172 0.6486 0.9900 0.0142 0.6870 baseline 0.8104 0.0135 0.5290 1.0000 0.0107 0.5550 HyDE 0.8500 0.0168 0.6528 0.9600 0.0143 0.6620 Agentic RAG 0.8907 0.0210 0.7791 1.0000 0.0188 0.8220 DMQR 0.9107 0.0203 0.7563 1.0000 0.0182 0.7880 RAGFusion 0.9012 0.0197 0.7501 1.0000 0.0176 0.7940 Qwen3-Embedding-8B desc+roles 0.8498 0.0165 0.5902 0.9800 0.0136 0.6050 desc 0.7771 0.0153 0.5492 0.9800 0.0125 0.5680 full 0.8578 0.0150 0.5658 0.9800 0.0124 0.5720 framecomb 0.7695 0.0174 0.6086 0.9600 0.0145 0.6510 paracomb 0.8956 0.0197 0.7264 0.9800 0.0178 0.7440 paraphrase 0.8811 0.0185 0.6763 0.9700 0.0162 0.6900 baseline 0.8850 0.0167 0.6313 1.0000 0.0143 0.6500 HyDE 0.9617 0.0234 0.8385 1.0000 0.0224 0.8820 Agentic RAG 0.9900 0.0247 0.8996 1.0000 0.0239 0.9300 DMQR 0.9700 0.0241 0.8828 1.0000 0.0229 0.9040 RAGFusion 0.9900 0.0245 0.8975 1.0000 0.0235 0.9220 Table A.11: Touché-2020 Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.4508 0.1476 0.2254 0.7245 0.0870 0.1878 desc 0.4316 0.1348 0.2087 0.7347 0.0803 0.1704 full 0.4308 0.1418 0.2160 0.7143 0.0852 0.1806 framecomb 0.2704 0.0803 0.1290 0.5204 0.0475 0.1082 paracomb 0.4788 0.1582 0.2475 0.8367 0.0982 0.2102 paraphrase 0.4308 0.1596 0.2319 0.7857 0.0945 0.2020 baseline 0.4069 0.1484 0.2210 0.7551 0.0924 0.1878 HyDE 0.5007 0.1621 0.2545 0.8163 0.1005 0.2143 Agentic RAG 0.4052 0.1556 0.2324 0.7755 0.0946 0.2061 DMQR 0.4688 0.1609 0.2487 0.7347 0.1068 0.2020 RAGFusion 0.4690 0.1571 0.2364 0.7551 0.0964 0.1959 multilingual-e5-large desc+roles 0.4337 0.1346 0.2065 0.7245 0.0839 0.1755 desc 0.3762 0.1081 0.1677 0.6531 0.0645 0.1408 full 0.4177 0.1345 0.2048 0.7347 0.0813 0.1765 framecomb 0.4408 0.1483 0.2232 0.7857 0.0873 0.1990 paracomb 0.4286 0.1309 0.1927 0.7755 0.0726 0.1724 paraphrase 0.4230 0.1230 0.1877 0.7245 0.0752 0.1622 baseline 0.3975 0.1079 0.1703 0.6327 0.0690 0.1408 HyDE 0.3129 0.1238 0.1794 0.6735 0.0614 0.1633 Agentic RAG 0.5001 0.1833 0.2808 0.8163 0.1137 0.2408 DMQR 0.4708 0.1757 0.2609 0.7755 0.1166 0.2204 RAGFusion 0.5439 0.1841 0.2895 0.7755 0.1291 0.2429 Qwen3-Embedding-8B desc+roles 0.3820 0.1266 0.1874 0.6122 0.0778 0.1602 desc 0.3364 0.0979 0.1551 0.5510 0.0578 0.1367 full 0.3053 0.0856 0.1299 0.5714 0.0462 0.1112 framecomb 0.3442 0.1028 0.1590 0.6122 0.0601 0.1367 paracomb 0.4348 0.1679 0.2473 0.7143 0.1081 0.2112 paraphrase 0.4041 0.1550 0.2200 0.7041 0.0986 0.1867 baseline 0.37 0.11 0.175 0.714 0.07 0,151 HyDE 0.6192 0.1960 0.3323 0.8571 0.1385 0.2735 Agentic RAG 0.6401 0.2209 0.3681 0.8980 0.1489 0.3143 DMQR 0.6087 0.2230 0.3668 0.8776 0.1561 0.3143 RAGFusion 0.5932 0.2161 0.3605 0.8776 0.1503 0.3061 Table A.12: HotpotQA Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.6741 0.5880 0.5414 0.8365 0.4522 0.1176 desc 0.3250 0.3268 0.2645 0.5242 0.1999 0.0654 full 0.7007 0.6094 0.5646 0.8548 0.4749 0.1219 framecomb 0.3073 0.2862 0.2441 0.4546 0.1897 0.0572 paracomb 0.7464 0.6443 0.6050 0.8791 0.5163 0.1289 paraphrase 0.8361 0.7161 0.6889 0.9350 0.6048 0.1432 baseline 0.8464 0.7182 0.6943 0.9403 0.6099 0.1436 HyDE 0.8404 0.7440 0.7102 0.9407 0.6300 0.1488 Agentic RAG 0.8823 0.7547 0.7378 0.9529 0.6612 0.1509 DMQR 0.8848 0.7703 0.7461 0.9610 0.6678 0.1541 RAGFusion 0.8531 0.7574 0.7188 0.9564 0.6344 0.1515 multilingual-e5-large desc+roles 0.6858 0.6207 0.5652 0.8505 0.4764 0.1241 desc 0.3593 0.3678 0.3012 0.5541 0.2351 0.0736 full 0.6940 0.6259 0.5712 0.8571 0.4818 0.1252 framecomb 0.5306 0.4758 0.4255 0.7033 0.3469 0.0952 paracomb 0.7280 0.6582 0.6075 0.8712 0.5216 0.1316 paraphrase 0.8248 0.7381 0.6950 0.9419 0.6095 0.1476 baseline 0.8256 0.7388 0.6960 0.9404 0.6107 0.1478 HyDE 0.6643 0.5887 0.5522 0.7853 0.4786 0.1177 Agentic RAG 0.9007 0.7970 0.7738 0.9675 0.7016 0.1594 DMQR 0.8981 0.8099 0.7787 0.9702 0.7056 0.1620 RAGFusion 0.8768 0.7970 0.7569 0.9687 0.6783 0.1594 Qwen3-Embedding-8B desc+roles 0.7348 0.6203 0.5828 0.8702 0.4904 0.1241 desc 0.5946 0.5202 0.4683 0.7764 0.3789 0.1040 full 0.5011 0.4425 0.3905 0.6860 0.3085 0.0885 framecomb 0.3513 0.3258 0.2793 0.5103 0.2182 0.0652 paracomb 0.7937 0.6670 0.6380 0.8988 0.5488 0.1334 paraphrase 0.8413 0.7061 0.6843 0.9232 0.5989 0.1412 baseline ------HyDE 0.8767 0.8132 0.7736 0.9672 0.7022 0.1626 Agentic RAG 0.9323 0.8064 0.7927 0.9785 0.7206 0.1613 DMQR 0.9299 0.8180 0.7975 0.9797 0.7248 0.1636 RAGFusion 0.8981 0.7979 0.7647 0.9746 0.6843 0.1596</p><p>For Qwen3-Embedding-8B Baseline on HotpotQA we could not calculate results for technical reasons.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Appendix B. Detailed results on the MIRAGE benchmark</head><p>This appendix reports detailed results on the MIRAGE datasets in English, French and Russian. MIRAGE (EN) refers to English dataset and so on.</p><p>Table B.13: MIRAGE (EN) Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.8 0.935 0.788 0.983 0.689 0.257 desc 0.76 0.895 0.747 0.968 0.645 0.244 full 0.8 0.938 0.791 0.985 0.692 0.257 framecomb 0.67 0.815 0.65 0.923 0.55 0.224 paracomb 0.78 0.928 0.777 0.979 0.677 0.253 paraphrase 0.835 0.953 0.82 0.9886 0.73 0.261 baseline 0.8330 0.9561 0.8179 0.9886 0.7244 0.2626 DMQR 0.8524 0.9617 0.8351 0.9898 0.7474 0.2647 RAGFusion 0.8337 0.9602 0.8212 0.9898 0.7283 0.2639 multilingual-e5-large desc+roles 0.7695 0.9195 0.7606 0.9790 0.6571 0.2501 desc 0.7317 0.8580 0.7080 0.9581 0.6011 0.2323 full 0.7675 0.9176 0.7580 0.9790 0.6541 0.2495 framecomb 0.7072 0.8464 0.6889 0.9396 0.5810 0.2320 paracomb 0.7699 0.9061 0.7531 0.9746 0.6491 0.2461 paraphrase 0.8111 0.9466 0.8010 0.9886 0.7046 0.2585 baseline 0.8090 0.9577 0.8034 0.9911 0.7049 0.2627 HyDE 0.7894 0.8824 0.7582 0.9606 0.6627 0.2403 Agentic RAG 0.8270 0.9575 0.8159 0.9911 0.7213 0.2626 DMQR 0.8395 0.9502 0.8204 0.9886 0.7288 0.2596 RAGFusion 0.8315 0.9626 0.8214 0.9936 0.7278 0.2642 Qwen3-Embedding-8B desc+roles 0.8290 0.9636 0.8245 0.9905 0.7355 0.2654 desc 0.8127 0.9525 0.8073 0.9886 0.7142 0.2611 full 0.7987 0.9418 0.7923 0.9835 0.6959 0.2586 framecomb 0.7485 0.9074 0.7456 0.9663 0.6438 0.2490 paracomb 0.8311 0.9624 0.8269 0.9886 0.7391 0.2652 paraphrase 0.8516 0.9702 0.8452 0.9924 0.7626 0.2679 baseline 0.8370 0.9717 0.8378 0.9924 0.7533 0.2689 HyDE 0.8525 0.9642 0.8444 0.9936 0.7638 0.2652 Agentic RAG 0.8618 0.9761 0.8544 0.9949 0.7741 0.2700 DMQR 0.8665 0.9710 0.8557 0.9924 0.7777 0.2682 RAGFusion 0.8647 0.9773 0.8559 0.9962 0.7754 0.2698 Table B.14: MIRAGE (FR) Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.7058 0.9650 0.7430 0.9898 0.6349 0.2044 desc 0.6832 0.9377 0.7183 0.9810 0.6090 0.1978 full 0.7128 0.9673 0.7474 0.9913 0.6400 0.2051 framecomb 0.6238 0.8742 0.6546 0.9402 0.5439 0.1843 paracomb 0.6813 0.9594 0.7270 0.9810 0.6165 0.2045 paraphrase 0.7365 0.9779 0.7724 0.9898 0.6729 0.2086 baseline 0.7501 0.9847 0.7863 0.9942 0.6901 0.2099 HyDE 0.7362 0.9756 0.7733 0.9942 0.6749 0.2070 Agentic RAG 0.7501 0.9832 0.7858 0.9942 0.6898 0.2096 DMQR 0.7615 0.9815 0.7938 0.9913 0.7004 0.2096 RAGFusion 0.7354 0.9796 0.7766 0.9913 0.6790 0.2093 multilingual-e5-large desc+roles 0.6781 0.9374 0.7110 0.9738 0.5986 0.1996 desc 0.6568 0.8966 0.6756 0.9636 0.5597 0.1892 full 0.6693 0.9319 0.7050 0.9723 0.5926 0.1983 framecomb 0.6576 0.9082 0.6817 0.9665 0.5655 0.1910 paracomb 0.6626 0.9134 0.6929 0.9606 0.5808 0.1943 paraphrase 0.6936 0.9549 0.7286 0.9840 0.6168 0.2029 baseline 0.7083 0.9708 0.7442 0.9883 0.6339 0.2064 HyDE 0.6387 0.7935 0.6318 0.8921 0.5352 0.1650 Agentic RAG 0.7362 0.9810 0.7686 0.9942 0.6649 0.2085 DMQR 0.7405 0.9700 0.7691 0.9913 0.6683 0.2064 RAGFusion 0.7326 0.9806 0.7677 0.9942 0.6638 0.2085 Qwen3-Embedding-8B desc+roles 0.6997 0.9539 0.7362 0.9810 0.6317 0.2015 desc 0.6771 0.9346 0.7119 0.9738 0.6034 0.1972 full 0.6860 0.9171 0.7139 0.9650 0.6113 0.1929 framecomb 0.6658 0.9312 0.7040 0.9694 0.5957 0.1965 paracomb 0.7257 0.9707 0.7624 0.9854 0.6622 0.2057 paraphrase 0.7405 0.9739 0.7724 0.9854 0.6748 0.2069 baseline 0.7376 0.9717 0.7705 0.9942 0.6735 0.2061 HyDE 0.7675 0.9800 0.7959 0.9971 0.7054 0.2082 Agentic RAG 0.7713 0.9908 0.8025 0.9971 0.7114 0.2111 DMQR 0.7711 0.9930 0.8042 1.0000 0.7130 0.2111 RAGFusion 0.7547 0.9900 0.7924 0.9971 0.6996 0.2108 Table B.15: MIRAGE (RU) Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.8658 0.9516 0.8505 0.9884 0.7768 0.2631 desc 0.8385 0.9299 0.8181 0.9856 0.7349 0.2551 full 0.8637 0.9541 0.8503 0.9900 0.7762 0.2636 framecomb 0.8276 0.9308 0.8127 0.9820 0.7299 0.2561 paracomb 0.8518 0.9483 0.8349 0.9912 0.7530 0.2599 paraphrase 0.8720 0.9591 0.8573 0.9948 0.7830 0.2641 baseline 0.8703 0.9606 0.8574 0.9928 0.7833 0.2655 HyDE 0.8642 0.9509 0.8482 0.9912 0.7739 0.2613 Agentic RAG 0.8716 0.9605 0.8579 0.9936 0.7837 0.2654 RAGFusion 0.8745 0.9620 0.8593 0.9944 0.7845 0.2655 multilingual-e5-large desc+roles 0.8558 0.9564 0.8447 0.9888 0.7674 0.2648 desc 0.8396 0.9351 0.8216 0.9848 0.7389 0.2578 full 0.8616 0.9582 0.8497 0.9912 0.7736 0.2650 framecomb 0.8125 0.9222 0.7979 0.9759 0.7119 0.2539 paracomb 0.8445 0.9437 0.8298 0.9900 0.7478 0.2588 paraphrase 0.8638 0.9583 0.8513 0.9920 0.7750 0.2645 baseline 0.8614 0.9619 0.8501 0.9952 0.7720 0.2655 HyDE 0.6052 0.6469 0.5512 0.7971 0.4653 0.1700 Agentic RAG 0.8680 0.9594 0.8521 0.9952 0.7750 0.2641 DMQR 0.8801 0.9662 0.8650 0.9960 0.7922 0.2662 RAGFusion 0.8774 0.9634 0.8591 0.9968 0.7830 0.2653 Qwen3-Embedding-8B desc+roles 0.8797 0.9607 0.8658 0.9920 0.7960 0.2654 desc 0.8692 0.9475 0.8501 0.9900 0.7761 0.2606 full 0.8587 0.9399 0.8406 0.9864 0.7660 0.2571 framecomb 0.8737 0.9607 0.8623 0.9904 0.7925 0.2657 paracomb 0.8712 0.9598 0.8584 0.9920 0.7856 0.2643 paraphrase 0.8876 0.9673 0.8732 0.9948 0.8046 0.2664 baseline 0.8740 0.9668 0.8625 0.9968 0.7890 0.2655 HyDE 0.8827 0.9699 0.8724 0.9960 0.8046 0.2670 Agentic RAG 0.8853 0.9783 0.8765 0.9992 0.8072 0.2701 DMQR 0.8898 0.9767 0.8788 0.9984 0.8109 0.2698 RAGFusion 0.8836 0.9774 0.8763 0.9992 0.8078 0.2697</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Appendix C. Detailed results on the ClaimRAG-Law benchmark</head><p>This appendix reports detailed results on the ClaimRAG-Law datasets in English, French and Russian. ClaimRAG-Law (EN) refers to English dataset and so on.</p><p>Table C.16: ClaimRAG-Law (EN) Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.47 0.8 0.55 0.79 0.47 0.07 desc 0.45 0.77 0.53 0.77 0.45 0.07 full 0.45 0.78 0.53 0.78 0.46 0.07 framecomb 0.39 0.67 0.46 0.67 0.39 0.06 paracomb 0.51 0.81 0.58 0.81 0.51 0.08 paraphrase 0.52 0.8 0.59 0.8 0.52 0.08 baseline 0.5377 0.8389 0.6100 0.8389 0.5377 0.0839 HyDE 0.5536 0.8054 0.6171 0.8054 0.5573 0.0805 Agentic RAG 0.5194 0.8456 0.5987 0.8456 0.5198 0.0846 DMQR 0.5248 0.8456 0.6026 0.8456 0.5248 0.0846 RAGFusion 0.5286 0.8322 0.5987 0.8322 0.5241 0.0832 multilingual-e5-large desc+roles 0.3584 0.5805 0.4111 0.5805 0.3584 0.0581 desc 0.3705 0.6007 0.4245 0.6007 0.3705 0.0601 full 0.3573 0.5705 0.4078 0.5705 0.3573 0.0570 framecomb 0.3450 0.5503 0.3939 0.5503 0.3450 0.0550 paracomb 0.3592 0.5906 0.4135 0.5906 0.3592 0.0591 paraphrase 0.3586 0.6007 0.4159 0.6007 0.3586 0.0601 baseline 0.5166 0.8456 0.5942 0.8456 0.5166 0.0846 HyDE 0.5162 0.8255 0.5901 0.8255 0.5162 0.0826 Agentic RAG 0.5199 0.8523 0.5990 0.8523 0.5199 0.0852 DMQR 0.5084 0.8389 0.5877 0.8389 0.5081 0.0839 RAGFusion 0.5209 0.8456 0.5989 0.8456 0.5208 0.0846 Qwen3-Embedding-8B desc+roles 0.3991 0.5805 0.4422 0.5805 0.3991 0.0581 desc 0.3879 0.5772 0.4328 0.5772 0.3879 0.0577 full 0.4104 0.5805 0.4506 0.5805 0.4104 0.0581 framecomb 0.3748 0.5671 0.4208 0.5671 0.3748 0.0567 paracomb 0.3833 0.5805 0.4308 0.5805 0.3833 0.0581 paraphrase 0.3866 0.5772 0.4322 0.5772 0.3866 0.0577 baseline 0.5625 0.8389 0.6282 0.8389 0.5625 0.0839 HyDE 0.5281 0.8188 0.5970 0.8188 0.5281 0.0819 Agentic RAG 0.5426 0.8322 0.6114 0.8322 0.5426 0.0832 DMQR 0.5490 0.8322 0.6163 0.8322 0.5490 0.0832 RAGFusion 0.5215 0.8121 0.5909 0.8121 0.5215 0.0812 Table C.17: ClaimRAG-Law (FR) Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.775 0.952 0.82 0.952 0.775 0.0952 desc 0.764 0.949 0.811 0.949 0.764 0.094 full 0.782 0.952 0.825 0.952 0.782 0.0952 framecomb 0.753 0.943 0.8 0.943 0.753 0.0943 paracomb 0.817 0.973 0.856 0.973 0.817 0.0973 paraphrase 0.835 0.961 0.8675 0.961 0.835 0.0961 baseline 0.8367 0.9583 0.8672 0.9583 0.8367 0.0958 HyDE 0.8233 0.9583 0.8574 0.9583 0.8233 0.0958 Agentic RAG 0.8377 0.9583 0.8680 0.9583 0.8377 0.0958 DMQR 0.8377 0.9583 0.8680 0.9583 0.8377 0.0958 RAGFusion 0.8405 0.9583 0.8701 0.9583 0.8405 0.0958 multilingual-e5-large desc+roles 0.5441 0.6875 0.5800 0.6875 0.5441 0.0687 desc 0.5411 0.6875 0.5774 0.6875 0.5411 0.0687 full 0.5296 0.6875 0.5689 0.6875 0.5296 0.0687 framecomb 0.5448 0.6905 0.5809 0.6905 0.5448 0.0690 paracomb 0.5778 0.6905 0.6061 0.6905 0.5778 0.0690 paraphrase 0.5611 0.6935 0.5944 0.6935 0.5611 0.0693 baseline 0.8028 0.9583 0.8419 0.9583 0.8028 0.0958 HyDE 0.5350 0.8571 0.6133 0.8571 0.5350 0.0857 Agentic RAG 0.8213 0.9702 0.8583 0.9702 0.8213 0.0970 DMQR 0.7973 0.9583 0.8373 0.9583 0.7973 0.0958 RAGFusion 0.8204 0.9702 0.8576 0.9702 0.8204 0.0970 Qwen3-Embedding-8B desc+roles 0.5926 0.6815 0.6154 0.6815 0.5926 0.0682 desc 0.5848 0.6815 0.6095 0.6815 0.5848 0.0682 full 0.5686 0.6815 0.5975 0.6815 0.5686 0.0682 framecomb 0.5656 0.6815 0.5951 0.6815 0.5656 0.0682 paracomb 0.5910 0.6905 0.6160 0.6905 0.5910 0.0690 paraphrase 0.6011 0.6905 0.6236 0.6905 0.6011 0.0690 baseline 0.8596 0.9643 0.8860 0.9643 0.8596 0.0964 HyDE 0.8267 0.9643 0.8614 0.9643 0.8267 0.0964 Agentic RAG 0.8560 0.9702 0.8848 0.9702 0.8560 0.0970 DMQR 0.8562 0.9702 0.8851 0.9702 0.8562 0.0970 RAGFusion 0.8513 0.9702 0.8815 0.9702 0.8513 0.0970</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Appendix D. Local benchmarks</head><p>This section include benchmarks that were built for a specific non-English language: meaning that the benchmarks was built on that specific language and not translated from English (like JBEIR). In fact, all datasets presented in this section represent Japanese.</p><p>Table D.18: JQaRA Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.6927 0.3722 0.4568 0.8899 0.2661 0.3134 desc 0.5518 0.2777 0.3357 0.8083 0.1784 0.2324 full 0.7147 0.3913 0.4774 0.9070 0.2817 0.3262 framecomb 0.6112 0.3263 0.4006 0.8254 0.2263 0.2817 paracomb 0.7258 0.4143 0.4990 0.9166 0.3012 0.3412 paraphrase 0.7812 0.4464 0.5427 0.9394 0.3359 0.3643 baseline 0.7799 0.4276 0.5252 0.9358 0.3209 0.3472 DMQR 0.7937 0.4422 0.5440 0.9376 0.3366 0.3629 HyDE 0.8275 0.5082 0.6227 0.9418 0.4146 0.4255 multilingual-e5-large desc+roles 0.7379 0.4058 0.4929 0.9211 0.2941 0.3310 desc 0.5959 0.3007 0.3644 0.8407 0.2001 0.2439 full 0.7479 0.4158 0.5032 0.9283 0.3019 0.3372 framecomb 0.6994 0.3815 0.4662 0.8935 0.2745 0.3194 paracomb 0.7808 0.4554 0.5486 0.9418 0.3435 0.3685 paraphrase 0.7979 0.4640 0.5592 0.9505 0.3504 0.3728 baseline 0.7796 0.4345 0.5268 0.9436 0.3224 0.3470 HyDE 0.6179 0.3132 0.3966 0.7552 0.2441 0.2585 DMQR 0.8097 0.4647 0.5634 0.9538 0.3525 0.3749 RAGFusion 0.8022 0.4534 0.5506 0.9538 0.3414 0.3635 Table D.19: JaCWIR Evaluations Pipeline MRR Recall nDCG Accuracy MAP Precision bge-m3 desc+roles 0.7417 0.8657 0.7719 0.8657 0.7417 0.0866 desc 0.6767 0.8141 0.7101 0.8141 0.6767 0.0814 full 0.7545 0.8740 0.7837 0.8740 0.7545 0.0874 framecomb 0.5167 0.6767 0.5551 0.6767 0.5167 0.0677 paracomb 0.6650 0.8102 0.7003 0.8102 0.6650 0.0810 paraphrase 0.7573 0.8811 0.7875 0.8811 0.7573 0.0881 baseline 0.8276 0.9180 0.8497 0.9180 0.8276 0.0918 RAGFusion 0.8670 0.9492 0.8871 0.9492 0.8670 0.0949 multilingual-e5-large desc+roles 0.7585 0.8812 0.7884 0.8812 0.7585 0.0881 desc 0.6706 0.8117 0.7048 0.8117 0.6706 0.0812 full 0.7742 0.8922 0.8030 0.8922 0.7742 0.0892 framecomb 0.6983 0.8285 0.7300 0.8285 0.6983 0.0829 paracomb 0.7034 0.8401 0.7365 0.8401 0.7034 0.0840 paraphrase 0.7725 0.8928 0.8018 0.8928 0.7725 0.0893 baseline 0.8198 0.9143 0.8430 0.9143 0.8198 0.0914 RAGFusion 0.8751 0.9558 0.8950 0.9558 0.8752 0.0956 Appendix E. Legal RAG Bench results on bge-m3 Table E.20: bge-m3 on LegalBench Pipeline MRR Recall Accuracy @3 @5 @10 @100 @3 @5 @10 @100 Desc+roles 0.577 0.002 0.004 0.007 0.04 0.67 0.72 0.78 0.98 Desc 0.593 0.005 0.007 0.013 0.05 0.69 0.75 0.83 0.99 Full 0.598 0.004 0.006 0.01 0.05 0.67 0.76 0.85 0.99 Paraphrase 0.651 0.005 0.006 0.01 0.04 0.76 0.78 0.87 0.99 PromptComb 0.61 0.005 0.007 0.01 0.04 0.68 0.78 0.87 0.98 Baseline 0.0315 0.02 0.02 0.02 0.03 0.04 0.03 0.04 0.05 HyDE 0.026 0.02 0.02 0.02 0.03 0.03 0.03 0.03 0.05</p></div>			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">M</forename><surname>Besta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kubicek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Niggli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Gerstenberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Weitzendorf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Iff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gajda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Nyczyk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Müller</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.05085</idno>
+		<title level="m">Multi-head rag: solving multi-aspect problems with llms</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">What is a paraphrase?</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Bhagat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Hovy</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Computational linguistics</title>
+		<imprint>
+			<biblScope unit="volume">39</biblScope>
+			<biblScope unit="page" from="463" to="472" />
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Overview of touché 2020: Argument retrieval</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bondarenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Fröbe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Beloucif</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Gienapp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Ajjour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Panchenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Biemann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Stein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wachsmuth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Potthast</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hagen</surname></persName>
+		</author>
+		<ptr target="https://ceur-ws.org/Vol-2696/paper_261.pdf" />
+	</analytic>
+	<monogr>
+		<title level="m">CLEF 2020 Working Notes</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">A full-text learning to rank dataset for medical information retrieval</title>
+		<author>
+			<persName><forename type="first">V</forename><surname>Boteva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Gholipour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Sokolov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Riezler</surname></persName>
+		</author>
+		<idno type="DOI">10.1007/978-3-319-30671-1_58</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Information Retrieval</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2016">2016. 2016</date>
+			<biblScope unit="page" from="716" to="722" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Gradiant at IberLEF 2026 GenSIE: Taming SLMs for information extraction</title>
+		<author>
+			<persName><forename type="first">Á</forename><surname>Bueno Sáez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Sueiro-Durán</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Cerezo-Costas</surname></persName>
+		</author>
+		<ptr target="https://ceur-ws.org/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Iberian Languages Evaluation Forum</title>
+		<meeting>the Iberian Languages Evaluation Forum<address><addrLine>León, Spain</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2026">2026. IberLEF 2026</date>
+			<biblScope unit="volume">4273</biblScope>
+		</imprint>
+	</monogr>
+	<note>GenSIE2026_paper4.pdf</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">R</forename><surname>Butler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Butler</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2603.01710</idno>
+		<ptr target="https://arxiv.org/abs/2603.01710" />
+		<title level="m">Legal rag bench: an end-to-end benchmark for legal rag</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<author>
+			<persName><forename type="first">H</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Rho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yeo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">C</forename><surname>Ye</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2603.19008</idno>
+		<title level="m">Hypothesis-conditioned query rewriting for decisionuseful retrieval</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Beyond single embeddings: Capturing diverse targets with multi-query retrieval</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ravfogel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Choi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2511.02770</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">Bge m3-embedding: Multilingual, multi-functionality, multi-granularity text embeddings through self-knowledge distillation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Lian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2402.03216</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<author>
+			<persName><forename type="first">P</forename><surname>Chhikara</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Khant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Aryan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Yadav</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2504.19413</idno>
+		<title level="m">Mem0: Building production-ready AI agents with scalable long-term memory</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Do LLMs encode frame semantics? evidence from frame identification</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">K</forename><surname>Chundru</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Poddar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Jiang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.emnlp-main.1499</idno>
+		<ptr target="https://aclanthology.org/2025.emnlp-main.1499/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2025 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="29488" to="29500" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Specter: Document-level representation learning using citation-informed transformers</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Cohan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Feldman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Beltagy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Downey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">S</forename><surname>Weld</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.acl-main.207</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics (ACL 2020)</title>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics (ACL 2020)</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="2270" to="2282" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Das</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Abualhaija</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Bianculli</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2605.21071</idno>
+		<ptr target="https://arxiv.org/abs/2605.21071" />
+		<title level="m">Finegrained claim-level rag benchmark for law</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Can llms extract frame-semantic arguments?</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Devasier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mediratta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2025 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="30597" to="30610" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">2025b. Task-oriented automatic fact-checking with frame-semantics</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Devasier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">R</forename><surname>Putta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mediratta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2025</title>
+		<imprint>
+			<biblScope unit="page" from="13825" to="13842" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Muvera: Multi-vector retrieval via fixed dimensional encoding</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Dhulipala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hadian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Jayaram</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mirrokni</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="101042" to="101073" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Enhancing frame detection with retrieval augmented generation</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">A K K</forename><surname>Diallo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Zouaq</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2502.12210</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Frame semantics</title>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">J</forename><surname>Fillmore</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Cognitive linguistics: Basic readings</title>
+		<imprint>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="373" to="400" />
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title level="m" type="main">Precise zero-shot dense retrieval without relevance labels</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Callan</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2212.10496" />
+		<imprint>
+			<date type="published" when="2022">2022. 2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2312.10997</idno>
+		<title level="m">Retrievalaugmented generation for large language models: A survey</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Mukherjee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Saxena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Phukan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Chandrasekharan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Sundaram</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2604.06097</idno>
+		<title level="m">Masking or mitigating? deconstructing the impact of query rewriting on retriever biases in rag</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">Poly-encoders: Transformer architectures and pre-training strategies for fast and accurate multisentence scoring</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Humeau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Shuster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">A</forename><surname>Lachaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Weston</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1905.01969</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Cumulated gainbased evaluation of IR techniques</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Järvelin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kekäläinen</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/582415.582418</idno>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Information Systems</title>
+		<imprint>
+			<biblScope unit="volume">20</biblScope>
+			<biblScope unit="page" from="422" to="446" />
+			<date type="published" when="2002">2002</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Parameter efficient diverse paraphrase generation using sequencelevel knowledge distillation</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Jayawardena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Yapa</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2024 5th International Conference on Advancements in Computational Sciences (ICACS)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="1" to="12" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Billion-scale similarity search with gpus</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Jégou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Transactions on Big Data</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Japanese version of the BEIR benchmark</title>
+		<author>
+			<persName><surname>Kasys</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/datasets/kasys/JBEIR" />
+	</analytic>
+	<monogr>
+		<title level="m">Jbeir: Japanese version of the beir dataset</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>translated using GPT-4o</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Colbert: Efficient and effective passage search via contextualized late interaction over bert</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Khattab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zaharia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 43rd International ACM SIGIR conference on research and development in Information Retrieval</title>
+		<meeting>the 43rd International ACM SIGIR conference on research and development in Information Retrieval</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="39" to="48" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<author>
+			<persName><forename type="first">N</forename><surname>Lambert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Brand</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2604.07190</idno>
+		<idno>arXiv:2604.07190</idno>
+		<ptr target="https://arxiv.org/abs/2604.07190" />
+		<title level="m">The ATOM report: Measuring the open language model ecosystem</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Mp-rag: Multiparaphrasing enhanced retrieval-augmented generation</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yoon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2025 IEEE International Conference on Big Data (BigData)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="8272" to="8274" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">Thinkqe: Query expansion via an evolving thinking process</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yates</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2506.09260</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Retrievalaugmented generation for knowledge-intensive NLP tasks</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Piktus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Petroni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Karpukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Küttler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">T</forename><surname>Yih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Rocktäschel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Riedel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kiela</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="9459" to="9474" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">2025a. Query expansion in the age of pretrained and large language models: A comprehensive survey</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>An</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Nie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Information Systems</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title level="m" type="main">DMQR-RAG: Diverse multi-query rewriting for retrieval-augmented generation</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2411.13154</idno>
+		<idno>arXiv:2411.13154</idno>
+		<ptr target="https://arxiv.org/abs/2411.13154" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">2025b. Muisqa: Multi-intent retrieval-augmented generation for scientific question answering</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2511.16283</idno>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Frame first, then extract: A framesemantic reasoning pipeline for zero-shot relation triplet extraction</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Peng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2025 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="27351" to="27364" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Turborag: Accelerating retrieval-augmented generation with precomputed kv caches for chunked text</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Rong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Tang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2025 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="6599" to="6612" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Query rewriting in retrieval-augmented large language models</title>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Gong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Duan</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2023.emnlp-main.322</idno>
+		<ptr target="https://aclanthology.org/2023.emnlp-main.322/,doi:10.18653/v1/2023.emnlp-main.322" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing</title>
+		<editor>
+			<persName><forename type="first">H</forename><surname>Bouamor</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">J</forename><surname>Pino</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">K</forename><surname>Bali</surname></persName>
+		</editor>
+		<meeting>the 2023 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Singapore</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="5303" to="5315" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<monogr>
+		<title level="m" type="main">Fs-rag: A frame semantics based approach for improved factual accuracy in large language models</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">T</forename><surname>Madabushi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.16167</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Generative framenet: Scalable and adaptive frames for interpretable knowledge storage and retrieval for llms powered by llms</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">T</forename><surname>Madabushi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Hudson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Bonial</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of Bridging Neurons and Symbols for Natural Language Processing and Knowledge Graphs Reasoning@ COLING 2025</title>
+		<meeting>Bridging Neurons and Symbols for Natural Language Processing and Knowledge Graphs Reasoning@ COLING 2025</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="107" to="119" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Www&apos;18 open challenge: Financial opinion mining and question answering</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Maia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Handschuh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Freitas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Davis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mc-Dermott</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zarrouk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Balahur</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3184558.3192301</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Companion Proceedings of the The Web Conference</title>
+		<imprint>
+			<date type="published" when="2018">2018. 2018</date>
+			<biblScope unit="page" from="1941" to="1942" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Efficient and robust approximate nearest neighbor search using hierarchical navigable small world graphs</title>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">A</forename><surname>Malkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">A</forename><surname>Yashunin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Pattern Analysis and Machine Intelligence</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">Introduction to Information Retrieval</title>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Raghavan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Schütze</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+			<publisher>Cambridge University Press</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">K-means and alternative clustering methods in modern power systems</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">M</forename><surname>Miraftabzadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">G</forename><surname>Colombo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Longo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Foiadelli</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Ieee Access</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="page" from="119596" to="119633" />
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<monogr>
+		<title level="m" type="main">MS MARCO: A human generated MAchine reading COmprehension dataset</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Rosenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Tiwary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Majumder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Deng</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1611.09268</idno>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<monogr>
+		<title level="m" type="main">Memoria: A scalable agentic memory framework for personalized conversational ai</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Patel</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2512.12686</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<monogr>
+		<title level="m" type="main">Reframe or remain: Unsupervised lexical semantic change detection with frame semantics</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Phan-Tat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Heylen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Geeraerts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>De Pascale</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Speelman</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2602.04514</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<monogr>
+		<title level="m" type="main">Qwen3.8-Max: A new bar for coding and cowork</title>
+		<author>
+			<persName><forename type="first">Qwen</forename><surname>Team</surname></persName>
+		</author>
+		<ptr target="https://qwen.ai/blog?id=qwen3.8" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<monogr>
+		<title level="m" type="main">Rag-fusion: a new take on retrieval-augmented generation</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Rackauckas</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2402.03367</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Injecting frame semantics into large language models via prompt-based fine-tuning</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">I</forename><surname>Rai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Croce</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Basili</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 14th Joint Conference on Lexical and Computational Semantics (* SEM 2025)</title>
+		<meeting>the 14th Joint Conference on Lexical and Computational Semantics (* SEM 2025)</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="31" to="47" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<analytic>
+		<title level="a" type="main">Trec-covid: Rationale and structure of an information retrieval shared task for covid-19</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Alam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bedrick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Demner-Fushman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Soboroff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Voorhees</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">L</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">R</forename><surname>Hersh</surname></persName>
+		</author>
+		<idno type="DOI">10.1093/jamia/ocaa091</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of the American Medical Informatics Association</title>
+		<imprint>
+			<biblScope unit="volume">27</biblScope>
+			<biblScope unit="page" from="1431" to="1436" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">Maximizing rag efficiency: A comparative analysis of rag methods</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Şakar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Emekci</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Natural Language Processing</title>
+		<imprint>
+			<biblScope unit="volume">31</biblScope>
+			<biblScope unit="page" from="1" to="25" />
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<analytic>
+		<title level="a" type="main">Plaid: an efficient engine for late interaction retrieval</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Santhanam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Khattab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Potts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Zaharia</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 31st ACM International Conference on Information &amp; Knowledge Management</title>
+		<meeting>the 31st ACM International Conference on Information &amp; Knowledge Management</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="1747" to="1756" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Schulhoff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ilie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Balepur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Kahadze</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.06608</idno>
+		<title level="m">A systematic survey of prompt engineering techniques</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<monogr>
+		<author>
+			<persName><forename type="first">D</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Badhe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Kathrotia</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2601.20131</idno>
+		<title level="m">Taxonomy of the retrieval system framework: Pitfalls and paradigms</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<monogr>
+		<title level="m" type="main">Natural language understanding with the quora question pairs dataset</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Sharma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Graesser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Nangia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Evci</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1907.01041</idno>
+		<ptr target="https://arxiv.org/abs/1907.01041" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ehtesham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">T</forename><surname>Khoei</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2501.09136</idno>
+		<title level="m">Agentic retrieval-augmented generation: A survey on agentic rag</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<analytic>
+		<title level="a" type="main">One embedder, any task: Instruction-finetuned text embeddings</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kasai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ostendorf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">T</forename><surname>Yih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">A</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2023</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="1102" to="1121" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Tateno</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/datasets/hotchpotch/JaCWIR" />
+		<title level="m">JaCWIR: Japanese casual web IR. Hugging Face Datasets</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b58">
+	<monogr>
+		<title level="m" type="main">JQaRA: Japanese question answering with retrieval augmentation</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Tateno</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b59">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Face</forename><surname>Datasets</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/datasets/hotchpotch/JQaRA" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b60">
+	<analytic>
+		<title level="a" type="main">Systematic evaluation of neural retrieval models on the touché 2020 argument retrieval subset of beir</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Thakur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Bonifacio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Fröbe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bondarenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Kamalloo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Potthast</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hagen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 47th International ACM SIGIR Conference on Research and Development in Information Retrieval</title>
+		<meeting>the 47th International ACM SIGIR Conference on Research and Development in Information Retrieval</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="1420" to="1430" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b61">
+	<analytic>
+		<title level="a" type="main">Mirage-bench: Automatic multilingual benchmark arena for retrieval-augmented generation systems</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Thakur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kazi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ahmad</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2025.naacl-long.14</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<meeting>the 2025 Conference of the Nations of the Americas Chapter of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Albuquerque, New Mexico</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="274" to="298" />
+		</imprint>
+	</monogr>
+	<note>Long Papers), Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b62">
+	<analytic>
+		<title level="a" type="main">Beir: A heterogeneous benchmark for zero-shot evaluation of information retrieval models</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Thakur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Reimers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rücklé</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Srivastava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Gurevych</surname></persName>
+		</author>
+		<ptr target="https://openreview.net/forum?id=wCu6T5xFjeJ" />
+	</analytic>
+	<monogr>
+		<title level="m">Thirty-fifth Conference on Neural Information Processing Systems Datasets and Benchmarks Track (Round 2)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b63">
+	<analytic>
+		<title level="a" type="main">The TREC-8 question answering track report</title>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">M</forename><surname>Voorhees</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 8th Text REtrieval Conference (TREC-8)</title>
+		<meeting>the 8th Text REtrieval Conference (TREC-8)</meeting>
+		<imprint>
+			<date type="published" when="1999">1999</date>
+		</imprint>
+		<respStmt>
+			<orgName>National Institute of Standards and Technology</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b64">
+	<analytic>
+		<title level="a" type="main">How large language models are transforming machineparaphrase plagiarism</title>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">P</forename><surname>Wahle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Ruas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Kirstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Gipp</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2022.emnlp-main.62</idno>
+		<ptr target="https://aclanthology.org/2022.emnlp-main.62/,doi:10.18653/v1/2022.emnlp-main.62" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing</title>
+		<editor>
+			<persName><forename type="first">Y</forename><surname>Goldberg</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Z</forename><surname>Kozareva</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</editor>
+		<meeting>the 2022 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Abu Dhabi, United Arab Emirates</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="952" to="963" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b65">
+	<monogr>
+		<title level="m" type="main">Leaps: An llm-empowered adaptive plugin in taobao ai search</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2601.05513</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b66">
+	<analytic>
+		<title level="a" type="main">2024a. Improving text embeddings with large language models</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Majumder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Wei</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 62nd annual meeting of the association for computational linguistics</title>
+		<meeting>the 62nd annual meeting of the association for computational linguistics</meeting>
+		<imprint>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="11897" to="11916" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b67">
+	<monogr>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Majumder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Wei</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2402.05672</idno>
+		<title level="m">Multilingual e5 text embeddings: A technical report</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b68">
+	<analytic>
+		<title level="a" type="main">Onestep reach: Llm-based keyword generation for sponsored search advertising</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Sha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Jiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>He</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Companion Proceedings of the ACM Web Conference 2024</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="1604" to="1608" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b69">
+	<monogr>
+		<title level="m" type="main">On the theoretical limitations of embedding-based retrieval</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Weller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Boratko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Naim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2508.21038" />
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b70">
+	<monogr>
+		<author>
+			<persName><forename type="first">B</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Leng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2510.10129</idno>
+		<title level="m">Cacheclip: Accelerating rag with effective kv cache reuse</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b71">
+	<analytic>
+		<title level="a" type="main">A comparative analysis of linguistic and retrieval diversity in llm-generated search queries</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Zendel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">F D</forename><surname>Al Lawati</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Rashidi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Scholer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Sanderson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 34th ACM International Conference on Information and Knowledge Management</title>
+		<meeting>the 34th ACM International Conference on Information and Knowledge Management</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="4014" to="4023" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b72">
+	<monogr>
+		<title level="m" type="main">Qwen3 embedding: Advancing text embedding and reranking through foundation models</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Long</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhou</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2506.05176</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b73">
+	<analytic>
+		<title level="a" type="main">Paraphrase generation: A survey of the state of the art</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bhat</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 conference on empirical methods in natural language processing</title>
+		<meeting>the 2021 conference on empirical methods in natural language processing</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="5075" to="5086" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

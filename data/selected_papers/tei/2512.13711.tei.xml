@@ -1,0 +1,767 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Delete and Retain: Efficient Unlearning for Document Classification</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2025-12-06">6 Dec 2025</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Aadya</forename><surname>Goel</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Acton-Boxborough Regional High School</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Mayuri</forename><surname>Sridhar</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Acton-Boxborough Regional High School</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Delete and Retain: Efficient Unlearning for Document Classification</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2025-12-06">6 Dec 2025</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">7CE4394BCB0C532F00095E5FC62091E2</idno>
+					<idno type="arXiv">arXiv:2512.13711v1[cs.LG]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:53+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Machine Unlearning</term>
+					<term>Document Classification</term>
+					<term>Hessian</term>
+					<term>Data Privacy</term>
+					<term>Forgetting</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Machine unlearning aims to efficiently remove the influence of specific training data from a model without full retraining. While much progress has been made in unlearning for LLMs, document classification models remain relatively understudied. In this paper, we study class-level unlearning for document classifiers and present Hessian Reassignment, a two-step, model-agnostic solution. First, we perform a single influence-style update that subtracts the contribution of all training points from the target class by solving a Hessian-vector system with conjugate gradients, requiring only gradient and Hessian-vector products. Second, in contrast to common unlearning baselines that randomly reclassify deleted-class samples, we enforce a decision-space guarantee via Top-1 classification. On standard text benchmarks, Hessian Reassignment achieves retained-class accuracy close to full retrain-without-class while running orders of magnitude faster. Additionally, it consistently lowers membership-inference advantage on the removed class, measured with pooled multi-shadow attacks. These results demonstrate a practical, principled path to efficient class unlearning in document classification.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Modern machine learning systems increasingly operate under legal and userdriven deletion requests, including right-to-be-forgotten <ref type="bibr" target="#b0">[1]</ref> provisions in regulations such as CCPA [2] and GDPR <ref type="bibr" target="#b1">[3]</ref>. Exact unlearning by retraining from scratch is conceptually simple but often impractical for production models due to compute budgets and continual data churn. This tension has motivated machine unlearning <ref type="bibr" target="#b2">[4]</ref>, algorithms that remove the influence of specified training data from a deployed model without full retraining <ref type="bibr" target="#b3">[5,</ref><ref type="bibr" target="#b4">6,</ref><ref type="bibr" target="#b5">7]</ref>. While prior work has largely considered removing individual points or small subsets via influence approximations <ref type="bibr" target="#b6">[8]</ref>, gradient-based adjustments <ref type="bibr" target="#b5">[7]</ref>, or partitioned training <ref type="bibr" target="#b3">[5]</ref>, these designs do not directly exploit additional structure in the deletion request.</p><p>We study the setting where an entire class must be forgotten in a trained document classifier. This situation arises when a label is deemed sensitive, a cohort associated with a category requests erasure, or other related events. After unlearning, the model must still produce predictions over the remaining labels for all inputs, including documents that originally belonged to the deleted class.</p><p>While existing methods remove the influence of the target class, they ignore the score ordering learned by the original model, degrading model utility <ref type="bibr" target="#b7">[9]</ref>. Instead, we propose unlearning through top-1 reclassification.</p><p>Our key observation is that a trained document classifier already encodes a coherent ranking over these non-target labels for each input. We design a twostep, model-agnostic procedure that preserves this structure while removing the influence of the target class. We apply a single second-order "downweight" correction step and then do deterministic reassignment. This paper makes the following contributions:</p><p>• We formalize class-level unlearning for document classifiers and identify the decision-space ambiguity it introduces.</p><p>• It introduces Hessian Reassignment, a simple two-step unlearning procedure that combines a single class-level Hessian downweight update with a deterministic next-top-1 decision rule over non-target labels.</p><p>• It shows empirically, on standard text benchmarks, that this procedure matches complete retraining on retained-class accuracy while substantially improving privacy and utility over Random Relabeling..</p><p>2 Related Work</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Machine Unlearning Frameworks</head><p>Machine unlearning methods aim to remove the influence of specific training data without retraining from scratch. Several lines of work study scalable exact procedures for deep models <ref type="bibr" target="#b8">[10]</ref>, feature-and label-level removal <ref type="bibr" target="#b9">[11]</ref>, and the utility-complexity trade-offs of unlearning under distribution shift <ref type="bibr" target="#b10">[12]</ref>. Other work emphasizes practical challenges around data quality, storage, and access, treating unlearning as a systems and data-management problem as much as an algorithmic one <ref type="bibr" target="#b11">[13]</ref>.</p><p>In language models, unlearning has been used for privacy-preserving finetuning <ref type="bibr" target="#b12">[14]</ref>, probing what information remains after deletion <ref type="bibr" target="#b13">[15]</ref>, analyzing the impact of pretraining data via removal <ref type="bibr" target="#b14">[16]</ref>, and efficiently forgetting specific content or behaviors in large pretrained models <ref type="bibr" target="#b25">[27,</ref><ref type="bibr" target="#b26">28]</ref>. Overall, these frameworks primarily address point-level or subset-level deletion in deep architectures. In contrast, this paper considers removing an entire class from a document classifier while preserving the structure of predictions over the remaining labels.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Training Data Influence and Second-Order Methods</head><p>Training-data influence methods use information about the local curvature of the loss landscape, captured by the Hessian, to approximate how adding or removing examples would shift model parameters. One line of work estimates influence by tracing gradient descent trajectories <ref type="bibr" target="#b15">[17]</ref>, while another develops second-order group influence functions that analyze how sets of examples affect predictions via Hessian-based approximations <ref type="bibr" target="#b16">[18]</ref>. Subsequent studies show that such estimates can be fragile in deep models and survey techniques for more robust influence analysis across architectures <ref type="bibr" target="#b17">[19,</ref><ref type="bibr" target="#b18">20]</ref>.</p><p>Influence-style ideas have also been applied directly to unlearning, for example by tracing influential training data in language models <ref type="bibr" target="#b19">[21]</ref> or using differential gradient approximations to scale influence estimation to larger systems <ref type="bibr" target="#b20">[22]</ref>. The approach in this paper is conceptually related in that it uses second-order information, but rather than estimating pointwise influence or tracing training trajectories, it applies a single class-level Hessian downweight update that removes the aggregate contribution of all deleted-class examples in one step.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Unlearning in NLP and Document Models</head><p>Beyond generic unlearning frameworks, there is a growing body of work focused on natural language processing and large language models. Several methods use machine unlearning to remove memorized content, sensitive information, or undesired behaviors from pretrained language models <ref type="bibr" target="#b12">[14,</ref><ref type="bibr" target="#b14">16,</ref><ref type="bibr" target="#b25">27,</ref><ref type="bibr" target="#b26">28]</ref>. These approaches often operate at the level of model parameters, adapters, or taskspecific heads for sequence models, and are typically designed for transformerbased architectures.</p><p>The setting studied in this paper is different: classical document classification with TF-IDF features and a linear-softmax head. While the techniques developed for language models could in principle be adapted to simpler pipelines, existing methods do not exploit the specific structure of class-level deletions in multi-class document classifiers. Here, the goal is to remove a full label and all of its training examples while preserving the model's learned ordering over the remaining labels. Unlike point deletions, class-level unlearning simultaneously alters the empirical label distribution and the geometry of multiple decision boundaries.</p><p>A central design choice here is how the model should behave on deletedclass documents. A simple and commonly referenced approach in document classification is to randomly reassign removed samples across the remaining classes ("Random Relabeling") <ref type="bibr" target="#b7">[9]</ref>. Although easy to implement, this destroys the score ordering learned by the original model, often degrading utility and inducing unstable decision regions. Our proposed method addresses this by combining a deterministic next-top-1 decision rule with a single Hessian-based update.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Membership Inference Attack</head><p>Membership inference attacks (MIAs) evaluate whether a model reveals if a particular data point was part of its training dataset. A central framework is the shadow-model approach, in which an adversary trains auxiliary models to mimic a held-out target model and then uses confidence scores to distinguish members from non-members <ref type="bibr" target="#b21">[23]</ref>. Follow-up work generalizes these ideas to a broader range of models and data regimes and shows that overfitting strongly correlates with privacy risk, and that membership inference remains a concern even for synthetic or heavily processed data <ref type="bibr" target="#b22">[24,</ref><ref type="bibr" target="#b23">25,</ref><ref type="bibr" target="#b24">26]</ref>.</p><p>These results motivate our privacy metrics. By measuring membershipinference ROC-AUC on both retained-class and deleted-class examples, we can quantify how much the proposed unlearning procedure reduces membership leakage, especially for the class that is supposed to be "forgotten."</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Problem Formulation</head><p>Setting and notation. Let D = {(x i , y i )} n i=1 be a training corpus with documents x i ∈ X and labels y i ∈ Y = {1, . . . , K}. A classifier with parameters W produces class probabilities</p><formula xml:id="formula_0">p W (y | x) = softmax s W (x) y ,</formula><p>where s W (x) ∈ R K are model scores (architecture-agnostic). The empirical objective is</p><formula xml:id="formula_1">ℓ(W ; D) = 1 n n i=1 L s W (x i ), y i + Ω(W ),</formula><p>with a standard loss L (e.g., cross-entropy) and regularizer Ω. Let the following denote the trained model</p><formula xml:id="formula_2">W ⋆ = arg min W ℓ(W ; D).</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Class-level deletion.</head><p>Given a target class c ∈ Y, the request is to forget all its training examples D c = {(x i , y i ) : y i = c}.</p><p>The retained dataset and label set are D -c = D \ D c and Y -c = Y \ {c}, respectively.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Unlearning objective.</head><p>An unlearning operator U c maps (D, W ⋆ ) to unlearned model W such that:</p><p>1. Deletion consistency. On any evaluation set supported on Y -c , the performance of W matches that of the complete retraining solution</p><formula xml:id="formula_3">W ⋆ -c = arg min W ℓ(W ; D -c ).</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Viable predictions for removed examples.</head><p>For all x originally labeled c, W produces a distribution over Y -c (i.e., does not route probability mass to the removed class).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Privacy after deletion.</head><p>Membership information about D c is obscured under standard attacks (e.g., MIA), ideally approaching the attack performance against W ⋆ -c .</p><p>We measure (1) via accuracy on Y -c , (2) via probability diagnostics over Y -c (margins, KL), and (3) via removed-class MIA AUC.</p><p>Structure-Preserving Reassignment via Next Top-1 For each deletedclass document x ∈ D c , define the next top-1 label under the pre-unlearning model W ⋆ :</p><formula xml:id="formula_4">ϕ -c (x) = arg max y∈Y-c p W ⋆ (y | x).</formula><p>This answers the counterfactual: If class c had never existed, which class would the deleted-class document be classified to? We refer to x → ϕ -c (x) as a structure-preserving reassignment, since it preserves the learned score ordering among non-removed classes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Golden Standard</head><p>We treat W ⋆ -c as the "Golden Standard" reference. The ideal unlearned model W -c is defined as the classifier retrained from scratch on D -c .</p><p>For a test distribution T over X × Y -c , a utility metric U (e.g., accuracy) and a privacy metric P (e.g., MIA AUC on D c ), we desire</p><formula xml:id="formula_5">U ( W ; T ) ≈ U (W ⋆</formula><p>-c ; T ) and P ( W ) ≈ P (W ⋆ -c ).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>State-of-the-Art Baseline: Random Relabeling</head><p>The current state-of-theart class-level baseline in document classification unlearning is random relabeling <ref type="bibr" target="#b7">[9]</ref>, where each deleted-class document x ∈ D c is reassigned a label sampled uniformly from the remaining set Y -c and the model is fine-tuned or retrained on the modified dataset. By construction, this scheme treats all non-c labels as equally plausible for deleted examples, ignoring the model's pre-existing ranking over Y -c and replacing it with independent random targets. In other words, it injects heavy label noise concentrated on the forget set.</p><p>Prior work has noted that such relabeling-based unlearning can impair generalization or cause over-forgetting in deep models <ref type="bibr" target="#b7">[9,</ref><ref type="bibr" target="#b27">29,</ref><ref type="bibr" target="#b28">30]</ref>, and in our experiments (Section 6) we likewise observe that random relabeling often trades away retained-class utility to achieve privacy on the deleted class.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Requirements Specific to Class-Level Deletions</head><p>1. Order preservation. For x / ∈ D c , the ranking over Y -c under W remains close to that under W ⋆ .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Privacy focus.</head><p>Post-deletion attack advantage on D c should approach chance (AUC ≈ 0.5), while retaining utility on D -c .</p><p>These properties define the target behavior independently of architecture and guide both our method and evaluation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Methodology</head><p>Let D = {(x i , y i )} n i=1 be a labeled corpus with y i ∈ Y and model parameters θ trained to minimize a regularized empirical loss</p><formula xml:id="formula_6">L(θ) = n i=1 ℓ(x i , y i ; θ) + Ω(θ).</formula><p>A deletion request specifies a target class c ∈ Y. After unlearning, the model should (i) forget membership information tied to class c and (ii) preserve predictions among the remaining labels Y -c . We report utility as test accuracy excluding class c, and privacy via retained-class membership-inference AUC.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Top-1 classification reassignment</head><p>For each training point with y i = c, define its next top-1 label under the preunlearning model: r i = arg max</p><formula xml:id="formula_7">k̸ =c s k (x i ; θ),</formula><p>where s k are the model scores (e.g., logits). This deterministic rule preserves the model's score ordering among non-c classes and provides a stable target after deletion. We use this rule to define target reassignment behavior for deletedclass points.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Hessian downweight update</head><p>Recall the regularized empirical loss ∇L(θ). Deleting class c replaces L by</p><formula xml:id="formula_8">L (-c) (θ) = i / ∈Ic ℓ(x i , y i ; θ) + Ω(θ), I c := { i : y i = c }.</formula><p>The new optimizer θ ⋆ satisfies</p><formula xml:id="formula_9">∇L (-c) (θ ⋆ ) = 0.</formula><p>A second-order Taylor expansion of ∇L (-c) around θ gives</p><formula xml:id="formula_10">∇L (-c) (θ ⋆ ) ≈ ∇L (-c) (θ) + H(θ) (θ ⋆ -θ) = -g c (θ) + H(θ) ∆θ,</formula><p>where H(θ) := ∇<ref type="foot" target="#foot_1">foot_1</ref> L(θ) <ref type="foot" target="#foot_0">1</ref> and</p><formula xml:id="formula_11">g c (θ) := i∈Ic ∇ℓ(x i , y i ; θ)</formula><p>is exactly the gradient contribution of the deleted class. Setting the linearized gradient to zero yields the inexact Newton</p><formula xml:id="formula_12">step ∆θ = H(θ) -1 g c (θ), θ ′ = θ -∆θ. (<label>1</label></formula><formula xml:id="formula_13">)</formula><p>We call Eq. ( <ref type="formula" target="#formula_12">1</ref>) a Hessian downweight. It subtracts (downweights) the firstand second-order influence of the deleted terms from the optimality conditions without performing complete retraining.</p><p>In Newton methods, H(θ) -1 maps a desired change in the gradient (here, removing g c ) to a parameter move that cancels it to first order. Intuitively, H -1 rescales each parameter direction by the local curvature: flat directions (small eigenvalues) require larger moves; stiff directions require smaller ones. Under a second-order optimization, θ ′ is the first order approximation to the optimizer obtained by retraining on D -c .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Instantiation for multinomial logistic regression</head><p>For a linear-softmax classifier with weights W ∈ R K×d (no intercept), let P = softmax(XW ⊤ ). The gradient contribution of one sample (x i , y i ) is</p><formula xml:id="formula_14">∇ W ℓ i = (p i -e yi ) x ⊤</formula><p>i , and the Hessian-vector product with V ∈ R K×d is</p><formula xml:id="formula_15">H[V ] = P ⊙ U -P ⊙ (s 1 ⊤ K ) ⊤ X + λV, where U = XV ⊤ ∈ R n×K</formula><p>and s ∈ R n has entries</p><formula xml:id="formula_16">s i = K k=1 P ik U ik (i.</formula><p>e., the per-row sum over classes). Here λ comes from the ℓ 2 regularizer. We compute ∆ = H -1 G c via conjugate gradients using only HVPs, and set</p><formula xml:id="formula_17">W ′ = W -∆.</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Zeroing the removed output at release</head><p>At deployment we make the removed class inert by nulling its output channel (e.g., zeroing the corresponding logit row in a linear-softmax head) and renormalizing probabilities over Y -c . This prevents any downstream consumer from selecting class c.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Baselines &amp; Evaluations</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Baselines</head><p>Hessian Reassignment We will refer to our algorithm as Hessian Reassignment throughout the rest of this paper. This represents the Hessian downweight update (Sec. 4) with top-1 classification reassignment and a zeroed output for the removed class at release.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Random Relabeling (state-of-the-art baseline).</head><p>All training points with y i = c are reassigned uniformly at random to labels in Y -c , after which the model is fine-tuned/updated on the modified corpus. This baseline ignores the original score ordering and serves as the method we aim to outperform. Note that random relabeling keeps all datapoints with y i = c and serves as an approximate unlearning mechanism rather than a deletion-based ground truth.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Complete retraining (Golden Standard).</head><p>We remove all training examples with label c and retrain the classifier from scratch on D -c . This produces the ideal counterfactual model W -c which represents the exact behavior the system would exhibit had class c never been part of the training set.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Metrics</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.1">Model Utility</head><p>We report two accuracy-style utilities:</p><p>Accuracy excluding the removed class. Let y(x) be the post-unlearning prediction over labels Y -c (the removed output is made inert and probabilities re-normalized). We compute</p><formula xml:id="formula_18">Acc \c = 1 |{i : y i ̸ = c}| i: yi̸ =c 1{ y(x i ) = y i }.</formula><p>Agreement on the removed class w.r.t. the golden standard. Let I c = {i : y i = c} be the indices of the deleted class. Let y ours (x) denote our model's prediction after unlearning and y GS (x) denote the prediction from complete retraining model W -c (Golden Standard). We measure how well our method reproduces the golden standard on the removed-class documents:</p><formula xml:id="formula_19">Agree c = 1 |I c | i∈Ic 1 y ours (x i ) = y GS (x i ) .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.2">Privacy (Membership Inference).</head><p>We evaluate membership-inference risk with a fixed attacker trained on shadow models. For a target model after removing class c, let p(x) ∈ ∆ K-1 denote the prediction vector over the remaining classes (i.e., we drop class c and renormalize). The attacker uses a feature vector ϕ(x) that concatenates several statistics derived from the model's prediction on input x. Let ∥ denote vector concatenation. Then</p><formula xml:id="formula_20">ϕ(x) = p(x) ∥ H p(x) ∥ -log p ỹ (x) ∥ gap p(x) ,</formula><p>where entropy is H(p) =j p j log p j , ỹ is the model's top-1 predicted label among the retained classes, and the top-2 probability gap is gap(p) = p (1) -p (2)</p><p>(p (1) ≥ p (2) are the largest two entries of p).</p><p>We instantiate a membership attacker as a scoring function f (x; ϕ) ∈ [0, 1], which takes the feature vector ϕ(x) as input and outputs a membership score (higher values indicating that x is more likely to be a training example). Concretely, f (x; ϕ) is implemented as a logistic regression classifier trained on shadow data to distinguish member (train) vs. nonmember (test) examples using ϕ(x) as features.</p><p>We then report ROC-AUC on the target model under two filters:</p><formula xml:id="formula_21">AUC ret = ROC-AUC {i : y i ̸ = c} , AUC c = ROC-AUC {i : y i = c} .</formula><p>Lower ROC-AUC scores indicate a stronger privacy guarantee. In particular we desire AUC c ≈ 0.5.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Datasets and Experimental Setup</head><p>Datasets. We evaluate on three widely used multi-class document classification benchmarks: 20 Newsgroups, AG News, and DBPedia-14. These datasets are standard in text classification research and offer complementary levels of difficulty and class granularity, making them well-suited for studying class-level unlearning. Specifically, 20 Newsgroups contains documents from 20 balanced topics spanning technology, politics, recreation, and science. Its relatively high number of classes and moderate document length make it a challenging test of whether unlearning preserves fine-grained decision boundaries.</p><p>AG News includes news articles labeled into 4 broad categories. Its lower intrinsic dimensionality allows us to test whether our method remains stable when classes are coarse-grained and semantically distinct, a setting where random relabeling tends to be particularly harmful.</p><p>DBPedia is a 14-class ontology-based dataset derived from Wikipedia, with short, well-structured descriptions. It provides a clean, high-accuracy baseline to assess whether unlearning introduces noise.</p><p>Together, these datasets cover a spectrum of class counts, label semantics, document lengths, and difficulty levels. They form a natural testbed for classlevel unlearning as one class changes the structure of the remaining label space in different ways across each dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Model.</head><p>Our backbone classifier is a multinomial logistic regression model with ℓ 2 regularization, trained on TF-IDF features (Fig <ref type="figure" target="#fig_0">1</ref>). For each dataset, we tokenize, lowercase, remove stopwords, and construct TF-IDF representations using sublinear term frequency, min df=2, and a maximum vocabulary size of 50K. The classifier is trained with L-BFGS until convergence with a gradient tolerance of 10 -5 and regularization strength C = 10.0 unless otherwise noted. A validation split comprising 10% of the training data is used for early stopping. This simple linear-softmax pipeline achieves strong baseline accuracy while exposing the influence of curvature (Section 4) in a transparent manner. Unlearning Procedure. For each class c, we compute the class-level gradient term for D c , solve the Hessian-vector system with conjugate gradients (tolerance 10 -4 , maximum 200 iterations), apply the downweight update, and zero the deleted channel at inference. All experiments are repeated over 5 random seeds.</p><p>Attack Model. We adopt the shadow-model membership-inference setup used in prior work. We construct a pooled shadow dataset by repeatedly subsampling the original training corpus into disjoint shadow train/shadow holdout splits and training S = 10 shadow models, each replicating the full training pipeline. For post-unlearning evaluation, each shadow applies the same unlearning procedure (remove class c, apply the Hessian downweight, and zero the removed logit) before emitting prediction vectors.</p><p>For each example, we compute the attacker feature vector ϕ(x) defined in Section 5.2.2, and train a logistic-regression attacker on the pooled shadow features with balanced classes. The attacker is then evaluated on the target model to obtain AUC ret and AUC c .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">Model Utility</head><p>We measure utility on the following conditions in Table <ref type="table" target="#tab_0">1</ref>:  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Confidence Distribution</head><p>To understand how unlearning affects the model's behavior, we study changes in confidence. For a classifier with output probabilities p(x), the confidence that the model assigns to a label y is captured by the top-1 probability margin</p><formula xml:id="formula_22">m(x; y) = p y (x) -max j̸ =y p j (x).</formula><p>A positive margin means the model prefers y over all alternatives (confident correct prediction); a negative margin means some other label has higher probability (confident misprediction). Values near 1 correspond to near-total confidence, values near 0 to uncertainty, and values near -1 to high confidence in a wrong label.</p><p>Target-class documents. We first examine test examples whose original label is the deleted class c. Before unlearning (Fig. <ref type="figure" target="#fig_2">2a</ref>), these examples have margins m(x; c) that are mostly large and positive, indicating that the model strongly prefers class c on inputs it has been trained to recognize. After unlearning (Fig. <ref type="figure" target="#fig_2">2b</ref>), we treat the Golden Standard reassignment ỹ(x) (obtained from retraining on D -c ) as the reference label and plot m(x; ỹ(x)). The postunlearning distribution again shows large positive margins: the model now assigns high confidence to the next-top-1 labels in Y -c rather than to the removed class. Retained-class documents We next consider test examples with labels in the retained set Y -c . For these, we use the true label as reference and plot m(x; y) before and after unlearning (Fig. 3). In both cases, margins are sharply concentrated near 1.0. The model remains highly confident and correct on retained classes. Visually, the two curves are almost indistinguishable. Quantitatively, a Kolmogorov-Smirnov test on the before/after distributions yields D = 0.0056, p = 1.00, indicating no measurable statistical distributional shift after unlearning. The update therefore targets the removed class without disturbing how confident the model is on the remaining labels. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3">Model Privacy</head><p>We evaluate membership-inference (MIA) risk with the fixed shadow-model attacker as described in Section 5.2.1. For each method, we report ROC-AUC on (i) documents whose labels are in the retained set (AUC ret ) and (ii) documents whose true label equals the removed class (AUC c ). Table <ref type="table" target="#tab_1">2</ref> summarizes results across datasets. In this setting, an ROC-AUC of 1.0 corresponds to a perfect attacker that can always distinguish training examples from non-members, and an ROC-AUC of 0.5 corresponds to a random-guess attacker that does no better than flipping a fair coin. Values closer to 0.5 therefore indicate stronger privacy, while values well above 0.5 indicate leakage. Across all three datasets, Hessian Reassignment consistently drives the Target AUC (deleted class) toward the random-guess regime of 0.5. AUC c drops from roughly 0.69 (pre-unlearning) and 0.65 (Random Relabeling) on 20 Newsgroups to 0.51 with our method, and shows similar behavior on AG News and DBPedia-14. At the same time, the Retain AUC (non-deleted classes) remains in the same range as the baselines. This pattern means that the Hessian downweight step is particularly effective at erasing membership information tied to the deleted class, without materially harming the privacy of the retained classes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.4">Noise Trade-Offs</head><p>We study the privacy-utility trade-off by injecting Gaussian logit noise at release after our Hessian downweight. For each regularization C and privacy target τ (desired AUC ret ), we search the smallest σ * such that AUC ret ≤ τ , and we report (i) retained-class accuracy at σ * and (ii) log 10 σ * . Figure <ref type="figure" target="#fig_4">4</ref> illustrates our results. For moderate τ (e.g., 0.6), σ ≈ 0 across most C and utility remains maximal. Pushing τ toward 0.5 requires nonzero noise chiefly at larger C, with a measured but localized utility drop. In all other settings, utility is essentially unchanged, indicating that our method already yields strong privacy on the deleted class without sacrificing performance on retained classes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.5">Model Efficiency</head><p>We measured end-to-end time to produce the released model after a deletion request for both full retraining (Gold Standard) and Hessian Reassignment.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Discussion</head><p>This work shows that deterministic next-top-1 reassignment through a single Hessian downweight step provides a practical route to class-level unlearning for document classifiers. Empirically, Hessian Reassignment matches Golden Standard (complete retraining) on retained-class utility and consistently surpasses Random Relabeling. The retained-class confidence distribution remains effectively unchanged (e.g., KS p=1.0 on 20 Newsgroups), while the model is confident in its next top-1 prediction for the target class. Privacy follows suit: membership-inference ROC-AUC on the target class moves toward chance (AUC c ≈ 0.5) without sacrificing retained-class accuracy.</p><p>The top-1 reassignment preserves the model's relative score ordering among non-target labels, avoiding contradictory supervision that random relabeling introduces. The Hessian downweight then acts as an inexact Newton correction, canceling the deleted class's first-order influence using the local curvature, yielding a parameter move that respects the existing geometry of the decision boundaries. As a result, no iterative retraining is required.</p><p>For multi-class text settings with moderate regularization, the method is a strong default: it achieves near-retraining utility on retained classes and drives the target-class MIA toward 0.5 without extra noise. When AUC ret remains above a policy threshold, our heatmaps indicate that only small logit noise is needed to close the gap.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">Future Work</head><p>Looking ahead, several directions appear promising. First, the Hessian downweight step could be adapted to richer text pipelines, including neural networks and transformer models. Additionally, developing lightweight certificates that quantify how much influence remains after the downweight update would move the approach closer to provable guarantees. Together, these directions would help translate the simplicity of our framework to a wider range of modern NLP systems.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="9">Conclusion</head><p>We presented a simple, efficient algorithm for class-level unlearning in document classification: deterministically reassign deleted-class examples to their next top-1 label and apply a single Hessian downweight to remove the deleted class's first-order influence. Across standard text benchmarks, Hessian Reassignment matches the Golden Standard (complete retraining) on retained-class accuracy, substantially outperforms Random Relabeling, and drives targetclass membership-inference AUC toward chance, all while leaving retained-class confidence distributions effectively unchanged.</p><p>Conceptually, next-top-1 reassignment preserves the model's learned ordering among the remaining labels, and the downweight step uses local curvature to make the smallest corrective move consistent with that structure. Practically, this yields a training-free alternative to complete retraining with strong utility-privacy balance. </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Architecture of the backbone document classifier.</figDesc><graphic coords="10,137.83,351.45,335.60,147.20" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><figDesc>(a) Overall accuracy on the pre-unlearning model (b) Post-unlearning accuracy on the retain classes with Golden Standard (c) Post-unlearning accuracy on the retain classes with Random Relabeling (d) Post-unlearning accuracy on the retain classes with Hessian Reassignment (e) The agreement rate on test items with y=c between the Golden Standard and Hessian Reassignment, i.e., the fraction of deleted-class test documents for which both methods predict the same label among the retained classes.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Confidence Distribution on Target Class</figDesc><graphic coords="12,138.07,380.80,163.26,107.73" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Confidence Distribution on Retain Classes</figDesc><graphic coords="13,133.77,137.75,171.86,112.24" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Privacy-utility heatmaps. Top: retained-class accuracy attained by the minimum noise σ * that achieves the retain-class AUC ret ≤ τ . Bottom: log 10 σ * (purple ≈ 0 noise).</figDesc><graphic coords="14,195.12,256.26,221.00,226.50" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Runtime efficiency</figDesc><graphic coords="15,228.29,137.75,154.67,190.07" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 5</head><label>5</label><figDesc>Figure 5 compares the time to produce the released model on DPBedia-14. Complete Retraining takes roughly ∼ 602 seconds (around 10 minutes), whereas Hessian Reassignment finishes in about ∼ 53 seconds. The gain comes from replacing full optimization over the corpus with a single conjugate-gradient solve using Hessian-vector products. Importantly, this acceleration does not sacrifice quality. Sections 6.1 and 6.3 show retained-class accuracy and target class privacy remaining high.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><figDesc>to thank the MIT PRIMES program for their support and the opportunity to conduct this research. I am also grateful to my mentor, Mayuri Sridhar, for her extensive guidance and help.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Utility comparison and agreement on deleted class.Hessian Reassignment matches the Golden Standard on retained-class accuracy while substantially outperforming Random Relabeling. The agreement on the deleted class is high (≈88%), indicating that the top-1 reassignment used in Hessian Reassignment is closely mirrored by the Golden Standard.</figDesc><table><row><cell>Method</cell><cell cols="3">20 Newsgroup AG News DBPedia-14</cell></row><row><cell>Pre-Unlearning</cell><cell>93.58%</cell><cell>92.14%</cell><cell>98.33%</cell></row><row><cell>Golden Standard</cell><cell>93.73%</cell><cell>95.65%</cell><cell>98.43%</cell></row><row><cell>Random Relabel</cell><cell>83.45%</cell><cell>84.58%</cell><cell>88.46%</cell></row><row><cell>Hessian Reassignment</cell><cell>93.15%</cell><cell>95.04%</cell><cell>97.55%</cell></row><row><cell>Unlearned Class Agreement</cell><cell>87.77%</cell><cell>88.16%</cell><cell>90.46%</cell></row><row><cell>Across all three datasets,</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Membership-inference ROC-AUC.</figDesc><table><row><cell>Method</cell><cell>Group</cell><cell>20Newsgroups</cell><cell>AG News</cell><cell>DBPedia</cell></row><row><cell>Pre-</cell><cell>Retain</cell><cell>0.6635</cell><cell>0.5569</cell><cell>0.6832</cell></row><row><cell>Unlearning</cell><cell>Target</cell><cell>0.6946</cell><cell>0.5510</cell><cell>0.6794</cell></row><row><cell>Random</cell><cell>Retain</cell><cell>0.6346</cell><cell>0.5163</cell><cell>0.6147</cell></row><row><cell>Relabeling</cell><cell>Target</cell><cell>0.5530</cell><cell>0.5181</cell><cell>0.5228</cell></row><row><cell>Hessian</cell><cell>Retain</cell><cell>0.6219</cell><cell>0.5235</cell><cell>0.6234</cell></row><row><cell>Reassignment</cell><cell>Target</cell><cell>0.5109</cell><cell>0.5161</cell><cell>0.5094</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Using H(θ) rather than ∇</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_1"><p>L(-c)  (θ) yields the same first-order correction at θ and is more stable in practice.</p></note>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">The seven sins of personal-data processing systems under GDPR</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shastri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Wasserman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Chidambaram</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<publisher>USENIX HotCloud</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<ptr target="https://gdpr-info.eu/" />
+		<title level="m">General Data Protection Regulation</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Towards making systems forget with machine unlearning</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Symposium on Security and Privacy</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2015">2015. 2015</date>
+			<biblScope unit="page" from="463" to="480" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Machine Unlearning</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Bourtoule</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chandrasekaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Choquette-Choo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Symposium on Security and Privacy</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Making AI forget you: Data deletion in machine learning</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ginart</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Guan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Valiant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zou</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1907.05012</idno>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">NeurIPS. arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">Descent-to-Delete: Gradientbased methods for machine unlearning</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Neel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Roth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sharifi-Malvajerdi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2007.02923</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Understanding Black-box Predictions via Influence Functions</title>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">W</forename><surname>Koh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Liang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<author>
+			<persName><forename type="first">L</forename><surname>Kang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">A</forename><surname>Souibgui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Valveny</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Karatzas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Machine Unlearning for Document Classification</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Towards Scalable Exact Machine Unlearning</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">B R</forename><surname>Chowdhury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Steinhardt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hardt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ICLR</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Machine Unlearning of Features and Labels</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Warnecke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Jha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Machanavajjhala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Backes</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">NDSS</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Allouah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Kerdoncuff</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Bach</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2412.09119</idno>
+		<title level="m">The Utility and Complexity of in-and out-of-Distribution Machine Unlearning</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Machine Unlearning: Challenges in Data Quality and Access</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Kairouz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Raj</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IJCAI</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Leveraging Machine-Unlearning on Pretrained Language Models for Privacy-Preserving Fine-Tuning</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">R U</forename><surname>Rashid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">T</forename><surname>Rahman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">AAAI</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Do Unlearning Methods Remove Information from Neural Networks?</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Deeb</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Roger</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ICLR</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Deciphering the Impact of Pretraining Data on Large Language Models via Machine Unlearning</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Qin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of ACL</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Estimating Training Data Influence by Tracing Gradient Descent (TracIn)</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Pruthi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kale</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Sundararajan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">NeurIPS</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">On Second-Order Group Influence Functions for Black-Box Predictions</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Basu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>You</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Feizi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ICML</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Influence Functions in Deep Learning Are Fragile</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Basu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Pope</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Feizi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ICML</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Training Data Influence Analysis and Estimation: A Survey</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Hammoudeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Lowd</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Machine Learning</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Unlearning Traces the Influential Training Data of Language Models</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Isonuma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kawakami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Suzuki</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACL</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title level="m" type="main">Diff-In: Data Influence Estimation with Differential Approximation</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Qi</surname></persName>
+		</author>
+		<idno>ICLR 2025</idno>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Membership Inference Attacks Against Machine Learning Models</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Shokri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Stronati</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Shmatikov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Symposium on Security and Privacy</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">ML-Leaks: Model and Data Independent Membership Inference Attacks and Defenses on Machine Learning Models</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Salem</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Humbert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Berrang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Fritz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Backes</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">NDSS</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Privacy Risk in Machine Learning: Analyzing the Connection to Overfitting</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yeom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Fredrikson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Jha</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE CSF</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<title level="m" type="main">Membership Inference Attacks Against Synthetic Health Data</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">A</forename><surname>Malin</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<publisher>npj Digital Medicine</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Unlearn What You Want to Forget: Efficient Unlearning for LMs</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Yang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">EMNLP</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Chien</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Niu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Yue</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2402.15159</idno>
+		<title level="m">Machine Unlearning of Pre-Trained Large Language Models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Towards Natural Machine Unlearning</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Huang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE TPAMI</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">Random Relabeling for Efficient Machine Unlearning</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ghosh</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2305.12320</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

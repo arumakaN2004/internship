@@ -1,0 +1,1156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Maintaining Stability and Plasticity for Predictive Churn Reduction</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">George</forename><surname>Adam</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="department">Department of Computer Science</orgName>
+								<orgName type="institution">University of Toronto</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Benjamin</forename><surname>Haibe-Kains</surname></persName>
+							<email>benjamin.haibe.kains@utoronto.ca</email>
+							<affiliation key="aff1">
+								<orgName type="department">Department of Medical Biophysics</orgName>
+								<orgName type="institution">University of Toronto</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Anna</forename><surname>Goldenberg</surname></persName>
+							<email>anna.goldenberg@utoronto.ca</email>
+							<affiliation key="aff2">
+								<orgName type="department">Department of Computer Science</orgName>
+								<orgName type="institution">University of Toronto</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Maintaining Stability and Plasticity for Predictive Churn Reduction</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">48D6F6AADD3CE5B694064489860E5E5A</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:46+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Deployed machine learning models should be updated to take advantage of a larger sample size to improve performance, as more data is gathered over time. Unfortunately, even when model updates improve aggregate metrics such as accuracy, they can lead to errors on samples that were correctly predicted by the previous model causing per-sample regression in performance known as predictive churn. Such prediction flips erode user trust thereby reducing the effectiveness of the human-AI team as a whole. We propose a solution called Accumulated Model Combination (AMC) based keeping the previous and current model version, and generating a meta-output using the prediction of the two models. AMC is a general technique and we propose several instances of it, each having their own advantages depending on the model and data properties. AMC requires minimal additional computation and changes to training procedures. We motivate the need for AMC by showing the difficulty of making a single model consistent with its own predictions throughout training thereby revealing an implicit stability-plasticity tradeoff when training a single model. We demonstrate the effectiveness of AMC on a variety of modalities including computer vision, text, and tabular datasets comparing against state-ofthe-art churn reduction methods, and showing superior churn reduction ability compared to all existing methods while being more efficient than ensembles.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Model updates are necessary for many machine learning applications to improve performance over time <ref type="bibr" target="#b29">[30]</ref>. Performance evaluation using common aggregate metrics such as accuracy can hide nuanced differences between the original model and updated model <ref type="bibr" target="#b15">[16,</ref><ref type="bibr" target="#b12">13]</ref>. For example, models can make diverse errors at the sample level where switching from one model to another can cause perceived instability from the perspective of users even if overall the models perform the same, or the new model is better. This perceived instability is particularly relevant in decision support settings where the user and model can be viewed as a team, and trust is required to maximize the model's utility. Trust is the probability that the user will accept/incorporate the model's predictions as part of their decision making. It is conditional on the particular sample being predicted since the model might not make any mistakes on easy samples, thus enabling the user to have a high degree of trust on such samples. As the user works with the model for some time, they develop a mental model of when it is likely to be correct. The utility of the model to the workflow that it is supporting can be measured by the increase in speed or improvement in outcomes relative to a human-only version of the workflow. Utility therefore depends on trust since if a user does not trust the model's predictions, the model cannot support decisions. The flipping of predictions made by a new model relative to a base model is referred to as predictive churn <ref type="bibr" target="#b10">[11]</ref>. Not all churn is undesirable as prediction flips which result in correct classification are ideal, and flips between erroneous predictions are benign. Thus, we focus on negative flips (NFs) or relevant churn: samples correctly predicted by the base model and incorrectly predicted by the new model. Negative flips cause distrust because the user's previous idea of what samples the model should predict correctly is invalidated, thus decreasing utility <ref type="bibr" target="#b39">[40,</ref><ref type="bibr" target="#b3">4]</ref>.</p><p>Reducing negative flips has received more attention recently as the adoption of ML grows, with the most common solutions being variance reduction and prediction matching using ensembles and distillation respectively. Ensembles aim to average out the stochastic aspects of neural network training resulting from random initialization, data augmentation, stochastic regularization techniques such as dropout, and the non-convex nature of the loss landscape <ref type="bibr" target="#b41">[42]</ref>. They do so at a large computational cost since in order to reduce churn, the base model must be an ensemble, as does the new model, and this increases both training and inference costs linearly with the number of models in the ensemble. The assumption that the base model is an ensemble is impractical since any model that has already been deployed is not amenable to this technique. Distillation instead tries to balance learning on a combination of true labels and the base model's predictions thus introducing a stability-plasticity tradeoff. Focusing too much on matching base model predictions inhibits the ability to learn from new data, and ignoring the base model's predictions does not limit churn <ref type="bibr" target="#b18">[19]</ref>. To address the limitations of existing approaches, we make the following contributions:</p><p>1. Show that completely eliminating negative flips between epochs when training a single model is infeasible even on small datasets. This instability compounds the stability-plasticity tradeoff that prediction-matching methods such as distillation have, motivating the need for a method which does not suffer from these limitations (Section 4).</p><p>2. Introduce AMC: a general framework used to combine base and new model outputs for churn reduction. Provide several versions of AMC giving practitioners the flexibility to adjust for efficiency depending on their use case (Section 5).</p><p>3. Show superior churn reduction performance compared to distillation and ensembles. In particular, when combining average prediction confidence throughout training with final model prediction confidence to choose between models, churn is decreased substantially compared to using either score individually. We also investigate what role model calibration plays in reducing churn when (Section 6).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Related Works</head><p>Predictive churn has been mentioned in the literature under other terms such as performance regression and model backward compatibility. We focus on the model adaptation notion of churn where the goal is to learn a new model with the same architecture as the base model while leveraging additional data.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Distillation Methods</head><p>The most efficient class of methods for reducing churn are based on distillation <ref type="bibr" target="#b14">[15]</ref> where the optimization objective is modified to include a term that biases the predictions of the new model towards those of the base model. Fard et al. introduced the general concept of a stabilization operator meant to allow learning on new data while keeping predictions consistent with the base model. The stabilization operator used is referred to as anchor loss by other works, and is a distillation-based objective which trains on a mixture distribution of the ground truth one-hot targets and predictions made by the base model, similar to label smoothing <ref type="bibr" target="#b26">[27]</ref>. Anil et al. proposed co-distillation for reducing the variance notion of churn such that predictions are reproducible even when it is not feasible to control the random initialization. Co-distillation works by training 2 models in parallel using each other's predictions for distillation, and only one of the models is kept upon convergence. This procedure is then repeated, again keeping just one of the models upon convergence such that the churn between the two runs is significantly less than when training two models independently from different initializations.</p><p>Bhojanapalli et al. built upon co-distillation by combining it with entropy regularization for further churn reduction. Both co-distillation and anchor loss modify the training procedure for the base model which is impractical for models that are already deployed. Jiang et al. address this limitation with an objective similar to anchor loss that achieves SOTA churn reduction in the model adaptation setting. Yan et al. introduced a new distillation objective called focal loss where samples correctly predicted by the base model undergo a stronger distillation loss than other samples thereby allowing the new model to learn more on samples that the base model predicted incorrectly.</p><p>Ensemble Methods Yan et al. and Bahri and Jiang showed that though impractical due to their high training and inference costs, ensembles operating in logit space are by far the most effective way of reducing churn. Instead of having a single base model and single new model, ensembles in the context of churn reduction use a collection of base models and a collection of new models. In an attempt to reduce ensemble inference cost, Zhao et al. distill the knowledge from the average logits of an ensemble to a single model. Their method ELODI was shown to be more efficient, but not quite as effective in terms of both accuracy and churn reduction as ensembles. ELODI also requires training an ensemble for both the base and new model prior to applying distillation, so it is still very expensive, and is not applicable to already deployed models. Yan et al. showed that much of the churn reduction benefit of ensembles is due to the increase in accuracy, though some can be attributed to the decreased variance. Cai et al. showed that storing models over time is effective for reducing churn in the structured prediction setting for both syntactic and semantic parsing tasks. In particular, they focus on the case of switching from one type of parser to another (model upgrade), rather than our setting of accumulating more data over time (model adaptation). A re-ranking procedure is used where the new model generates a set of candidate predictions, and the base model chooses from these predictions which is fundamentally different from AMC and is not applicable to classification tasks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Problem Setup</head><p>The task of interest is supervised classification setting where</p><formula xml:id="formula_0">D train = {(x (i) , y (i) )} ntrain i=1 is our initial training data comprised of samples x ∈ R d , y ∈ [k].</formula><p>We would like to learn the parameters θ of a model f (•; θ) where f : R d → R k . Let ℓ be the cross-entropy loss, and φ : R k → ∆ k be the Softmax function mapping from logits to the k -1 dimensional simplex. The parameters of the base model θ base are obtained via empirical risk minimization</p><formula xml:id="formula_1">θ base = arg min θ 1 |D train | (x,y)∈Dtrain ℓ(φ(f (x; θ)), y)</formula><p>where ℓ is the cross entropy loss function. Given additional data D update we would like to learn new parameters θ new such that the churn between θ base and θ new is less than a tolerance . Specifically, let D = D train ∪ D update , and σ : R k → [k] be the arg max function mapping from soft model scores to a hard prediction. We use f b and f n to denote f (•; θ base ) and f (•; θ new ) for cleaner notation. The churn-constrained optimization problem is formulated as follows <ref type="bibr" target="#b18">[19]</ref> </p><formula xml:id="formula_2">min fn 1 |D| (x,y)∈D ℓ (φ (f n (x)) , y) s.t. C(f b , f n ) &lt; C(f b , f n ) := 1 |D| (x,y)∈D 1[σ(f b (x)) = σ(f n (x))]</formula><p>We use a hard definition of churn is used rather than the soft, divergence-based churn provided by <ref type="bibr" target="#b18">[19]</ref>. We follow the standard assumption in the churn reduction literature that D train and D update are sampled from the same distribution p(x, y). This ensures that observed churn is attributable to updating, and is not confounded by changes in data distribution.</p><p>Jiang et al. showed that the above constrained optimization problem is equivalent to distillation by training with a mixture of the ground truth one-hot target and output probability from</p><formula xml:id="formula_3">f b min fn 1 -α |D| (x,y)∈D ℓ(φ(f n (x)), y) + α |D| (x,y)∈D ℓ(φ(f n (x)), φ(f b (x))) (<label>1</label></formula><formula xml:id="formula_4">)</formula><p>where α is a hyperparameter. Distillation introduces an explicit stability-plasticity tradeoff between learning on new data and matching the predictions of the base model which can be controlled by varying α. It allows for substantial churn reduction and is SOTA among non-ensemble based methods <ref type="bibr" target="#b18">[19]</ref>, but achieving further churn reduction requires limiting the performance of f n .</p><p>In addition to negative flips, C(f b , f n ) also counts samples that both f b and f n predict incorrectly, what can be considered as benign flips. Negative flips are most disruptive to user-model workflows, so the relevant churn quantity that focuses on negative flips instead is the focus of our work <ref type="bibr" target="#b37">[38]</ref> </p><formula xml:id="formula_5">C rel (f b , f n ) = 1 |D| (x,y)∈D 1 [σ(f n (x)) = σ(f b (x)) ∧ σ(f b (x)) = y]</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Feasibility of Self-Consistent Learning</head><p>While churn is defined above between to occur between two models trained on different data, it is important to note that it also occurs during the course of training a single model. <ref type="bibr" target="#b34">[35]</ref> introduced the notion of a forgetting event where if ŷt i = arg max k f (x i , θ t ) and acc t i = 1[ŷ t i = y i ], then a forgetting event occurs at epoch t + 1 if acc t i &gt; acc t+1 i . On CIFAR-10, it was discovered that only ∼ 15k samples are unforgettable (i.e. no forgetting event occurs once correctly predicted the first time), meaning that the remaining ∼ 35k samples have unstable predictions during training. <ref type="bibr" target="#b31">[32]</ref> observe that samples which undergo the most prediction flips during training tend to be the samples which incur negative flips between model versions. Furthermore, if f n forgets its own predictions during training, this can limit the effectiveness of churn reduction methods such as distillation which rely on matching predictions between models. This is because even if f n matches the prediction of f b on a sample x at some timestep t, this might not longer be true at timestep t + 1. Hence, a churn reduction method that works by regularizing f n should ideally also make model training more stable for maximum churn reduction. We hypothesize that some of the negative flips from one epoch to another can be attributed to samples being incompatible with a given update. We define gradient compatibility as the cosine similarity between the batch gradient and individual sample gradient</p><formula xml:id="formula_6">g i = ∇ θ ℓ(φ(f (x (i) ; θ)), y (i) ) g = 1 |B| i∈B g i comp(g, g i ) := g, g i ||g|| ||g i ||</formula><p>The set of incompatible samples when performing a weight update on a given batch with set of indices B is then S inc = {(x (i) , y (i) ) ∈ D | comp(g, g i ) &lt; 0}, i.e. samples that incur an increase in loss when taking a step in the direction of the average gradient. The blue region in figure <ref type="figure" target="#fig_3">1a</ref> shows the distribution of cosine similarities between the average gradient and per-sample gradients at a given timestep when training a LeNet model on SVHN. Even as the model fits the training data increasingly well, there are still many incompatible samples.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Reduction of Incompatible Gradients</head><p>Reducing incompatible gradients can be formulated as a quadratic programming problem as follows</p><formula xml:id="formula_7">min g 1 2 ||g -g|| 2 2 s.t. g, g j ≥ 0 ∀j ∈ [B]</formula><p>Solving the dual of this quadratic programming problem is more efficient in many cases since the optimization is done over the number of samples in the training set B instead of being over the number of parameters in the model which can easily reach millions for moderate size CNNs (details in appendix J). We perform experiments on a 1000 sample subset of SVHN using a learning rate of 0.0005 to show how effective the above formulation is at reducing negative flips compared to regular gradient descent. Results for additional hyperparameter settings can be found in appendix J. Note that the above formulation can only limit all incompatible samples when doing full-batch gradient descent, which is the setting we consider in our experiments. Figure <ref type="figure" target="#fig_3">1a</ref> shows that this constrained gradient descent is very effective at eliminating nearly all incompatible samples. Figure <ref type="figure" target="#fig_3">1c</ref> shows that both the constrained and vanilla optimization gradient descent are able to achieve 100% training accuracy, and loss decreases monotonically so the source of negative flips cannot be attributed to using a learning rate that is too large. The two gradient descent variants make a similar number of NFs until roughly epoch 6000, at which point the number of NFs made by vanilla gradient descent increases rapidly. Initially when accuracy is low, incompatible gradients mainly cause benign flips since most samples are incorrectly predicted. As the set of correctly predicted samples becomes larger, incompatible gradients have an increased potential for causing NFs, thus explaining the increase in NFs by vanilla gradient descent once a high enough accuracy is reached. Some NFs persist even when using constrained gradient descent suggesting that incompatible gradients are not the only explanation for NFs. Indeed, it is possible for an NF to occur while the cross-entropy loss on a sample decreases. This is because cross-entropy loss uses only the predicted probability for the ground truth class. If the predicted probability for another class j is close to that for the ground truth class y (ψ(f (x)) y -max j =y ψ(f (x)) j &lt; ), then it is possible for the class j output to increase more than class y, thus changing ranking and causing an NF. Since neural networks are biased towards learning simple functions early on during training <ref type="bibr" target="#b27">[28,</ref><ref type="bibr" target="#b16">17]</ref>, negative flips during this early stage may be inevitable. NFs on complex or ambiguous samples may also be inevitable since such samples can require memorization to be predicted correctly, and this memorization is at odds with the generalizable features learned from easier samples.</p><p>In summary, the performance of a prediction matching churn reduction method, of which distillation is a prime example, is limited by both an explicit stability-plasticity tradeoff, and prediction instability while training f n . In order to avoid these limitations, we propose allowing f n to learn unconstrained, keeping the new model's predictions when it is more likely to be correct than the base model, and reverting to the base model otherwise.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Accumulated Model Combination (AMC)</head><p>We begin by highlighting the challenges of using ensembles for churn reduction, then introduce the proposed method AMC. as well as some possible scores that AMC can use to choose between models, and an alternative learning-based approach to AMC. The ensemble approach for reducing churn requires that both the base and new model are ensembles:</p><formula xml:id="formula_8">F base = {f (1) b , ..., f (M ) b }, F new = {f (1) n , ..., f (M ) n</formula><p>}, where M is the number of models per ensemble, and inference is done by averaging the logits of the ensemble predictions F(x) = 1 M M i=1 f (i) (x). Since ensembles result in both a more accurate base model and new model, most of the churn reduction advantages come from the increase in accuracy, with some additional benefit coming from less variance in predictions as shown by <ref type="bibr" target="#b41">[42]</ref>. Using ensembles for churn reduction has two major challenges which limit its feasibility in practice. First, it increases both training and inference costs by a factor of M which can be prohibitively expensive. Second, since the base model needs to be an ensemble, it is not possible to apply this approach to a deployed model.</p><p>To bypass these limitations, and reduce churn even further, we introduce AMC (see appendix figure <ref type="figure" target="#fig_3">11</ref> for illustration) : an approach that fuses the output of f b and f n using a meta model ψ to generate the final prediction. There are two categories of approaches for ψ: choosing between the outputs of f b and f n , and generating a new output using f b (x) and f n (x) as input features.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Choosing Between f b and f n</head><p>Let S be a set of scoring functions s : H × R d → R where H is the set of all models we consider, and define</p><formula xml:id="formula_9">ψ(x; f b , f n ) := f n (x) s∈S [s(f n , x) &gt; s(f b , x)] f b (x) otherwise</formula><p>By choosing between f b and f n , the meta-model ψ cannot make additional negative flips by definition, so churn is strictly reduced. Since f b and f n are not required to be ensembles, this approach trains M -1 models fewer than the ensemble approach at each update. Most of all, it allows for churn reduction even for an already deployed base model. We analyze the case where there is a single score based on prediction confidence and prove that ψ in this case reduces churn while maintaining or improving accuracy relative to f n . X, Y are capitalized to indicate that they are random variables rather than particular observations jointly distributed according to p(x, y). Average Confidence Prediction stability over time when training f b and f n is used to create a score that complements Conf. Stability has been shown to be a proxy for sample difficulty <ref type="bibr" target="#b34">[35,</ref><ref type="bibr" target="#b25">26]</ref>, so it may help in reducing the NFs that cannot be identified by Conf. We define AvgConf as the average confidence of a model across training epochs for the final predicted class s = 1 T T t=1 φ(f t (x)) ŷ where ŷ = arg max k f T (x), T is the number of epochs, and f t is a saved model checkpoint at epoch t. Unlike works that use stability measures for characterizing datapoint difficulty, AvgConf used for AMC does not require setting a threshold to define what stable and unstable is since the comparison being made is a relative one between f b and f n . Computing the exact AvgConf for a test sample would remove the computational advantage of AMC since it requires storing T checkpoints and performing inference with them. We show how to overcome this limitation by computing an approximate AvgConf for test samples in appendix L where the complexity is shown to be subsumed by the inference cost of deep networks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Generating New Predictions Using f b and f n</head><p>An alternative to choosing between model outputs is to learn a meta-model that makes predictions using the outputs of f b and f n . This is known as stacking and it is able to correct the mistakes of both f b and f n . Stacking has been around for decades <ref type="bibr" target="#b35">[36]</ref>, though it has not been explored for churn reduction <ref type="bibr" target="#b33">[34]</ref>. A model h * : R k × R k → R k is learned to maximize accuracy on the validation set</p><formula xml:id="formula_10">h * = arg min h∈H 1 |D val | (x,y)∈D val ℓ(h(f b (x), f n (x)), y) ψ(x; f b , f n ) = h * (f b (x), f n (x))</formula><p>where H is the hypothesis space for the learned combination. We use 5-fold cross validation to select the best h. This approach is referred to as AMC Learned throughout the text. Choices of h investigated include logistic regression, random forest, and gradient boosted decision trees. Hyperparameter choices are listed in appdendix C. Note that this formulation is general and allows for model types which make hard or soft predictions to be used.</p><p>A possible limitation of AMC Learned is that unlike the score-based version of AMC, it is capable of introducing additional errors relative to f n . To ensure that AMC Learned reduces negative flips beyond the increase in accuracy that it provides, we propose using a distillation-based objective similar to eq 1 when learning h</p><formula xml:id="formula_11">h * = min h∈H 1 -α |D val | (x,y)∈D val ℓ(φ(h(f b (x), f n (x))), y) + α |D val | (x,y)∈D val ℓ(φ(h(f b (x), f n (x))), φ(f b (x)))</formula><p>This restricts the model class to neural networks. Details about the architecture used can be found in the appendix D. This version of AMC is referred to as AMC Distill in the text.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Results</head><p>Data Our objective is to demonstrate a practical deployment scenario where a model is trained as soon as we accumulate sufficient data. This enables us to immediately begin making predictions during deployment (provide utility), and model updates are performed as new data is gathered. Such an approach is preferable to delaying the model's availability to users until a large-scale dataset has been collected. We largely follow the experimental setup of <ref type="bibr" target="#b18">[19]</ref> and focus on benchmark computer image classification datasets, as well as text and tabular classification datasets. Data splits for training/validation/update can be found in appendix A. The split sizing was chosen such that f n has a clear accuracy increase over f b justifying a model update. All datasets used have a pre-defined test partition which is used for final evaluation. The following datasets and architectures are used 1. CIFAR10, CIFAR100 <ref type="bibr" target="#b20">[21]</ref>, STL10 <ref type="bibr" target="#b7">[8]</ref> using ResNet18 <ref type="bibr" target="#b13">[14]</ref>, and FairFace <ref type="bibr" target="#b19">[20]</ref> using ResNet50.</p><p>2. MNIST <ref type="bibr" target="#b22">[23]</ref>, EMINST <ref type="bibr" target="#b8">[9]</ref>, KMNIST <ref type="bibr" target="#b6">[7]</ref>, FashionMNIST <ref type="bibr" target="#b36">[37]</ref>, SVHN <ref type="bibr" target="#b28">[29]</ref> using LeNet-5 <ref type="bibr" target="#b21">[22]</ref> 3. AG News <ref type="bibr" target="#b40">[41]</ref>, IMDB <ref type="bibr" target="#b24">[25]</ref> text classification using a Transformer architecture. Adult Income Prediction <ref type="bibr" target="#b9">[10]</ref>, and Human Activity Recognition (HAR) <ref type="bibr" target="#b9">[10]</ref> using a fully connected architecture.</p><p>Training: Early stopping like in <ref type="bibr" target="#b18">[19]</ref> is used to avoid having to find an optimal fixed number of epochs for each dataset/method combination which is complicated by the fact that f n has access to more data and would require a different number of epochs than f b . f b is trained on D train , and f n is trained from scratch on D train ∪ D update . More training details can be found in appendix A. All experiments are done with 10 random seeds, and the mean accuracy/churn is reported in the tables.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">SOTA Method Comparison</head><p>Jiang et al. investigated several churn reduction baselines and found that distillation outperforms all of them. Results for some of these baselines are included in the appendix due to space limitations, with distillation and ensembles being the focus in this section, the latter of which is known to be the SOTA churn reduction method <ref type="bibr" target="#b37">[38,</ref><ref type="bibr" target="#b41">42]</ref>. The no regularization baseline which trains f n from a random initialization is denoted by Cold, and training f n using f b as the initialization is denoted by Warm Start. The distillation approach from <ref type="bibr" target="#b18">[19]</ref> shown in Section 3 is used as the SOTA distillation approach to compare against (Distill), with the same search space for the hyperparameter α ∈ {0.1, 0.2, ..., 0.9} as in their paper for a fair comparison. For Ensemble, M ∈ {3, 5, 7} is considered as a larger number of models results in diminishing variance reduction relative to the increase in training costs. Finally, there are 5 versions of AMC considered: confidence score only (AMC Conf), AvgConf score only  The negative flip rate (C rel ) of the considered methods is reported in Table <ref type="table" target="#tab_0">1</ref>. The best performing method for each dataset is bolded. If the observed difference in C rel is not statistically significant (one-sided t-test with α = 0.05), both methods are highlighted. In all cases, AMC outperforms both distillation and ensembles by a significant margin. All methods achieve accuracy as high as no regularization (Cold), or have NA entries otherwise implying that the method would not be used for that dataset since even if it may have good churn reduction ability, the sacrifice in accuracy is not acceptable. This is the same approach that <ref type="bibr" target="#b18">[19]</ref> take to reporting results (churn at cold accuracy), otherwise reporting both accuracy and churn in the same table is distracting and makes it unclear which method should be preferred. We report method accuracy in appendix table 4. Note that AMC achieves more churn reduction than Ensemble at a fraction of the cost, in this case ≈7x less memory, training compute cost, and inference cost. The best version of AMC varies across datasets, though it is clear that AMC Combined and AMC Distill are the top two methods. Due to limited space, confidence intervals are not included in Table <ref type="table" target="#tab_0">1</ref>, but boxplots can be found in Appendix B. Interestingly, AMC Conf and AMC AvgConf are not particularly effective on their own, yet the combination of the two results in better churn reduction than Ensemble. The combined score results in fewer positive flips since the conjunction of conditions will cause f b to be selected more often. However, the reduction in positive flips is similar to that of negative flips, which allows for accuracy to be largely maintained as seen in appendix table <ref type="bibr" target="#b3">4</ref>. Appendix E investigates the effectiveness of several OOD detection scores in choosing between model outputs. AMC Learned is the least effective version at reducing churn for most datasets even though it is the most accurate version (appendix table <ref type="table" target="#tab_3">4</ref>). This shows that our contribution of applying distillation in addition to stacking models (AMC Distill) is fundamental in achieving superior churn reduction since maximizing only for accuracy introduces additional negative flips (appendix M).</p><p>The ensemble size in table <ref type="table" target="#tab_0">1</ref> was limited to 7 as it is unlikely that any practical deployment scenario of a machine learning would allow for scaling the number of models past this limit. However, it is important to verify if there exists a number of models M such that Ensemble matches the churn reduction ability of AMC given possible future developments in making ensembles more efficient. Due to the high cost of these experiments, we focus on CIFAR10, FairFace, and SVHN where there the churn reduction gap between Ensemble and AMC is greatest. Table <ref type="table" target="#tab_1">2</ref> shows the diminishing churn reduction ability of Ensemble as the number of models increases, revealing that AMC is still superior even when M = 17. This demonstrates that the fundamentally different way in which AMC reduces churn compared to other methods cannot be surpassed by naively increasing computational resources, further emphasizing the need for our novel approach.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Role of Calibration</head><p>AMC Conf works best under the assumption that predictions are calibrated, so we investigate if further churn reduction is achievable by improving calibration. The calibration of both models before and after temperature scaling can be seen in Figure <ref type="figure" target="#fig_2">2</ref> for ResNet18 models on CIFAR10. Both expected calibration error (ECE) and maximum calibration error (MCE) are significantly reduced through temperature scaling <ref type="bibr" target="#b11">[12]</ref>. Surprisingly, this does not help reduce churn, or improve model accuracy. Accuracy without scaling is 84.17% and after scaling it is 84.08% while C rel with scaling is 2.17% without scaling and 2.19% with scaling. Appendix table <ref type="table" target="#tab_0">11</ref> shows that calibration results in a total of just 324 total changes in ranking between f b and f n , of which 275 are benign, 20 are good (now choosing the correct model), and 29 are bad (now choosing the incorrect model). This behavior is explained by both f b and f n being systematically overconfident in their predictions prior to temperature scaling, so improved calibration does not affect the ranking in prediction confidence between the models for many samples. Appendix G shows the distribution of prediction confidence on negative flips, focusing on samples that f n predicts with higher confidence than f b and thus cannot be eliminated using Conf. Perfect churn reduction can thus occur only when using a score that sometimes chooses f b even when</p><formula xml:id="formula_12">max k φ(f b (x)) k &lt; max k φ(f n (x)) k .</formula><p>This is precisely what the AvgConf score enables when used with Conf in AMC Combined. The synergy of Conf with OOD scores is examined in appendix E where none of the considered scores are as compatible as AvgConf.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Discussion</head><p>By showing that prediction instability during training may be infeasible to eliminate, and exists in part due to incompatibility between gradients, we motivated the need for a churn reduction method that does not rely on the new model having to match the predictions of the base model. We showed that AMC is capable of bypassing the stability-plasticity tradeoff by reverting to the base model when necessary for stability, and letting the new model learn unconstrained for maximum plasticity. While the performance advantage over distillation and ensembles is clear, the cost of inference increases by a factor of 2 since both the current model at time t, and the previous model t -1 are used for inference. In many cases this is a satisfiable requirement, and companies such as Tesla already use "shadow mode" which simultaneously runs both the old and new model version to compare their predictions for comprehensive evaluation <ref type="bibr" target="#b32">[33]</ref>. Crucially, AMC can be applied to models that are already deployed, whereas the churn reduction ability of ensemble requires the deployed model to be an ensemble. Preferring higher accuracy vs. lower churn is something that is application specific. For online ML APIs, user trust may not be as affected by churn as it would be in medical or financial applications. Therefore, the appropriateness of churn at cold accuracy as a metric is determined by the extent to which model utility depends on user trust. Overall, AMC gives ML practitioners an easy to implement method for maintaining user trust throughout model deployment.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Training Details and Description of Baselines Evaluated</head><p>We use the Adam optimizer with a learning rate of 0.001 for both f b and f n , and a batch size of 32. Data augmentation in the form of random horizontal flips and crops is used for the CIFAR10, CIFAR100, and STL10 datasets <ref type="bibr" target="#b30">[31]</ref>. Every set of experiments is run with 10 random seeds to obtain a reliable estimate of average accuracy and C rel . We note that since we are randomly splitting the original training sets into train/validation/update, the aim is not to reach SOTA accuracy for the respective tasks, but rather to investigate the churn reduction ability of the methods. Table <ref type="table" target="#tab_2">3</ref> shows how the training set is split into train/validation/update for all datasets.</p><p>Experiments required several hundred GPU hours and were performed on a cluster of machines with NVIDIA T4 GPUs. PyTorch was used for all experiments which were logged using Weights and Biases.  This leads to an upper bound on churn that we aim to reduce.</p><p>Warm Start Instead of training f n from a random initialization, it is initialized with the parameters of f b . This reduces churn by biasing the parameters of f n to be closer to f b . This baseline is not always an option as on some datasets it results in worse accuracy than training from scratch using no regularization which is not a tradeoff we are willing to make. Ash and Adams <ref type="bibr" target="#b1">[2]</ref> have also observed that warm starts lead to worse generalization performance than retraining from scratch.</p><p>Distillation f n is learned using a loss that is a combination of standard cross entropy loss on ground truth one-hot labels, and distillation using the predicted probabilities of f b as targets</p><formula xml:id="formula_13">θ new = arg min θ 1 -α |D| (x,y)∈D ℓ(φ(f (x; θ)), y) + α |D| (x,y)∈D ℓ(φ(f (x; θ)), φ(f (x; θ base )))</formula><p>where lower values of α place more emphasis on learning independently from D, and higher values encourage matching the predictions of f b .</p><p>Ensemble The base model is itself an ensemble F base = {f Inference is done by averaging model logits via</p><formula xml:id="formula_14">F(x) = 1 M M i=1 f (i) (x)</formula><p>Focal Loss Similar to distillation except that the distillation loss target depends on the correctness of the base model. f n is learned using the following loss</p><formula xml:id="formula_15">θ new = arg min θ 1 -α |D| (x,y)∈D ℓ(φ(f (x; θ)), y) + α |D| (x,y)∈D ℓ(φ(f (x; θ)), t(x, y)) t(x, y) = φ(f (x; θ base )) if σ(f (x; θ base )) = y e y otherwise</formula><p>where e y is a one-hot vector representation of the label y.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B More Performance Stats</head><p>Table <ref type="table" target="#tab_3">4</ref> shows the accuracy of the various churn reduction methods we consider. Ensemble achieves the best accuracy as expected. AMC matches/exceeds Cold accuracy on all datasets, such that there is no sacrifice in performance when using it. This result combined with its superior churn reduction ability confirms that it bypasses the stability-plasticity tradeoff. Figures <ref type="figure">3</ref> and <ref type="figure">4</ref> show ranges of accuracy and churn values respectively via boxplots. It is important to note that f b for Ensemble is an ensemble itself, so it has higher initial accuracy compared to all other methods prior to an update using extra data. This makes it difficult to directly compare the accuracy of f n between Ensemble and the remaining methods since it is the only method we consider which also affects the training/inference of f b . </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Best Learner for Learned Model</head><p>Tables <ref type="table" target="#tab_4">5</ref> and <ref type="table" target="#tab_5">6</ref> compares the effectiveness of logistic regression, random forest, and gradient boosting models as a trainable meta-model ψ. Logistic regression does the best on all datasets except CIFAR100 suggesting there is no advantage to learning a non-linear function that combines the outputs of f n and f b . This observation is in accordance with the stacking literature where the meta-model is usually naive Bayes or logistic regression.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Logistic Regression Hyperparameters</head><p>We search over different values of the L2-regulariazation parameter λ ∈ [1e -4, 1e -3, 1e -2, 1e -1]</p><p>Random Forest Hyperparameters We consider random forests having [50, 100, 250, 500] trees.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Gradient Boosting</head><p>We consider [50, 100, 250, 500] stages of gradient boosting. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D AMC Distill Details</head><p>We search over two options for the best AMC Distill architecture:</p><p>• Fully connected network with no hidden layers</p><p>• Single layer fully connected network with 100 hidden units and ReLU hidden activation</p><p>We find that architectures with higher capacity are too prone to overfitting for the task of generating meta-predictions, hence the limited capacity of the considered architectures. Adam with a learning rate of 0.001 along with a batch size of 32 and early stopping with a patience of 5 epochs is used to learn ψ. Similar to the standard distillation baseline, we search over α ∈ {0.1, 0.2, ..., 0.9}.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E OOD Detection Scores</head><p>Given the strong churn reduction baseline that AMC Conf provides, and the improved results when combined with AvgConf, we investigate if OOD detection scores are even more effective at choosing the model most likely to be correct.</p><p>Entropy: An alternative to prediction confidence is entropy which captures not only the probability for the predicted class, but also the uncertainty among the remaining classes. We use the negative entropy as the score for AMC</p><formula xml:id="formula_16">H(x; f ) = - k c=1 φ(f (x)) c log(φ(f (x)) c ) s(f, x) = -H(x; f )</formula><p>Energy: Liu et al. <ref type="bibr" target="#b23">[24]</ref> show that the Helmholtz free-energy of a neural network's predictions can be used to distinguish between in-distribution (ID) and out-of-distribution (OOD) samples. This could also be useful when choosing between which model to use for a given output. We use the negative energy as the score for AMC:</p><formula xml:id="formula_17">E(x; f ) = -log k c=1 e (fc(x)) s(f, x) = -E(x; f )</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>KL-Div:</head><p>The KL-divergence between a model's output probabilities and the uniform distribution has been observed to be larger for ID data compared to OOD data <ref type="bibr" target="#b17">[18]</ref>. While correlated with prediction confidence, this captures uniformity among remaining classes and prefers that the remaining probability is concentrated among a few classes. We thus choose the model that has the highest such KL-divergence for a given sample</p><formula xml:id="formula_18">u = 1 k , ..., 1 k ∈ R k s(f, x) = D kl (u||f (x))</formula><p>Gradnorm: <ref type="bibr" target="#b17">[18]</ref> showed that the norm of the gradient of the above KL-Div is an even more effective OOD score.</p><formula xml:id="formula_19">u = 1 k , ..., 1 k ∈ R k s(f, x) = ||∇ θ D kl (u||f (x))|| 1</formula><p>Table <ref type="table" target="#tab_6">7</ref> and 8 show that on a single score-basis, Conf is the most effective score for both reducing churn and maintaining accuracy across nearly all datasets. This is surprising since Entropy or KL-Div include information from all model outputs, not only the predicted class. It is possible that although these alternative OOD scores are not effective on their own, they might complement Conf well similar to Avgconf. Figure <ref type="figure">5</ref> investigates this possibility by examining the overlap between Conf and other scores for both positive and negative flips. Entropy and Conf are very similar having high overlap in both the NFs and PFs that they reduce, so they do not make an effective combination. Energy has less overlap with Conf for negative flips, but for these additional NFs removed it removes twice the number of positive flips which results in a significant drop in accuracy such that this would violate the requirement of matching cold accuracy. KL-Div exhibits similar behavior, and the set of NFs reduced by GradNorm is only 5 samples away from being a strict subset of Conf. These results suggest that OOD detection scores are not suited for choosing between two models, and this is true even when the scores for the base and new model are scaled to have the same range.  20 46 293 483 Conf energy Total NFs Reduced:822 (a) Energy NFs 79 43 450 Conf entropy Total NFs Reduced:572 (b) Entropy NFs 333 48 196 Conf grad_norm Total NFs Reduced:577 (c) GradNorm NFs 251 68 278 Conf kl_div Total NFs Reduced:597 (d) KL-Div NFs 46 548 315 Conf energy Total PFs Reduced:909 (e) Energy PFs 68 47 293 Conf entropy Total PFs Reduced:408 (f) Entropy PFs 22 587 339 Conf grad_norm Total PFs Reduced:948 (g) GradNorm PFs 194 123 167 Conf kl_div Total PFs Reduced:484 (h) KL-Div PFs Figure 6: Overlap in NFs and PFs reduced for between various scores and Conf on CIFAR100. H AMC Conceptual Figure f b f b (x) initial deployment f b f n ψ(x; f b , f n ) update Figure 11: AMC for reducing churn. A combination of the base and new model's outputs are used to generate the final prediction.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>I Low Curvature Training</head><p>One explanation for per-sample gradients pointing in opposite direction to the average batch gradient is high curvature directions in the loss landscape. Figure <ref type="figure" target="#fig_3">12</ref> shows how if the total loss is a sum of 2 per-sample losses, moving in directions of high curvature can result in decreasing the loss on one sample at the cost of increasing it on the other sample. However, this can be mitigated by moving in the low curvature direction which monotonically decreases the loss on both samples. To perform gradient descent in a low curvature subspace, we use information from the Hessian to find a low curvature subspace to project the total gradient onto. Formally, the loss function Hessian is defined as</p><formula xml:id="formula_20">H(θ) i,j = E x,y ∂ 2 ∂θ i ∂θ j ℓ(φ(f (x, θ)), y)</formula><p>for which an Eigendecomposition H(θ) = QΛQ -1 can be found. Let U = span{q 1 , ..., q k } be the high curvature subspace spanned by the first k Eigenvectors of Q corresponding to the top k eigenvalues sorted in decreasing order. The average batch gradient is projected onto the low curvature subspace which is the orthogonal complement U ⊥ . Namely</p><formula xml:id="formula_21">ĝ = proj U ⊥ g = g -proj U g</formula><p>To demonstrate the feasibility of this approach in eliminating incompatible gradients, an experiment is performed on a 100 sample subset of MNIST data using full batch gradient descent such that minibatch ordering is not a source of stochasticity. Hessian Eigenvectors corresponding to largest Eigenvalues are computed using the PyHessian package <ref type="bibr" target="#b38">[39]</ref>. The first k = 10 Eigenvectors are used in the experiment. Figure <ref type="figure" target="#fig_8">14</ref> compares the cosine similarity between per sample gradients and the total gradient for both the standard and projected version. Some of the negative cosine similarities are eliminated by the projected gradient. However, this comes at the cost of reducing the maximum positive cosine similarity as well which means slower overall convergence on those samples. Furthermore, negative cosine similarities are not eliminated entirely, and the remaining samples which have negative cosine similarity with the projected gradient are still at risk of of a prediction flip. Larger values of k ∈ (25, 50, 100) were investigated, but this made little difference in the elimination of incompatible gradients. Figure <ref type="figure" target="#fig_3">13</ref> shows that this method does little to reduce the number of prediction flips relative to standard gradient descent, so it has limited promise for attaining self-consistent training.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>w1 w2</head><p>Loss L1 L2 0 500 1000 1500 2000 2500 Epoch 0.25 0.50 0.75 1 Accuracy Update Type Projected Vanilla (a) 0 500 1000 1500 2000 2500 Epoch 0 5 10 15 # Negative Flips Update Type Projected Vanilla (b) Figure 13: a) Accuracy of regular vs. low-curvature projected gradient descent. A LeNet model was trained on a 100 sample subset of MNIST using full batch gradient descent with a learning rate of 0.005. Regular gradient descent is able to reach 100% accuracy by the final epoch while the low-curvature version is not. b) The cumulative number of negative flips while training. The projected gradient is able to eliminate some negative flips early on, though has more negative flips towards the end of training. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>J Efficiently Reducing Incompatible Gradients</head><p>Here we describe how to more efficiently solve the quadratic programming problem</p><formula xml:id="formula_22">min g 1 2 ||g -g|| 2 2 s.t. g, g j ≥ 0 ∀j ∈ [B]</formula><p>This can be restated as</p><formula xml:id="formula_23">min x 1 2 x x -g x + 1 2 g g s.t. Gx 0<label>(2)</label></formula><p>where G = (g 1 , ..., g |B| ). The g g term can be ignored since it is constant w.r.t. x. The Lagrangian is then</p><formula xml:id="formula_24">L(x, λ) = 1 2 x x -g x -λ Gx</formula><p>The infimum of L(x, λ) is then found by setting ∇ x L(x, θ) = 0 and solving for x to obtain the dual function</p><formula xml:id="formula_25">∇ x L(x, θ) = x -g -G λ x * = g + G λ D(λ) = 1 2 (g + G λ) (g + G λ) -g (g + G λ) -λ G(g + G λ) = - 1 2 λ GG λ -g G λ</formula><p>where D is used to denote the dual function since g is already in use. This provides us a more efficient dual formulation of eq. 2</p><formula xml:id="formula_26">min λ 1 2 λ GG λ + g G λ s.t. λ 0</formula><p>where λ ∈ R |B| such that optimization is done over the number of samples in the training set B instead of being over the number of parameters in the model which can easily reach millions for moderate size CNNs. For large enough training sets, even this dual formulation becomes computationally impractical.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>L kNN AvgConf Approximation</head><p>Algorithms 1 and 2 detail the procedure. First, the AvgConf for samples in the validation set is computed throughout the training process. This introduces almost no computational overhead as inference on the validation set is already performed during training for performance monitoring purposes. Second, validation sample embeddings using the final learned model are extracted and stored. Lastly, to compute AvgConf for a new test sample x, the embedding of x is extracted, the nearest validation set neighbors are found, and the mean of the AvgConf of those neighbors is used as the approximate AvgConf of x. Using the ball tree structure for k-nearest neighbors, computing AvgConf is O(kd log (n)) which is inexpensive relative to the inference cost of an architecture such as ResNet18 which performs more than 10 9 operations <ref type="bibr" target="#b13">[14]</ref>. Here k is the number of neighbors, d is the embedding dimensionality, and n is the number of validation set samples.</p><p>Algorithm 1 Augmented training procedure Input: training set D train , validation set D val , number of epochs T , feature extractor e, classification head h f := h • e for t = 1 to T do Train f on D train {one epoch of training} P t ← [φ(f (x (i) val ))] n val i=1 {epoch probabilities} end for ŷ ← [σ(P T i )] n val i=1 {final predictions} S ← [ 1 T T t=1 P t i,ŷi ] n val i=1 {AvgConf scores} E ← [e(x (i) val )] n val i=1 {embeddings} Output: Trained feature extractor e, trained classification head h, validation embeddings E, validation AvgConf scores S Algorithm 2 Estimated AvgConf computation Input: evaluation sample x, validation embeddings E, validation AvgConf scores S, number of neighbors k, feature extractor e B(z, r) := ℓ 2 ball of radius r centered at z r ← inf{r : |B(e(x), r) ∩ E| ≥ k} {ball radius} I ← {i : E i ∈ B(e(x), r) ∩ E} {neighbor indices} s ← 1 |I| i∈I S i Output: Estimated AvgConf score s</p><p>We consider how effective our kNN estimate of AvgConf is by comparing the exact AvgConf score to the estimated score. Note that we choose k=10 as a fixed hyperparameter that we do not optimize over, as our goal is to keep AMC efficient, even if that sacrifices accuracy or churn reduction slightly. Table <ref type="table" target="#tab_8">12</ref> shows the correlation between the scores for a single run on CIFAR10, CIFAR100, and FashionMNIST. Table <ref type="table" target="#tab_9">13</ref> shows the churn for both the exact and estimated AvgConf scores on their own, as well as combined with Conf. For CIFAR10 and CIFAR100, there is a significant decrease in churn reduction ability when using the estimated score instead of the exact score, either using AvgConf on its own or in combination with Conf. A similar observation can be made for accuracy as seen in table 14. This is to be expected as the performance of the models on these two datasets is much lower than on FashionMNIST, so the extracted embeddings for kNN regression purposes are not as effective. On FashionMNIST there is essentially no difference between using the estimated and exact AvgConf score. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>M Flip Counts</head><p>The number of negative and positive flips made by each version of AMC for a LeNet model trained on FashionMNIST, and a ResNet18 model trained on CIFAR10. For Conf, AvgConf, and Combined, ψ is not capable of making additional negative or positive flips compared to just using f n since ψ chooses between f b and f n . However, AMC Learned is capable of making new predictions that differ from both f b and f n , so while it is as effective as Conf at PFs, and also adds new ones (green and blue bar for Learned PFs higher than Conf), it introduces new errors on samples that both f b and f n correctly predict which results in a higher total number of NFs compared to Conf. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>N Proposition 4.1 Proof</head><p>We restate proposition 4.1 for convenience.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: a) Gradient cosine similarity at a late epoch when training a LeNet model on a random subset of 1000 samples from SVHN. The average batch gradient when using regular gradient descent is incompatible with many per-sample gradients (blue area). Using constrained optimization, we can find a direction that is compatible with all per-sample gradients (red area). b) The cumulative number of negative flips while training until 100% accuracy. The constrained optimization approach is able to eliminate many negative flips, confirming that some negative flips are a result of incompatible gradients. c) and d) show that both approaches achieve 100% accuracy and near-zero loss by the final epoch of training.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Proposition 5 . 1 .</head><label>51</label><figDesc>Assume f b and f n are perfectly calibrated such that Pr( Ŷ = Y | P = p) = p, ∀p ∈ [0, 1] where Ŷ = arg max k f (X) k (hard prediction) and P = max k φ(f (X)) k (predicted probability). If s = max k φ(f (x)) k so that ψ is also perfectly calibrated, then acc(ψ) ≥ acc(f n ).Proof. See appendix N.It is easy to observe that C rel (f b , ψ) ≤ C rel (f b , f n ) (see eq 4) since negative flips can only be reduced by using f b for some samples instead of f n which is what ψ does. Thus, AMC can reduce C rel without decreasing accuracy, hence it bypasses the stability-plasticity tradeoff. We refer to the above s as Conf since it chooses the model with highest prediction confidence. Conf has limited churn reduction capability even for perfectly calibrated models. Namely, it is possible that f b is correct and f n is wrong even when s(f n , x) &gt; s(f b , x). The expected number of irreducible NFs when using Conf is then the sum of the probability that for a given NF, f b is right and f n is wrongx∈B - [s(f b , x) f b correct (1 -s(f n , x)) fnincorrect ]where B -is the original set of NFs made by f n . To address this limitation, we propose using additional scores to provide further information about the correctness of f b and f n . One such score is discussed below, followed by the alternate version of AMC based on generating new predictions.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Calibration of ResNet18 models trained on CIFAR10.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>θ 1</head><label>1</label><figDesc>|D train | (x,y)∈Dtrain ℓ(φ(f (x; θ)), y) f n is naively trained from a random initialization independently of f b using the additional data D = D train ∪ D update θ new = arg min θ 1 |D| (x,y)∈D ℓ(φ(f (x; θ)), y)</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>}}</head><figDesc>where the parameters of each individual model θ (i) base , i ∈ [M ] are learned as in the No Regularization baseline from different random initializations. The new model is also an ensemble F new = {f where the parameters of each individual model θ (i) new , i ∈ [M ] are learned as in the No Regularization baseline from different random initializations.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 5 :Figure 6 :</head><label>56</label><figDesc>Figure 5: Overlap in NFs and PFs reduced for between various scores and Conf on CIFAR10.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 7 :Figure 11 :</head><label>711</label><figDesc>Figure 7: Overlap in NFs and PFs reduced for between various scores and Conf on FashionMNIST.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 12 :Figure 13 :</head><label>1213</label><figDesc>Figure 12: Illustration of loss functions for two different samples. Moving the high curvature direction of the black arrows can cause prediction flips minimizing L 1 in the direction of w 2 eventually ends up increasing L 2 . However, moving in the low curvature direction of the red arrow enables use to decrease both L 1 and L 2 monotonically.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 14 :</head><label>14</label><figDesc>Figure 14: Comparison of gradient cosine similarity distribution between regular gradient descent and low-curvature gradient descent. A LeNet model was trained on a 100 sample subset of MNIST using full batch gradient descent with a learning rate of 0.005. Headings indicate the epoch of the model checkpoint. Low-curvature gradient descent limits the most negative cosine similarities to some extent, though, does not entirely eliminate them.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 17 :</head><label>17</label><figDesc>Figure 17: Flip counts for the 4 versions of AMC for a LeNet model trained on FashionMNIST. The additional NFs and PFs of Learned come from its ability to generate new predictions rather than choose between f b and f n .</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Comparison of churn reduction methods. AMC outperforms both distillation and ensembles across all datasets in reducing C rel (lower is better). Results are reported as a percentage. AMC AvgConf), conjunction of Conf and AvgConf (AMC Combined), learning to generate a new output (AMC Learned), and the version of Learned with a distillation term in the loss (AMC Distill). Only AMC Learned and Distill require hyperparameter tuning, namely a search over the space of models used to combine the outputs of f b and f n . The standard experimental setup in the churn reduction literature is to perform just a single model update, hence the experiments follow this design. Further description of baselines is found in appendix A.</figDesc><table><row><cell>Dataset</cell><cell>Cold</cell><cell>Warm</cell><cell cols="2">Distill Ensemble</cell><cell>AMC</cell><cell>AMC</cell><cell>AMC</cell><cell>AMC</cell><cell>AMC</cell></row><row><cell></cell><cell></cell><cell>Start</cell><cell></cell><cell></cell><cell>Conf</cell><cell>Avg Conf</cell><cell>Combined</cell><cell>Learned</cell><cell>Distill</cell></row><row><cell>CIFAR10</cell><cell>6.449</cell><cell>5.406</cell><cell>4.354</cell><cell>2.176</cell><cell>2.526</cell><cell>3.048</cell><cell>2.017</cell><cell>2.618</cell><cell>0.632</cell></row><row><cell>CIFAR100</cell><cell>9.914</cell><cell>NaN</cell><cell>5.814</cell><cell>4.113</cell><cell>4.092</cell><cell>NaN</cell><cell>3.357</cell><cell>7.622</cell><cell>NaN</cell></row><row><cell>FairFace</cell><cell>12.454</cell><cell>NaN</cell><cell>7.241</cell><cell>5.514</cell><cell>5.784</cell><cell>7.343</cell><cell>5.076</cell><cell>7.202</cell><cell>2.635</cell></row><row><cell cols="2">FashionMNIST 3.537</cell><cell>NaN</cell><cell>2.778</cell><cell>1.166</cell><cell>1.312</cell><cell>1.281</cell><cell>0.784</cell><cell>1.573</cell><cell>0.624</cell></row><row><cell>EMNIST</cell><cell>2.852</cell><cell>NaN</cell><cell>1.877</cell><cell>0.972</cell><cell>1.091</cell><cell>1.198</cell><cell>0.598</cell><cell>1.900</cell><cell>1.133</cell></row><row><cell>KMNIST</cell><cell>2.382</cell><cell>1.934</cell><cell>1.593</cell><cell>0.752</cell><cell>0.807</cell><cell>0.862</cell><cell>0.450</cell><cell>0.946</cell><cell>0.541</cell></row><row><cell>MNIST</cell><cell>0.536</cell><cell>NaN</cell><cell>0.359</cell><cell>0.153</cell><cell>0.194</cell><cell>0.184</cell><cell>0.099</cell><cell>0.202</cell><cell>0.141</cell></row><row><cell>SVHN</cell><cell>6.415</cell><cell>NaN</cell><cell>3.976</cell><cell>1.759</cell><cell>1.945</cell><cell>2.269</cell><cell>1.369</cell><cell>2.241</cell><cell>0.315</cell></row><row><cell>STL10</cell><cell>12.391</cell><cell>10.177</cell><cell>6.592</cell><cell>5.186</cell><cell>4.971</cell><cell>7.006</cell><cell>4.445</cell><cell>6.448</cell><cell>2.226</cell></row><row><cell>Adult</cell><cell>2.780</cell><cell>NaN</cell><cell>1.255</cell><cell>1.340</cell><cell>1.197</cell><cell>1.364</cell><cell>0.711</cell><cell>1.874</cell><cell>0.818</cell></row><row><cell>HAR</cell><cell>0.852</cell><cell>0.558</cell><cell>0.594</cell><cell>0.321</cell><cell>0.352</cell><cell>0.470</cell><cell>0.221</cell><cell>0.455</cell><cell>0.465</cell></row><row><cell>AG-News</cell><cell>3.149</cell><cell>1.720</cell><cell>1.945</cell><cell>1.163</cell><cell>1.174</cell><cell>1.449</cell><cell>0.943</cell><cell>1.712</cell><cell>0.717</cell></row><row><cell>IMDB</cell><cell>6.378</cell><cell>3.935</cell><cell>4.950</cell><cell>3.239</cell><cell>2.450</cell><cell>3.094</cell><cell>2.150</cell><cell>4.286</cell><cell>2.019</cell></row></table><note><p>(</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Analysis of varying number of ensemble models M . Even impractically large values of M fail to match the churn reduction ability of AMC.</figDesc><table><row><cell>Dataset</cell><cell>Cold</cell><cell>Ens</cell><cell>Ens</cell><cell>Ens</cell><cell>Ens</cell><cell>Ens</cell><cell>Ens</cell><cell>Ens</cell><cell>Ens</cell><cell>AMC</cell></row><row><cell></cell><cell></cell><cell>x3</cell><cell>x5</cell><cell>x7</cell><cell>x9</cell><cell>x11</cell><cell>x13</cell><cell>x15</cell><cell>x17</cell><cell>Distill</cell></row><row><cell cols="2">CIFAR10 6.449</cell><cell>3.401</cell><cell>2.652</cell><cell>2.176</cell><cell>1.926</cell><cell>1.727</cell><cell>1.613</cell><cell>1.515</cell><cell>1.452</cell><cell>0.632</cell></row><row><cell>FairFace</cell><cell>12.454</cell><cell>7.115</cell><cell>5.904</cell><cell>5.514</cell><cell>5.065</cell><cell>5.047</cell><cell>5.019</cell><cell>5.010</cell><cell>4.995</cell><cell>2.635</cell></row><row><cell>SVHN</cell><cell>6.415</cell><cell>2.892</cell><cell>2.173</cell><cell>1.759</cell><cell>1.518</cell><cell>1.392</cell><cell>1.304</cell><cell>1.207</cell><cell>1.110</cell><cell>0.315</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Data splits for all datasets investigated. Note that in some cases a random subset of the original training data is split into train/validation/update to ensure that updating improves accuracy.</figDesc><table><row><cell>Dataset</cell><cell cols="3">Train Validation Update</cell></row><row><cell>MNIST</cell><cell>20000</cell><cell>4000</cell><cell>10000</cell></row><row><cell>EMNIST</cell><cell>20000</cell><cell>4000</cell><cell>10000</cell></row><row><cell>KMNIST</cell><cell>20000</cell><cell>4000</cell><cell>10000</cell></row><row><cell cols="2">FashionMNIST 36000</cell><cell>12000</cell><cell>12000</cell></row><row><cell>SVHN</cell><cell>20000</cell><cell>4000</cell><cell>10000</cell></row><row><cell>CIFAR10</cell><cell>30000</cell><cell>10000</cell><cell>10000</cell></row><row><cell>CIFAR100</cell><cell>30000</cell><cell>10000</cell><cell>10000</cell></row><row><cell>STL10</cell><cell>3000</cell><cell>1000</cell><cell>1000</cell></row><row><cell>FairFace</cell><cell>15000</cell><cell>5000</cell><cell>15000</cell></row><row><cell>AG-News</cell><cell>10000</cell><cell>5000</cell><cell>10000</cell></row><row><cell>IMDB</cell><cell>5000</cell><cell>5000</cell><cell>15000</cell></row><row><cell>Adult</cell><cell>5000</cell><cell>1000</cell><cell>5000</cell></row><row><cell>HAR</cell><cell>3000</cell><cell>1000</cell><cell>3000</cell></row><row><cell>No Regularization (Cold) f</cell><cell></cell><cell></cell><cell></cell></row></table><note><p>b is learned on the original training data as follows θ base = arg min</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 :</head><label>4</label><figDesc>Accuracy of churn reduction methods. AMC matches/exceedsCold accuracy on all datasets as do ensembles, though AMC is much more efficient.</figDesc><table><row><cell>Dataset</cell><cell>Cold</cell><cell>Warm</cell><cell cols="2">Distill Ensemble</cell><cell>AMC</cell><cell>AMC</cell><cell>AMC</cell><cell>AMC</cell><cell>AMC</cell></row><row><cell></cell><cell></cell><cell>Start</cell><cell></cell><cell></cell><cell>Conf</cell><cell>Avg Conf</cell><cell>Combined</cell><cell>Learned</cell><cell>Distill</cell></row><row><cell>CIFAR10</cell><cell>82.352</cell><cell>82.792</cell><cell>83.372</cell><cell>86.904</cell><cell>84.130</cell><cell>83.950</cell><cell>83.907</cell><cell>84.839</cell><cell>82.484</cell></row><row><cell>CIFAR100</cell><cell>49.622</cell><cell>49.448</cell><cell>50.613</cell><cell>56.319</cell><cell>51.524</cell><cell>49.574</cell><cell>50.334</cell><cell>50.655</cell><cell>48.948</cell></row><row><cell>FairFace</cell><cell>54.473</cell><cell>52.400</cell><cell>54.894</cell><cell>59.786</cell><cell>55.019</cell><cell>54.896</cell><cell>55.056</cell><cell>57.415</cell><cell>54.514</cell></row><row><cell cols="2">FashionMNIST 90.689</cell><cell>90.322</cell><cell>90.869</cell><cell>92.001</cell><cell>91.509</cell><cell>91.516</cell><cell>91.426</cell><cell>91.760</cell><cell>90.804</cell></row><row><cell>EMNIST</cell><cell>98.990</cell><cell>98.937</cell><cell>99.036</cell><cell>99.363</cell><cell>99.126</cell><cell>99.139</cell><cell>99.130</cell><cell>99.230</cell><cell>99.031</cell></row><row><cell>KMNIST</cell><cell>92.153</cell><cell>91.757</cell><cell>92.268</cell><cell>93.779</cell><cell>92.854</cell><cell>92.540</cell><cell>92.617</cell><cell>92.678</cell><cell>92.184</cell></row><row><cell>MNIST</cell><cell>94.245</cell><cell>94.564</cell><cell>94.963</cell><cell>95.664</cell><cell>94.923</cell><cell>94.717</cell><cell>94.765</cell><cell>95.105</cell><cell>94.488</cell></row><row><cell>SVHN</cell><cell>85.645</cell><cell>85.487</cell><cell>87.171</cell><cell>91.167</cell><cell>88.456</cell><cell>87.849</cell><cell>88.024</cell><cell>89.146</cell><cell>86.099</cell></row><row><cell>STL10</cell><cell>62.387</cell><cell>65.154</cell><cell>64.762</cell><cell>71.940</cell><cell>67.174</cell><cell>65.935</cell><cell>66.558</cell><cell>68.504</cell><cell>63.328</cell></row><row><cell>Adult</cell><cell>85.006</cell><cell>84.961</cell><cell>85.022</cell><cell>85.384</cell><cell>85.180</cell><cell>85.074</cell><cell>85.066</cell><cell>85.180</cell><cell>85.045</cell></row><row><cell>HAR</cell><cell>97.673</cell><cell>97.954</cell><cell>97.745</cell><cell>98.078</cell><cell>97.761</cell><cell>97.778</cell><cell>97.766</cell><cell>97.830</cell><cell>97.693</cell></row><row><cell>AG-News</cell><cell>89.192</cell><cell>89.233</cell><cell>89.447</cell><cell>90.750</cell><cell>89.455</cell><cell>89.405</cell><cell>89.330</cell><cell>90.183</cell><cell>89.217</cell></row><row><cell>IMDB</cell><cell>84.266</cell><cell>84.630</cell><cell>84.359</cell><cell>86.144</cell><cell>84.584</cell><cell>84.574</cell><cell>84.444</cell><cell>85.202</cell><cell>84.406</cell></row></table><note><p>IMDB</p><p>Figure3</p><p>: Accuracy of methods on all datasets. Ensemble gives the best accuracy as expected, albeit at a large computational cost.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 5 :</head><label>5</label><figDesc>Churn of logistic regression, random forest, and gradient boosting models forAMC learned</figDesc><table><row><cell>Dataset</cell><cell cols="3">Logistic Regression Random Forest Gradient Boosting</cell></row><row><cell>MNIST</cell><cell>0.202</cell><cell>0.271</cell><cell>0.417</cell></row><row><cell>EMNIST</cell><cell>1.900</cell><cell>2.029</cell><cell>2.784</cell></row><row><cell>KMNIST</cell><cell>0.946</cell><cell>1.293</cell><cell>1.859</cell></row><row><cell>FashionMNIST</cell><cell>1.573</cell><cell>1.795</cell><cell>1.914</cell></row><row><cell>SVHN</cell><cell>2.241</cell><cell>2.447</cell><cell>3.171</cell></row><row><cell>CIFAR10</cell><cell>2.618</cell><cell>3.102</cell><cell>3.341</cell></row><row><cell>CIFAR100</cell><cell>11.714</cell><cell>7.622</cell><cell>15.310</cell></row><row><cell>STL10</cell><cell>6.448</cell><cell>7.005</cell><cell>8.411</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 6 :</head><label>6</label><figDesc>Accuracy of logistic regression, random forest, and gradient boosting models for Learned</figDesc><table><row><cell>Model AMC</cell><cell></cell><cell></cell><cell></cell></row><row><cell>Dataset</cell><cell cols="3">Logistic Regression Random Forest Gradient Boosting</cell></row><row><cell>MNIST</cell><cell>99.230</cell><cell>99.190</cell><cell>99.063</cell></row><row><cell>EMNIST</cell><cell>92.678</cell><cell>92.547</cell><cell>91.836</cell></row><row><cell>KMNIST</cell><cell>95.105</cell><cell>94.715</cell><cell>94.161</cell></row><row><cell>FashionMNIST</cell><cell>91.760</cell><cell>91.547</cell><cell>91.449</cell></row><row><cell>SVHN</cell><cell>89.146</cell><cell>88.712</cell><cell>88.044</cell></row><row><cell>CIFAR10</cell><cell>84.839</cell><cell>84.512</cell><cell>84.281</cell></row><row><cell>CIFAR100</cell><cell>46.067</cell><cell>50.655</cell><cell>40.694</cell></row><row><cell>STL10</cell><cell>68.504</cell><cell>67.349</cell><cell>65.855</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 7 :</head><label>7</label><figDesc>Churn of various other scores compared to Conf. amc using Conf is best on almost all datasets except KMNIST.</figDesc><table><row><cell>Dataset</cell><cell cols="5">Conf KL-Div Entropy Energy Gradnorm</cell></row><row><cell>MNIST</cell><cell>0.194</cell><cell>0.195</cell><cell>0.188</cell><cell>0.254</cell><cell>0.615</cell></row><row><cell>EMNIST</cell><cell>1.091</cell><cell>1.101</cell><cell>1.196</cell><cell>1.373</cell><cell>2.824</cell></row><row><cell>KMNIST</cell><cell>0.807</cell><cell>0.831</cell><cell>0.718</cell><cell>1.485</cell><cell>2.467</cell></row><row><cell cols="2">FashionMNIST 1.312</cell><cell>1.353</cell><cell>1.367</cell><cell>1.901</cell><cell>3.642</cell></row><row><cell>SVHN</cell><cell>1.945</cell><cell>2.111</cell><cell>2.041</cell><cell>2.443</cell><cell>2.805</cell></row><row><cell>CIFAR10</cell><cell>2.526</cell><cell>2.711</cell><cell>2.667</cell><cell>3.371</cell><cell>4.841</cell></row><row><cell>CIFAR100</cell><cell>4.092</cell><cell>4.636</cell><cell>NaN</cell><cell>5.473</cell><cell>5.704</cell></row><row><cell>STL10</cell><cell>4.971</cell><cell>5.298</cell><cell>5.837</cell><cell>7.032</cell><cell>5.950</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 8 :</head><label>8</label><figDesc>Accuracy of various other scores compared to Conf. amc using Conf is best on almost all datasets. The fact that Conf</figDesc><table><row><cell></cell><cell></cell><cell cols="2">Dataset</cell><cell cols="2">Conf</cell><cell cols="7">Entropy Energy KL-Div Gradnorm</cell></row><row><cell></cell><cell></cell><cell cols="2">MNIST</cell><cell cols="6">99.126 99.124 99.025 99.042</cell><cell></cell><cell>98.915</cell></row><row><cell></cell><cell></cell><cell cols="2">EMNIST</cell><cell cols="6">92.854 92.837 92.271 92.223</cell><cell></cell><cell>91.928</cell></row><row><cell></cell><cell></cell><cell cols="2">KMNIST</cell><cell cols="6">94.923 94.888 94.489 94.357</cell><cell></cell><cell>94.072</cell></row><row><cell></cell><cell></cell><cell cols="8">FashionMNIST 91.509 91.503 90.991 90.949</cell><cell></cell><cell>90.601</cell></row><row><cell></cell><cell></cell><cell cols="2">SVHN</cell><cell cols="6">88.456 88.254 87.057 87.563</cell><cell></cell><cell>87.561</cell></row><row><cell></cell><cell></cell><cell cols="2">CIFAR10</cell><cell cols="6">84.130 84.051 83.294 83.316</cell><cell></cell><cell>82.877</cell></row><row><cell></cell><cell></cell><cell cols="2">CIFAR100</cell><cell cols="6">51.524 51.113 49.712 50.066</cell><cell></cell><cell>50.365</cell></row><row><cell></cell><cell></cell><cell cols="2">STL10</cell><cell cols="6">67.174 67.068 65.606 65.608</cell><cell></cell><cell>65.631</cell></row><row><cell></cell><cell cols="3">Total NFs Reduced:495</cell><cell cols="3">Total NFs Reduced:395</cell><cell cols="3">Total NFs Reduced:384</cell><cell></cell><cell cols="2">Total NFs Reduced:430</cell></row><row><cell>36</cell><cell></cell><cell>343</cell><cell>116</cell><cell>28</cell><cell>351</cell><cell>16</cell><cell>160</cell><cell></cell><cell>219</cell><cell>5</cell><cell>112</cell><cell>267</cell><cell>51</cell></row><row><cell></cell><cell cols="2">Conf energy</cell><cell></cell><cell cols="3">Conf entropy</cell><cell></cell><cell>Conf</cell><cell cols="2">grad_norm</cell><cell cols="2">Conf kl_div</cell></row><row><cell></cell><cell cols="3">(a) Energy NFs</cell><cell cols="3">(b) Entropy NFs</cell><cell cols="4">(c) GradNorm NFs</cell><cell cols="2">(d) KL-Div NFs</cell></row><row><cell cols="3">Total PFs Reduced:515</cell><cell></cell><cell cols="3">Total PFs Reduced:307</cell><cell cols="3">Total PFs Reduced:403</cell><cell></cell><cell cols="2">Total PFs Reduced:389</cell></row><row><cell>39</cell><cell>242</cell><cell>234</cell><cell>30</cell><cell>251</cell><cell></cell><cell>26</cell><cell>87</cell><cell>194</cell><cell>122</cell><cell></cell><cell>108</cell><cell>173</cell><cell>108</cell></row><row><cell cols="2">Conf</cell><cell>energy</cell><cell></cell><cell cols="2">Conf entropy</cell><cell></cell><cell>Conf</cell><cell cols="2">grad_norm</cell><cell></cell><cell>Conf</cell><cell>kl_div</cell></row><row><cell cols="3">(e) Energy PFs</cell><cell></cell><cell cols="3">(f) Entropy PFs</cell><cell cols="3">(g) GradNorm PFs</cell><cell></cell><cell cols="2">(h) KL-Div PFs</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 12 :</head><label>12</label><figDesc>Correlation between AvgConf and kNN-estimated AvgConf scores.</figDesc><table><row><cell>Dataset</cell><cell cols="2">Pearson r Spearman ρ</cell></row><row><cell>CIFAR10</cell><cell>0.84</cell><cell>0.87</cell></row><row><cell>CIFAR100</cell><cell>0.75</cell><cell>0.67</cell></row><row><cell>FashionMNIST</cell><cell>0.86</cell><cell>0.95</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 13 :</head><label>13</label><figDesc>Churn of exact and estimated AvgConf Scores</figDesc><table><row><cell>Dataset</cell><cell>AvgConf</cell><cell>AvgConf</cell><cell>Combined</cell><cell>Combined</cell></row><row><cell></cell><cell>Exact</cell><cell>Estimated</cell><cell>Exact</cell><cell>Estimated</cell></row><row><cell>CIFAR10</cell><cell>2.10</cell><cell>3.15</cell><cell>1.27</cell><cell>1.81</cell></row><row><cell>CIFAR100</cell><cell>3.22</cell><cell>5.78</cell><cell>2.18</cell><cell>2.80</cell></row><row><cell>FashionMNIST</cell><cell>1.19</cell><cell>1.22</cell><cell>0.72</cell><cell>0.7</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_10"><head>Table 14 :</head><label>14</label><figDesc>Accuracy of exact and estimated AvgConf Scores</figDesc><table><row><cell>Dataset</cell><cell>AvgConf</cell><cell>AvgConf</cell><cell>Combined</cell><cell>Combined</cell></row><row><cell></cell><cell>Exact</cell><cell>Estimated</cell><cell>Exact</cell><cell>Estimated</cell></row><row><cell>CIFAR10</cell><cell>85.04</cell><cell>84.33</cell><cell>84.34</cell><cell>84.26</cell></row><row><cell>CIFAR100</cell><cell>53.24</cell><cell>49.70</cell><cell>52.35</cell><cell>50.43</cell></row><row><cell>FashionMNIST</cell><cell>91.76</cell><cell>91.53</cell><cell>91.61</cell><cell>91.54</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>Preprint. Under review.</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>G Prediction Confidence on Negative Flips</head><p>To get a better understanding of why calibrating models post-hoc with temperature scaling does not improve the effectiveness of the Conf score, we visualize the paired prediction confidence of f b and f n on negative flips where max k f n (x) k &gt; max k f b (x) k (Figure <ref type="figure">10</ref>). If temperature scaling does not make f n less confident on average, or f b more confident on average, or both, these negative flips cannot be further reduced by Conf. Since both f b and f n are both overconfident as was shown in the main text, temperature scaling does not change the ranking in prediction confidence on many samples, hence why negative flips are not reduced further. Moreover, even if f b and f n are perfectly calibrated, 0 negative flips cannot be achieved by the Conf score since if for example max k f b (x) k = 0.5 and max k f n (x) k = 0.51, then the probability of choosing the correct model is essentially a coin flip. Thus, full negative flip reduction would require occasionally choosing the lower confidence model.</p><p>Base New </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>K Self-Consistent Learning Details</head><p>We trained LeNet models trained for 12500 epochs on a random 1000 sample subset of SVHN with a variety of learning rates (0.005, 0.001, 0.0005, 0.0001) using full batch versions of regular gradient descent and constrained gradient descent. We focus on results for a learning rate of 0.0005 as that achieved both 100% accuracy, and a monotonically decreasing loss. Larger learning rates resulted in increases in loss at some epochs such that negative flips could be attributed to the learning rate being too large. The smaller learning rate of 0.0001 was not able to achieve perfect training accuracy, and there is an accuracy gap between constrained and regular descent methods, which makes it difficult to compare their cumulative negative flips. We also normalized the updates to have unit ℓ 2 norm. This was done to make the comparison between the two methods as fair as possible, as we observed large differences in magnitude between the regular and constrained gradient directions.</p><p>Figures <ref type="figure">15</ref> and <ref type="figure">16</ref> show the effectiveness of self-consistent training using the Adam optimizer with learning rate 0.0001, and gradient descent with learning rate 0.001 respectively. In both cases, the projected gradient method which reduces incompatible gradients results in significantly fewer negative prediction flips throughout training.</p><p>Proposition N.1. Assume f b and f n are perfectly calibrated such that Pr( Ŷ = Y | P = p) = p, ∀p ∈ [0, 1] where Ŷ = arg max k f (X) k (hard prediction) and P = max k φ(f (X)) k (predicted probability). If s = max k φ(f (x)) k so that ψ is also perfectly calibrated, then acc(ψ) ≥ acc(f n ).</p><p>Proof. Perfect calibration implies that model accuracy acc(f ) = E P [Pr( Ŷ = Y | P = p)] where the expectation is taken w.r.t. the distribution of predicted probabilities P . The choice of s results in ψ choosing the highest confidence model, so we end up with</p><formula xml:id="formula_27">acc(ψ) = E Pψ [Pr( Ŷψ = Y | Pψ = p)] = E X max k φ (ψ(X)) k # by calibration ≥ E X max k φ (f n (X)) k = E Pnew [Pr( Ŷnew = Y | Pnew = p)] = acc(f n )</formula></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>FFigure 8 :</head><label>8</label><figDesc>Calibration of LeNet models trained on SVHN.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 9 :</head><label>9</label><figDesc>Calibration of LeNet models trained on FashionMNIST.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><head>1 Figure 10 :Figure 15 :Figure 16 :</head><label>1101516</label><figDesc>Paired prediction confidence of the predicted class for the base and new model on negative flips where the new model is more confident than the base model. The color indicates the difference in prediction confidence between the base and new model. ResNet18 model trained on CIFAR10 where the base model is trained on 30000 samples, and the new model is trained on an extra 10000 samples from scratch with no churn reduction regularization. These negative flips cannot be reduced further by AMC Conf since the new model predicts higher confidence than the base model but is incorrect. a) Gradient cosine similarity at a mid-stage epoch when training a LeNet model on a random subset of 1000 samples from SVHN using Adam with learning rate 0.0001. The average batch gradient when using regular gradient descent is incompatible with many per-sample gradients (blue area). Using constrained optimization, we can find a direction that is compatible with all per-sample gradients (red area). b) The cumulative number of negative flips while training until 100% accuracy. The constrained optimization approach is able to eliminate many negative flips, confirming that some negative flips are a result of incompatible gradients. c) and d) show that both approaches achieve 100% accuracy and near-zero loss by the final epoch of training. a) Gradient cosine similarity at a mid-stage epoch when training a LeNet model on a random subset of 1000 samples from SVHN using gradient descent with learning rate 0.001. The average batch gradient when using regular gradient descent is incompatible with many per-sample gradients (blue area). Using constrained optimization, we can find a direction that is compatible with all per-sample gradients (red area). b) The cumulative number of negative flips while training until 100% accuracy. The constrained optimization approach is able to eliminate many negative flips, confirming that some negative flips are a result of incompatible gradients. c) and d) show that both approaches achieve 100% accuracy and near-zero loss by the final epoch of training.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_11"><head>Table 9 :</head><label>9</label><figDesc>Changes in prediction confidence ranking due to temperature scaling for LeNet models on SVHN.</figDesc><table><row><cell></cell><cell></cell><cell cols="3">Switch To Benign Good Bad</cell></row><row><cell></cell><cell></cell><cell>f b</cell><cell>0</cell><cell>0</cell><cell>0</cell></row><row><cell></cell><cell></cell><cell>f n</cell><cell>1587</cell><cell>37</cell><cell>35</cell></row><row><cell cols="3">FashionMNIST</cell><cell></cell></row><row><cell></cell><cell>0.75 1</cell><cell>ECE: 0.045 MCE: 0.15</cell><cell></cell></row><row><cell>Accuracy</cell><cell>0.50</cell><cell></cell><cell></cell></row><row><cell></cell><cell>0.25</cell><cell></cell><cell></cell></row><row><cell></cell><cell cols="2">0 0.25 0.50 0.75 1 Confidence 0</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_12"><head>Table 10 :</head><label>10</label><figDesc>Changes in prediction confidence ranking due to temperature scaling for LeNet models on</figDesc><table><row><cell>FashionMNIST.</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="4">Switch To Benign Good Bad</cell></row><row><cell>f b</cell><cell>601</cell><cell>2</cell><cell>3</cell></row><row><cell>f n</cell><cell>118</cell><cell>12</cell><cell>10</cell></row><row><cell cols="4">Table 11: Changes in prediction confidence ranking due to temperature scaling for a ResNet18 model</cell></row><row><cell>on CIFAR10.</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="4">Switch To Benign Good Bad</cell></row><row><cell>f b</cell><cell>234</cell><cell>9</cell><cell>18</cell></row><row><cell>f n</cell><cell>41</cell><cell>11</cell><cell>11</cell></row></table></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Large scale distributed neural network training through online distillation</title>
+		<author>
+			<persName><forename type="first">Rohan</forename><surname>Anil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Pereyra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Passos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robert</forename><surname>Ormandi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><forename type="middle">E</forename><surname>Dahl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><forename type="middle">E</forename><surname>Hinton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">th International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2018-04">April 2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">On warm-starting neural network training</title>
+		<author>
+			<persName><forename type="first">Jordan</forename><surname>Ash</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><forename type="middle">P</forename><surname>Adams</surname></persName>
+		</author>
+		<ptr target="https://proceedings.neurips.cc/paper/2020/file/288" />
+	</analytic>
+	<monogr>
+		<title level="j">Adv. Neural Inf. Process. Syst</title>
+		<idno type="ISSN">1049-5258</idno>
+		<imprint>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="3884" to="3894" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note>cd2567953f06e460a33951f55daaf-Paper.pdf</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Locally adaptive label smoothing improves predictive churn</title>
+		<author>
+			<persName><forename type="first">Dara</forename><surname>Bahri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heinrich</forename><surname>Jiang</surname></persName>
+		</author>
+		<ptr target="https://proceedings.mlr.press/v139/bahri21a.html" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 38th International Conference on Machine Learning</title>
+		<editor>
+			<persName><forename type="first">Marina</forename><surname>Meila</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Tong</forename><surname>Zhang</surname></persName>
+		</editor>
+		<meeting>the 38th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2021-07">Jul 2021</date>
+			<biblScope unit="volume">139</biblScope>
+			<biblScope unit="page" from="18" to="24" />
+		</imprint>
+	</monogr>
+	<note>Proceedings of Machine Learning Research</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Does the whole exceed its parts? the effect of ai explanations on complementary team performance</title>
+		<author>
+			<persName><forename type="first">Gagan</forename><surname>Bansal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tongshuang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joyce</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Raymond</forename><surname>Fok</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Besmira</forename><surname>Nushi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ece</forename><surname>Kamar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marco</forename><surname>Tulio Ribeiro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Weld</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 CHI Conference on Human Factors in Computing Systems</title>
+		<meeting>the 2021 CHI Conference on Human Factors in Computing Systems</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="1" to="16" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">On the reproducibility of neural network predictions</title>
+		<author>
+			<persName><forename type="first">Srinadh</forename><surname>Bhojanapalli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kimberly</forename><surname>Wilber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Veit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ankit</forename><surname>Singh Rawat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Seungyeon</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><surname>Menon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjiv</forename><surname>Kumar</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2021-02">February 2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Measuring and reducing model update regression in structured prediction for nlp</title>
+		<author>
+			<persName><forename type="first">Deng</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Elman</forename><surname>Mansimov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi-An</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixuan</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lei</forename><surname>Shu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Zhang</surname></persName>
+		</author>
+		<ptr target="https://proceedings.neurips.cc/paper_files/paper/2022/file/7" />
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<editor>
+			<persName><forename type="first">S</forename><surname>Koyejo</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">S</forename><surname>Mohamed</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">A</forename><surname>Agarwal</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">D</forename><surname>Belgrave</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">K</forename><surname>Cho</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">A</forename><surname>Oh</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="19384" to="19397" />
+		</imprint>
+	</monogr>
+	<note>af8e3dfefe6e3141144197b8fa44f79-Paper-Conference.pdf</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Deep learning for classical japanese literature</title>
+		<author>
+			<persName><forename type="first">Tarin</forename><surname>Clanuwat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mikel</forename><surname>Bober-Irizar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Asanobu</forename><surname>Kitamoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Lamb</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kazuaki</forename><surname>Yamamoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Ha</surname></persName>
+		</author>
+		<idno>CoRR, abs/1812.01718</idno>
+		<ptr target="http://arxiv.org/abs/1812.01718" />
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">An analysis of Single-Layer networks in unsupervised feature learning</title>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Coates</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Honglak</forename><surname>Lee</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourteenth International Conference on Artificial Intelligence and Statistics</title>
+		<editor>
+			<persName><forename type="first">Geoffrey</forename><surname>Gordon</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">David</forename><surname>Dunson</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Miroslav</forename><surname>Dudík</surname></persName>
+		</editor>
+		<meeting>the Fourteenth International Conference on Artificial Intelligence and Statistics<address><addrLine>Fort Lauderdale, FL, USA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="page" from="215" to="223" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Emnist: Extending mnist to handwritten letters</title>
+		<author>
+			<persName><forename type="first">Gregory</forename><surname>Cohen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saeed</forename><surname>Afshar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Tapson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">André</forename><surname>Van Schaik</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/IJCNN.2017.7966217</idno>
+	</analytic>
+	<monogr>
+		<title level="m">2017 International Joint Conference on Neural Networks (IJCNN)</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="2921" to="2926" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">UCI machine learning repository</title>
+		<author>
+			<persName><forename type="first">Dheeru</forename><surname>Dua</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Casey</forename><surname>Graff</surname></persName>
+		</author>
+		<ptr target="http://archive.ics.uci.edu/ml" />
+		<imprint>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Launch and iterate: Reducing prediction churn</title>
+		<author>
+			<persName><forename type="first">Mahdi</forename><surname>Milani Fard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quentin</forename><surname>Cormier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Canini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maya</forename><surname>Gupta</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">29</biblScope>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">On calibration of modern neural networks</title>
+		<author>
+			<persName><forename type="first">Chuan</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoff</forename><surname>Pleiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kilian</forename><forename type="middle">Q</forename><surname>Weinberger</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">34th International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2017-06">2017. June 2017</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page" from="2130" to="2143" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Equality of opportunity in supervised learning</title>
+		<author>
+			<persName><forename type="first">Moritz</forename><surname>Hardt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Price</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nathan</forename><surname>Srebro</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2016-10">October 2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Deep residual learning for image recognition</title>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaoqing</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Sun</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015-12">December 2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Distilling the knowledge in a neural network</title>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Hinton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oriol</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Dean</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">A review on evaluation metrics for data classification evaluations</title>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Hossin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">N</forename><surname>Sulaiman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Int. J. Data Min. Knowl. Manag. Process</title>
+		<imprint>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="1" to="11" />
+			<date type="published" when="2015-03">March 2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">The surprising simplicity of the early-time learning dynamics of neural networks</title>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lechao</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>Adlam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Pennington</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020-06">June 2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">On the importance of gradients for detecting distributional shifts in the wild</title>
+		<author>
+			<persName><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Geng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Thirty-Fifth Conference on Neural</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title level="m" type="main">Churn reduction via distillation</title>
+		<author>
+			<persName><forename type="first">Heinrich</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harikrishna</forename><surname>Narasimhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dara</forename><surname>Bahri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Cotter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Afshin</forename><surname>Rostamizadeh</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2021-06">June 2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<title level="m" type="main">FairFace: Face attribute dataset for balanced race, gender, and age</title>
+		<author>
+			<persName><forename type="first">Kimmo</forename><surname>Kärkkäinen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jungseock</forename><surname>Joo</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019-08">August 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title level="m" type="main">Learning multiple layers of features from tiny images</title>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Krizhevsky</surname></persName>
+		</author>
+		<ptr target="https://www.cs.toronto.edu/~kriz/learning-features-2009-TR.pdf" />
+		<imprint>
+			<biblScope unit="page" from="2022" to="2029" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Gradient-based learning applied to document recognition</title>
+		<author>
+			<persName><surname>Lecun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bottou</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Haffner</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proc. IEEE</title>
+		<imprint>
+			<biblScope unit="volume">86</biblScope>
+			<biblScope unit="issue">11</biblScope>
+			<biblScope unit="page" from="2278" to="2324" />
+			<date type="published" when="1998-11">November 1998</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yann</forename><surname>Lecun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Corinna</forename><surname>Cortes</surname></persName>
+		</author>
+		<ptr target="http://yann.lecun.com/exdb/mnist/" />
+		<title level="m">MNIST handwritten digit database</title>
+		<imprint>
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Energy-based out-of-distribution detection</title>
+		<author>
+			<persName><forename type="first">Weitang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoyun</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">D</forename><surname>Owens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixuan</forename><surname>Li</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020-10">October 2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Learning word vectors for sentiment analysis</title>
+		<author>
+			<persName><forename type="first">Raymond</forename><forename type="middle">E</forename><surname>Andrew L Maas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">T</forename><surname>Daly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Pham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Potts</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 49th Annual Meeting of the Association for Computational Linguistics: Human Language Technologies</title>
+		<meeting>the 49th Annual Meeting of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Portland, Oregon, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2011-06">June 2011</date>
+			<biblScope unit="page" from="142" to="150" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Characterizing datapoints via Second-Split forgetting</title>
+		<author>
+			<persName><forename type="first">Pratyush</forename><surname>Maini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saurabh</forename><surname>Garg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zachary</forename><forename type="middle">C</forename><surname>Lipton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J Zico</forename><surname>Kolter</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2022-10">October 2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title level="m" type="main">When does label smoothing help</title>
+		<author>
+			<persName><forename type="first">Rafael</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simon</forename><surname>Kornblith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Hinton</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019-06">June 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">SGD on neural networks learns functions of increasing complexity</title>
+		<author>
+			<persName><forename type="first">Preetum</forename><surname>Nakkiran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gal</forename><surname>Kaplun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dimitris</forename><surname>Kalimeris</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tristan</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><forename type="middle">L</forename><surname>Edelman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fred</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boaz</forename><surname>Barak</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019-05">May 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">Reading digits in natural images with unsupervised feature learning</title>
+		<author>
+			<persName><forename type="first">Yuval</forename><surname>Netzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Coates</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alessandro</forename><surname>Bissacco</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">Y</forename><surname>Ng</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">Exploring generalization in deep learning</title>
+		<author>
+			<persName><forename type="first">Srinadh</forename><surname>Behnam Neyshabur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Bhojanapalli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nathan</forename><surname>Mcallester</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Srebro</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2017-06">June 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">A survey on image data augmentation for deep learning</title>
+		<author>
+			<persName><forename type="first">Connor</forename><surname>Shorten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Taghi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Khoshgoftaar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Big Data</title>
+		<imprint>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="1" to="48" />
+			<date type="published" when="2019-12">December 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<title level="m" type="main">An empirical analysis of backward compatibility in machine learning systems</title>
+		<author>
+			<persName><forename type="first">Megha</forename><surname>Srivastava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Besmira</forename><surname>Nushi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ece</forename><surname>Kamar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shital</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Horvitz</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020-08">August 2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Tesla&apos;s &quot;shadow&quot; testing offers a useful advantage on the biggest problem in robocars</title>
+		<author>
+			<persName><forename type="first">Brad</forename><surname>Templeton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Forbes Magazine</title>
+		<imprint>
+			<date type="published" when="2019-04">April 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">Stacked generalization: when does it work?</title>
+		<author>
+			<persName><forename type="first">Kai</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming</forename><surname>Ting</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ian</forename><forename type="middle">H</forename><surname>Witten</surname></persName>
+		</author>
+		<ptr target="https://www.ijcai.org/Proceedings/97-2/Papers/011.pdf" />
+		<imprint>
+			<date type="published" when="1997-02">February 1997</date>
+			<biblScope unit="page" from="2022" to="2029" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">An empirical study of example forgetting during deep neural network learning</title>
+		<author>
+			<persName><forename type="first">Mariya</forename><surname>Toneva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alessandro</forename><surname>Sordoni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Remi</forename><surname>Tachet Des Combes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Trischler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoshua</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><forename type="middle">J</forename><surname>Gordon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Stacked generalization</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>David</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Wolpert</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Neural Networks</title>
+		<imprint>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="241" to="259" />
+			<date type="published" when="1992-01">January 1992</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<monogr>
+		<title level="m" type="main">Fashion-MNIST: a novel image dataset for benchmarking machine learning algorithms</title>
+		<author>
+			<persName><forename type="first">Han</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kashif</forename><surname>Rasul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roland</forename><surname>Vollgraf</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2017-08">August 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<monogr>
+		<title level="m" type="main">Positive-Congruent training: Towards Regression-Free model updates</title>
+		<author>
+			<persName><forename type="first">Sijie</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanjun</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaustav</forename><surname>Kundu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuo</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siqi</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Meng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefano</forename><surname>Soatto</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2020-11">November 2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<title level="m" type="main">PyHessian: Neural networks through the lens of the hessian</title>
+		<author>
+			<persName><forename type="first">Zhewei</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amir</forename><surname>Gholami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kurt</forename><surname>Keutzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Mahoney</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019-12">December 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<monogr>
+		<title level="m" type="main">Understanding the effect of accuracy on trust in machine learning models</title>
+		<author>
+			<persName><forename type="first">Ming</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jennifer</forename><forename type="middle">Wortman</forename><surname>Vaughan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanna</forename><surname>Wallach</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<monogr>
+		<title level="m" type="main">Character-level convolutional networks for text classification</title>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junbo</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yann</forename><surname>Lecun</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015-09">September 2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">ELODI: Ensemble logit difference inhibition for Positive-Congruent training</title>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yantao</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanjun</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuo</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuowen</forename><surname>Tu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bernt</forename><surname>Schiele</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefano</forename><surname>Soatto</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2022-05">May 2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

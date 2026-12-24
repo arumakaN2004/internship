@@ -1,0 +1,1211 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">TFA: Adapting Tabular Foundation Models for Query Execution Time Prediction</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-12-10">10 Dec 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Dapeng</forename><surname>Yin</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Renmin University of China</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Xinyi</forename><surname>Zhang</surname></persName>
+							<affiliation key="aff1">
+								<orgName type="institution">Renmin University of China</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Tao</forename><surname>Li</surname></persName>
+							<affiliation key="aff2">
+								<orgName type="institution">China Telecom Cloud Technology</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Xiao</forename><surname>Zhang</surname></persName>
+							<email>zhangxiao@ruc.edu.cn</email>
+							<affiliation key="aff3">
+								<orgName type="institution">Renmin University of China</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Wei</forename><surname>Lu</surname></persName>
+							<email>lu-wei@ruc.edu.cn</email>
+							<affiliation key="aff4">
+								<orgName type="institution">Renmin University of China</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">TFA: Adapting Tabular Foundation Models for Query Execution Time Prediction</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-12-10">10 Dec 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">8CC97774AF55798045431CAC4E3C4025</idno>
+					<idno type="arXiv">arXiv:2612.17238v1[cs.DB]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:59+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Accurate query execution time prediction is important for effective database management. However, we identify three limitations in existing methods: insufficient operator dependency modeling, overlooked configuration effects, and limited adaptability to changing database environments. To overcome these limitations, we propose TFA, which adapts a pretrained tabular foundation model (PTFM) for query execution time prediction by incorporating queryspecific execution modeling. It employs lightweight tree-based models to predict operator execution behaviors and explicitly captures their dependencies through top-down propagation rules. It also encodes database configurations and their interactions with query plans to capture configuration-dependent costs. TFA integrates these database-specific features with a frozen PTFM, leveraging in-context learning (ICL) and residual correction for execution time prediction. To adapt to new environments, TFA incorporates labeled target queries into the PTFM's context without updating any model parameters. Extensive experiments show that TFA achieves the best prediction accuracy among representative baselines while maintaining competitive inference latency. Cross-environment evaluations further demonstrate its effective adaptation across data scales, hardware instances and database schemas without model fine-tuning.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Accurate query execution time prediction is a key capability for effective database management. It supports query scheduling, admission control, resource management <ref type="bibr" target="#b23">[24,</ref><ref type="bibr" target="#b32">31]</ref>, load balancing <ref type="bibr" target="#b17">[18]</ref>, and provides estimates for query optimization <ref type="bibr" target="#b3">[4]</ref>. Given a query and its plan, the goal is to predict its actual execution time before the query is executed.</p><p>To achieve this goal, existing learned cost models predict query execution time from physical plans using diverse representations, including operator-composition networks <ref type="bibr" target="#b15">[16]</ref>, tree-aware attention <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b37">36]</ref>, pipeline-level models <ref type="bibr" target="#b22">[23]</ref>, and graph-based representations <ref type="bibr" target="#b1">[2]</ref>. Despite these advances, accurately predicting query execution time remains challenging due to insufficient modeling of operator execution dependencies and configuration effects, as well as limited adaptability to changing database environments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C1. Inaccurate Operator Execution Modeling.</head><p>Existing cost models encode operator cardinalities to estimate the amount of work performed per execution. However, an operator's cumulative workload also depends on the number of times it executes, denoted as execCount (reported as loops in PostgreSQL's EXPLAIN ANALYZE). Unlike cardinality estimation, which typically proceeds bottom-up by deriving an operator's output cardinality from its inputs, estimating execCount requires modeling how execution requests propagate from parents to children according to operatorspecific semantics. For example, a Nested Loop's inner child is invoked according to both the join's execCount and its outer child's output cardinality, whereas Materialize can reuse cached results to avoid repeated child execution. However, existing methods primarily encode operator cardinalities and plan features without explicitly modeling these execution dependencies. As shown in Figure <ref type="figure" target="#fig_4">1(a)</ref>, changing predicate values in the same JOB template (job_j19a) increases the outer Hash Join's output from 11 to 189,414 rows, causing the inner Index Scan's execCount to increase accordingly, contributing to higher cumulative execution cost. Notably, Query-Former <ref type="bibr" target="#b37">[36]</ref>, a strong baseline in recent evaluations <ref type="bibr" target="#b38">[37]</ref> of learned cost models, fails to capture most of this increase even when provided with exact local predicate selectivities. These challenges call for explicit modeling of the execution dependencies across operators with diverse execution semantics.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C2. Overlooked Configuration Effects.</head><p>Existing methods often overlook the interactions between database configurations and query plans. In particular, some database parameters are configurable at the session level, allowing different sessions to use different settings that directly affect query execution time. For example, whether a Sort or Hash operator spills to disk depends not only on the available memory (work_mem and hash_mem_multiplier) but also on its input size and operator-specific memory requirements. Moreover, different operators exhibit distinct and nonlinear responses to changes in memory availability <ref type="bibr" target="#b2">[3]</ref>. As shown in Figure <ref type="figure" target="#fig_0">1</ref>(b), changing work_mem from 32 MB to 64 KB for the same query, with all other settings and the physical operator tree held fixed, substantially increases its median execution time from 11.56 s to 58.47 s. QueryFormer <ref type="bibr" target="#b37">[36]</ref> predicts the same execution time of 21.64 s under both configurations, failing to capture their configuration-dependent costs. Even when retrained with work_mem as the only additional feature, QueryFormer+ still largely underestimates the measured increase, calling to capture the interactions between database configurations and query plans.</p><p>C3. Limited Adaptability to Changing Environments. Adapting learned cost models to changing database environments, such as different schemas, workloads and hardware, remains challenging due to distribution shifts. Existing approaches address this challenge through cross-database training or target-specific adaptation. For example, Zero-Shot Cost Models <ref type="bibr" target="#b4">[5]</ref> leverage training data from multiple databases to generalize to unseen ones, while DACE <ref type="bibr" target="#b11">[12]</ref> employs LoRA to adapt its pretrained estimator to new hardware environments. Gathering this data involves running workloads on real machines, taking several days to weeks. Moreover, pre-trained models still could struggle to generalize to new environments due to data distribution shifts, necessitating costly re-training for adaptation. In DACE's experiments, adapting to a new hardware environment involves re-executing approximately 190K queries to collect execution records for LoRA fine-tuning. The key challenge is to adapt cost models to new database environments with limited target-domain data, without requiring costly data collection and model retraining.</p><p>Recent advances in pretrained tabular foundation models (PTFMs) <ref type="bibr" target="#b6">[7]</ref> offer a promising opportunity to address this challenge. Through in-context learning, pretrained tabular models can learn to make predictions using sequences of labeled examples given in the input, without requiring further parameter updates. This capability provides an alternative to training task-specific models or adapting model parameters for each new environment. However, general-purpose tabular models do not explicitly capture databasespecific operator execution behaviors or configuration-dependent costs. Applying them to query execution time prediction therefore requires incorporating database-specific information into the prediction process.</p><p>To address these challenges, we propose TFA, a query execution time prediction framework that combines database-specific execution modeling with tabular foundation model adaptation. First, rather than treating query execution as a single time-prediction task, TFA trains three lightweight tree-based models on historical execution records to predict operator output cardinalities, execution counts (execCount), and execution probabilities, capturing complementary aspects of operator execution behavior. It further adjusts predicted execCount through top-down propagation along the plan tree, applying operator-specific rules to capture execution dependencies (for C1). TFA also incorporates database configuration parameters and their interactions with physical plan characteristics to capture configuration-dependent operator costs (for C2). Second, TFA adapts a PTFM to query execution time prediction, tailoring its prediction strategy to Q-error and reducing inference overhead through task-specific optimizations. A tree-based residual correction model then combines the base predictions with operator-level execution predictions to output a final estimate. To adapt to new database environments, TFA incorporates labeled target-domain queries into the PTFM's context, leveraging its in-context learning ability, without fine-tuning the its pretrained parameters (for C3).</p><p>To the best of our knowledge, TFA is the first work to adapt a PTFM for query execution time prediction. By leveraging the incontext learning capability of PTFMs, TFA enables effective adaptation to new database environments with substantially fewer labeled target-domain queries than existing approaches. The main contributions are listed as follows:</p><p>• Explicit operator dependency modeling. We identify execCount as an important factor beyond operator cardinalities in determining query execution time, and combine learningbased execCount prediction with operator-specific adjustment rules to capture dependencies along the query plan.</p><p>• Configuration-aware query representation. We identify database configurations as another key factor in query execution time prediction and encode their interactions with query plans to capture configuration-dependent operator costs.</p><p>• Tabular foundation model adaptation. We integrate a pretrained tabular foundation model through in-context learning with lightweight tree-based models, enabling adaptation with limited labeled target-domain queries.</p><p>• Comprehensive evaluation. We evaluate TFA on four benchmark workloads and across diverse transfer scenarios, including schema, scale, and hardware transfers. Results demonstrate its effectiveness in both prediction accuracy and inference efficiency.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">PRELIMINARY 2.1 Operator Execution Quantities</head><p>An operator's cumulative execution workload depends on both how many times it executes and how many rows it produces per execution. TFA characterizes operator execution using three complementary quantities. First, execCount denotes the number of times an operator executes during a query. It captures execution frequency, which is distinct from the operator's output cardinality. TFA learns to predict execCount using historical Actual Loops as supervision.</p><p>Second, rowsPerExec denotes the average number of output rows produced by an operator per execution. It determines how many rows its parent processes per execution and helps estimate the execution counts of dependent operators, such as the inner child of a Nested Loop. TFA learns to predict rowsPerExec using historical Actual Rows as supervision.</p><p>Third, execProb estimates the probability that an operator executes at least once during a query. Unlike execCount, which predicts the number of executions, it directly models whether the operator is executed. TFA learns this probability using the binary label I(Actual Loops &gt; 0) and uses it as a complementary feature in residual correction.</p><p>These quantities are related through operator-specific execution semantics. For example, the execCount of a Nested Loop's inner child depends on both the Nested Loop's execCount and</p><p>(a) Foundation-model base prediction (b) Operator execution prediction (c) Residual time correction</p><p>Target query NLJ1 Scan A NLJ2 Scan B Scan C Session configuration work_mem hash_mem_multiplier Historical queries Query&amp;Config. Time (p 1 , c 1 ) t 1 (p2, c2) t2 … … Query-Config. Encoding Plan Summary operator counts, sums… Config. parameter values Interactions memory ratios, JIT flags Predicates hashed n-grams Structure subtree summaries xq = φ(pq, cq) In-context input Query&amp;Config. Time φ(p 1 , c 1 ) log t 1 φ(p 2 , c 2 ) log t 2 … … PTFM • Frozen weights • In-context learning Accelerated inference Base outputs Operator representation Node + configuration NLJ1 NLJ2 Scan B Scan C zv : Node + children sv : Parent + ancestors Per-node LightGBM rowsPerExec rv Initial execCount ℓ v Execution probability av [zv, sv] [zv, sv] zv execCount adjustment NLJ1 ℓ p NLJ2 ℓ v NLJ inner input ℓ v = ℓ p × r o r v Grouped aggregation ℓv Whole plan ••• Operator type ••• Ancestor conditions ••• Base outputs Operator features Query features xq b q Concatenate u q LightGBM Residual model + g(uq) exp Predicted time t ̂q = exp(bq + g(uq)) NLJ = Nested Loop Join Scan A v sv zv ro from Scan A log time bq Q10 Q50 Q90 ΔQ Point estimate Predictive quantiles Quantile spreads Target query φ(pq, cq) ? the rowsPerExec of its outer child. In contrast, Materialize reuses stored results across repeated requests, while Memoize maintains parameter-keyed caches to avoid repeated child executions. Append, in turn, may invoke only selected children due to partition pruning. Thus, execCount cannot always be accurately derived from rowsPerExec of other operators based on fixed rules alone. TFA therefore combines learning-based execCount prediction with rule-based adjustments to capture these dependencies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Related Work</head><p>Query Plan Representation and Modeling. Flattened representations summarize a variable-size plan in a fixed-length input <ref type="bibr" target="#b36">[35]</ref>. LIO <ref type="bibr" target="#b34">[33]</ref> and T3 <ref type="bibr" target="#b22">[23]</ref> use tree ensembles with plan-and pipelinelevel features, respectively. E2E-Cost <ref type="bibr" target="#b24">[25]</ref> uses recurrent units to compose operators along the tree, QPPNet <ref type="bibr" target="#b15">[16]</ref> uses operatorspecific neural units, and Bao <ref type="bibr" target="#b14">[15]</ref> uses tree convolutions for plan selection. QueryFormer <ref type="bibr" target="#b37">[36]</ref> models dependencies with tree-biased attention. Graph Transformers <ref type="bibr" target="#b12">[13]</ref> and Reqo <ref type="bibr" target="#b1">[2]</ref> also learn interactions between nodes. DACE <ref type="bibr" target="#b11">[12]</ref> adds supervision from measured subplan times. Comparative evaluations document how the choice of representation and predictor affects performance <ref type="bibr" target="#b38">[37]</ref>. Other approaches retain database cost formulas and learn unit costs <ref type="bibr" target="#b31">[30]</ref> or configuration-dependent parameters <ref type="bibr" target="#b33">[32]</ref>. In contrast, TFA identifies and captures two overlooked factors in query execution time prediction: the execution counts of individual operators with propagation along the plan tree, and the effect of database configurations. Pretraining and Adaptation. Zero-Shot <ref type="bibr" target="#b4">[5]</ref> studies execution time prediction across databases, and TATA <ref type="bibr" target="#b39">[38]</ref> transfers plan representations across tasks. Database foundation models pretrain data and plan encoders for tasks including cardinality and execution time prediction <ref type="bibr" target="#b29">[28]</ref>. Beyond cost estimation, meta-learning also supports adaptation for learned database operations to changes in data and workloads <ref type="bibr" target="#b40">[39]</ref>. TFA instead adapts a pretrained tabular foundation model to query execution time prediction, using historical execution times as context labels and operator-level predictions for residual correction.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Pretrained Tabular Foundation Models</head><p>Pretrained tabular foundation models (PTFMs) are pretrained on diverse tabular tasks to learn generalizable input-output relationships. They leverage in-context learning at inference time, using attention over labeled context samples to infer task-specific relationships and predict new targets in a single forward pass without updating pretrained parameters. TabPFN <ref type="bibr" target="#b5">[6]</ref> demonstrated strong accuracy on small tabular datasets. TabICL <ref type="bibr" target="#b20">[21]</ref> extended in-context learning to larger classification datasets, and TabICLv2 <ref type="bibr" target="#b21">[22]</ref> supports regression with predictive quantiles. TFA adopts TabICLv2 as its base predictor, leveraging historical query execution records for in-context learning. It further incorporates database-specific operator execution modeling to refine execution time predictions and support adaptation to new database environments without updating pretrained parameters. TFA first constructs a fixeddimensional query representation from the physical plan and session configuration. The representation captures five groups of features: plan summaries, database configuration, planconfiguration interactions, predicates, and plan structure. For in-context learning, TFA combines the target query representation with historical query representations and their measured execution times. The PTFM uses these labeled historical queries as context to predict the target query's execution time without updating its pretrained parameters. It produces a base log-time estimate 𝑏 𝑞 , together with predictive quantiles and their spreads, which characterize the predicted time distribution.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">METHOD OVERVIEW</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>(b) Operator Execution Prediction.</head><p>To capture execution behavior at the operator level, TFA represents each plan node using two feature vectors: 𝑧 𝑣 , encoding the node and its direct children, and 𝑠 𝑣 , encoding its parent and ancestors. Three per-node LightGBM models predict the average output rows per execution (rowsPerExec), the initial execution count (execCount), and the execution probability. TFA then adjusts the predicted execCount through top-down propagation according to operator-specific execution semantics.</p><p>The adjusted execution counts and other operator predictions are subsequently aggregated at the whole-plan, operator-type, and ancestor-condition levels to form grouped operator features. (c) Residual Time Correction. TFA concatenates the query representation, the base prediction features, and the grouped operator features as input to a LightGBM residual model. Rather than predicting execution time from scratch, the model learns to correct the base prediction using operator-specific information. It is trained to predict the residual between the measured log execution time and the base log-time estimate. By learning residuals in the log-time space, TFA applies the learned correction multiplicatively to the base prediction, preserving its estimated execution-time scale while adapting to query-specific deviations. Model Training. TFA trains the three operator models using historical execution records, with Actual Rows and Actual Loops providing supervision for rowsPerExec and execCount, respectively, and the binary label I[Actual Loops &gt; 0] supervising execution probability. The PTFM parameters remain frozen, while historical query records provide labeled context for in-context prediction. The residual model is trained using the difference between measured log execution times and base log-time predictions as the residual target. It adopts a Q-error-oriented cosh loss to penalize multiplicative prediction errors.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Adaptation to New Database Environments.</head><p>To adapt to a new database environment, TFA incorporates labeled target-domain queries into the foundation model's in-context examples. Although fine-tuning the lightweight tree-based models could further improve prediction accuracy, our experiments show that reusing both the PTFM and lightweight tree-based models without parameter updates already achieves strong performance with only a small number of labeled target-domain queries. We therefore avoid finetuning either model to keep the adaptation process simple.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">PTFM-BASED PREDICTION</head><p>TFA encodes physical plans of different sizes and their database configurations as fixed-length feature vectors for a frozen PTFM (Section 4.1). It derives a base log-time estimate by minimizing mean Q-error over the predicted log-time quantiles and reduces inference overhead by reusing computations across queries (Section 4.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Query Representation</head><p>TFA summarizes the physical plan T 𝑞 and configuration of query 𝑞 in a fixed-length vector 𝑥 𝑞 . Five feature groups accommodate plans of different sizes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Plan summaries.</head><p>To capture estimated work by operator type, TFA records the node count, sum and maximum of Plan Rows, total estimated output bytes, and sum of Total Cost. For each operator type, TFA estimates total output bytes by summing the per-node</p><p>JIT indicators Memory pressure Root Total Cost 100,000 jit on → 1 jit_above_cost 100,000 &gt; 50,000 → 1 If compile = 1 jit_inline_above_cost 100,000 &gt; 120,000 → 0 jit_optimize_above_cost 100,000 &gt; 80,000 → 1 Enabled Compile Inline Optimize</p><p>1 1 0 1 First-child input bytes = Plan Rows × Plan Width Sort 131,072 × 64 B = 8 MB Budget from work_mem = 4 MB 8 / 4 = 2 Hash 131,072 × 32 B = 4 MB Budget from work_mem × hash_mem_multiplier = 8 MB 4 / 8 = 0.5 Type Sum of r Max of r ∑ ln(1 + r) max ln(1 + r) Sort 2 2 1.099 1.099 Hash 0.5 0.5 0.405 0.405 products of Plan Rows and Plan Width. Absent types contribute zeros. TFA also records the root's Plan Rows, Plan Width, Startup Cost, and Total Cost, plus plan node count and maximum depth.</p><p>Database configuration. The session configuration can affect a query's execution time even when its physical plan stays the same. TFA records 30 session parameter values in effect for each query, keeping numerical values and assigning categorical IDs from the training set, with zero for unseen categories.</p><p>Plan-configuration interactions. The estimated plan cost and the session configuration together affect whether a query uses JIT compilation. Whether a sort or hash operator spills to disk depends on its input size and memory budget. TFA encodes these interactions in twelve features (Figure <ref type="figure" target="#fig_3">3</ref>). Four binary indicators record JIT enablement and the conditions for compilation, inlining, and optimization. The compilation indicator is one when JIT is enabled and the root's Total Cost exceeds the nonnegative ji t_above_cost threshold. If the indicator is one, TFA applies the same cost test separately to the nonnegative thresholds for inlining and optimization. The other eight features summarize memory pressure. For each sort or hash node, TFA multiplies the first child's Plan Rows and Plan Width to estimate input bytes, then divides by the memory budget to obtain the ratio 𝑟 . The budget is work _mem for sorting and work_mem times hash_mem_multiplier for hashing <ref type="bibr" target="#b19">[20]</ref>. For sort and hash nodes separately, TFA records the sum and maximum of 𝑟 and of the per-node values ln(1 + 𝑟 ). For each operator type, the sum and maximum help distinguish a single large memory pressure ratio from several moderate ratios.</p><p>Predicates. Plans with similar row estimates can still have predicates with different columns, operators, or constants. TFA represents predicate text from the physical plan as a fixed-length vector. For each node, TFA concatenates the available text from predicate fields such as Filter and Index Cond. It encodes the text in UTF-8 and hashes overlapping three-byte fragments into 32 buckets <ref type="bibr" target="#b0">[1,</ref><ref type="bibr" target="#b30">29]</ref>. TFA normalizes the bucket counts within each node to obtain frequencies. It then averages the frequency vectors across all plan nodes to form the query-level vector. Nodes without predicates contribute zero vectors.</p><p>Plan structure. An operator's position in the plan tree affects how much work it performs. A Limit can stop reading its input early, Materialize and Memoize can reuse results, and a Nested Loop can run its inner branch repeatedly. TFA summarizes the parts of the physical plan associated with these behaviors using 108 features in four groups.</p><p>First, TFA selects subtree roots using criteria such as operator type and subplan relationships. It summarizes the size, estimated row count, and estimated cost of each subtree, then aggregates these statistics by criterion. Second, TFA counts nodes below selected operators or subplans and in nested-loop inner branches. A node covered by multiple subtrees counts only once within each category. Third, to account for potential repeated work in a Nested Loop, TFA uses the outer child's Plan Rows to scale the inner branch's total Plan Rows and Total Cost. Finally, TFA summarizes common table expression references, one-time filter lengths, and numbered parameter occurrences.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Query-Aware In-Context Learning</head><p>PTFMs offer strong in-context learning capabilities, enabling prediction on new tasks using labeled examples without updating pretrained parameters. We adopt TabICLv2 <ref type="bibr" target="#b21">[22]</ref> as the base predictor. However, directly applying a general-purpose tabular foundation model to query execution time prediction presents two challenges. First, its default point prediction strategy is not tailored to our prediction objective. Second, its inference pipeline incurs substantial overhead from repeated feature processing and computation over historical examples. TFA addresses these challenges by adapting the point prediction strategy and optimizing the inference pipeline for query execution time prediction. In-Context Learning Mechanism. TabICLv2 keeps its pretrained parameters frozen and performs in-context learning (ICL) using labeled examples as context. Given a target instance with feature representation 𝑥 𝑞 , it predicts the target distribution based on the representations and labels of historical examples. To improve prediction robustness, TabICLv2 employs multi-view ensembling, where each view applies a feature-column permutation and a value transformation consistently to historical examples and the target instance. It generates diverse feature permutations through Latin-square feature shuffling and combines them with different numerical transformations. For each view, TabICLv2 processes the input through four stages: (1) column encoding, which uses information derived from historical columns to encode feature values; (2) row encoding, which combines column embeddings into an instance representation; (3) ICL, which uses the instance representation and labeled context to predict the target distribution; and (4) quantile preparation, which sorts the predictions and aligns them to common probability levels. TabICLv2 aggregates predictions across views to obtain a predictive quantile distribution. Its default point estimate is the average of the predicted quantiles, approximating the conditional mean. Q-error-Oriented Point Prediction. Query execution times can span several orders of magnitude, making relative errors more informative than absolute errors <ref type="bibr" target="#b16">[17]</ref>. TFA therefore uses log-transformed execution time as the prediction target to reduce scale variations. Each historical query is represented by a feature vector 𝑥 𝑖 from Section 4.1 and a label 𝑦 𝑖 = log 𝑡 𝑖 , where 𝑡 𝑖 is its measured execution time. Given a target query with representation 𝑥 𝑞 , TabICLv2 predicts the distribution of log execution time using labeled historical queries as in-context examples. To obtain a point estimate from the predicted distribution, TabICLv2 averages the predicted quantiles across probability levels and ensemble views. However, this estimate does not directly minimize Q-error and may result in suboptimal query execution time estimates. TFA instead derives a base log-time estimate 𝑏 𝑞 that minimizes the mean Q-error over the predicted distribution. It first averages the predicted quantiles across views at each probability level 𝛼 𝑗 to obtain ˆ︁ 𝑄 𝑞 (𝛼 𝑗 ), where 𝑗 = 1, . . . , 𝐾 indexes the 𝐾 quantile levels, and then minimizes the mean Q-error over the aggregated quantiles to obtain the base log-time estimate 𝑏 𝑞 :</p><formula xml:id="formula_0">𝑏 𝑞 = arg min 𝑧 1 𝐾 𝐾 ∑︁ 𝑗=1 exp (︂ 𝑧 -ˆ︁ 𝑄 𝑞 (𝛼 𝑗 ) )︂ .<label>(1)</label></formula><p>The resulting base execution time estimate is exp(𝑏 𝑞 ). In addition to this point estimate, TFA derives seven features from the predictive quantiles for residual correction in Section 6: 𝑏 𝑞 , the 10th, 50th, and 90th percentile estimates and their three pairwise widths. These features capture both the predicted execution-time level and the spread of its distribution.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Inference Optimization.</head><p>Although TabICLv2 provides effective in-context prediction, its inference pipeline involves repeated feature processing and computation over historical examples. TFA exploits the structural regularities of query execution time prediction to eliminate redundant computation and reduce memory accesses across the prediction pipeline.</p><p>Task-aware view selection. Multi-view prediction improves prediction robustness but requires a separate forward pass for each view, repeating feature encoding and ICL computation. Unlike general-purpose tabular prediction across diverse and unknown schemas, TFA uses a task-specific feature representation with predefined feature semantics. This allows view configurations to be selected for query execution time prediction rather than retaining numerous permutations for arbitrary input schemas. TFA retains two views with different feature-column permutations, both applying the Yeo-Johnson power transformation, which helps handle skewed features. Both views preserve the complete query representation. TFA selects feature-column permutations based on validation performance, reducing repeated inference computation while largely preserving prediction accuracy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Feature encoding optimization.</head><p>The fixed feature schema allows TFA to identify feature group mappings and position-dependent computations before inference. In column encoding, TabICLv2 gathers feature values for each group and writes them to GPU memory before reading them back to compute the column encoder's input vectors. TFA fuses feature gathering and input-vector computation into a single GPU operation, eliminating these intermediate memory transfers. In row encoding, TFA precomputes coefficients determined by feature positions and reuses them across queries.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Historical context reuse.</head><p>Multiple incoming queries share the same labeled historical context during inference. TFA precomputes attention scaling factors in each layer that depend only on the number of historical queries and reuses them for subsequent queries. It also reuses the historical key-value (KV) cache for ICL. To reduce memory usage and access costs, TFA stores the cache in FP8 instead of FP16, reducing storage per value from two bytes to one. Furthermore, TFA fuses the final feed-forward network operation with the subsequent residual addition to reduce intermediate GPU memory reads and writes. 14 else 15 l𝑢 ← l𝑣 ; 16 Adjust(𝑢);</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">OPERATOR EXECUTION MODELING</head><p>How a parent operator reads its inputs can determine how often its children execute. TFA predicts execution behavior at each plan node (Section 5.1), adjusts execCount using operator execution semantics, and aggregates the predictions into grouped operator features for residual correction (Section 5.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Operator Representation and Prediction</head><p>Operator Representation. TFA represents each node 𝑣 in the physical plan with two feature vectors.</p><p>Local features (𝑧 𝑣 ). This vector describes the node and summarizes the inputs from its direct children. It includes Plan Rows, Plan Width, Startup Cost, Total Cost, configuration values, and sort and hash memory ratios, which are set to zero when inapplicable. It also includes the predicate frequencies from Section 4.1 and flags that record where predicate text appears, such as in Index Cond or Filter. TFA assigns operator, relation, and index IDs from the training set and uses zero for missing or unseen names. The node's depth and the parent's index in the plan's preorder traversal describe the node's position in the tree. Parallel awareness, inner uniqueness, and planned worker count describe its execution properties. TFA summarizes the direct children by their count, sum of Plan Rows, maximum Plan Width, and total estimated bytes.</p><p>Parent and ancestor features (𝑠 𝑣 ). This vector describes the operators that can limit, reuse, or repeatedly request the node's output. TFA records the direct parent's operator, relation, and index IDs, its optimizer estimates (Plan Rows, Plan Width, Startup Cost, and Total Cost), and a flag indicating whether the node has a parent. TFA also counts Limit, Materialize, Memoize, and Nested Loop ancestors and ancestors with a One-Time Filter. For the root node, 𝑠 𝑣 is the zero vector.</p><p>Given the node representations [𝑧 𝑣 , 𝑠 𝑣 ], TFA trains three Light-GBM models <ref type="bibr" target="#b8">[9]</ref> to capture complementary aspects of operator execution behavior. A rowsPerExec regressor learns the log-space residual between actual output rows and the optimizer's Plan Rows estimate, using the latter as a baseline to capture cardinality estimation errors. An execCount regressor predicts the logarithm of one plus the actual execution count, log(1 + 𝐿 𝑣 ), to accommodate the wide range of execution frequencies while preserving zero-count cases. Complementarily, an execProb classifier predicts the probability that an operator executes at least once, explicitly capturing execution occurrence.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Operator Model Training and Inference.</head><p>For each node 𝑣, let 𝑃 𝑣 , 𝑅 𝑣 , and 𝐿 𝑣 denote the optimizer's Plan Rows, Actual Rows, and Actual Loops, respectively. The training targets of the two regressors are defined as:</p><formula xml:id="formula_1">𝛿 𝑣 = log(1 + 𝑅 𝑣 ) -log(1 + 𝑃 𝑣 ), 𝑐 𝑣 = log(1 + 𝐿 𝑣 ).<label>(2)</label></formula><p>The rowsPerExec regressor is trained on nodes with positive 𝐿 𝑣 , including those that execute but return zero rows. The execCount regressor uses all plan nodes, including those that are never executed. Both regressors minimize squared error. At inference, TFA converts the two regressors' outputs into predicted rowsPerExec 𝑟 𝑣 and initial execCount ℓ 𝑣 using Eq. ( <ref type="formula" target="#formula_1">2</ref>). The Execution Probability classifier is trained with the binary label I[𝐿 𝑣 &gt; 0] and binary cross-entropy loss. At inference, it outputs 𝑎 𝑣 ∈ [0, 1], estimating the probability that node 𝑣 executes at least once.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Semantic-Aware Enhancement</head><p>Top-down execCount adjustment. Although the operator models incorporate parent, ancestor, and child features to learn execution dependencies, some parent-child invocation relationships are explicitly determined by database execution semantics, which need not be learned solely from historical data. TFA therefore complements learned predictions with rule-based adjustments, explicitly enforcing deterministic invocation relationships while retaining model predictions when execution counts cannot be reliably derived from their parents. Initialization and traversal. Algorithm 1 presents the recursive adjustment procedure. Each query execution starts from the root of the main plan exactly once. TFA therefore initializes the root's adjusted execution count to one and traverses the plan in a top-down manner. For each node 𝑣, let ℓ 𝑣 denote its initial predicted execution count and l𝑣 the adjusted count used in subsequent aggregation.</p><p>Rule-based adjustment. TFA applies two types of rule-based adjustments based on operator execution semantics. First, as shown in Figure <ref type="figure">4</ref>(a), for parent-child relationships where each parent invocation triggers exactly one child invocation, the child inherits the parent's adjusted execution count, i.e., l𝑢 = l𝑣 (Lines 15). Second, as shown in Figure <ref type="figure">4</ref>(b), for the inner child of a Nested Loop, each outer row triggers an inner execution. Its adjusted execution count is therefore determined by both the Nested Loop's adjusted execution count and the outer child's predicted rowsPerExec 𝑟 𝑜 , i.e., l𝑢 = l𝑣 • 𝑟 𝑜 (Lines 12).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Retaining model predictions.</head><p>When execution counts cannot be reliably derived through rule-based propagation, TFA retains the model's initial predictions. Depending on the scope of the affected execution behavior, it applies two strategies:</p><p>• Retaining a child's prediction. As shown in Figure <ref type="figure">4</ref>(c), for some operators, the child's execution count cannot be reliably derived from the fixed rules. Materialize and Memoize may reuse cached results, so their children execute only when results need to be materialized or a cache miss occurs. For Hash Join, the Hash child builds the hash table, whose execution frequency depends on hash table construction and rebuilding. Similarly, InitPlan entries are evaluated on demand, whereas SubPlan entries may be repeatedly invoked or skipped depending on outer parameters and expression evaluation. Append may also invoke only selected members due to partition pruning. TFA therefore retains the child's model prediction while continuing to adjust its descendants. We define E 𝑘𝑒𝑒𝑝 as the set of such parent-child edges, including Hash Join-Hash edges, edges from Materialize and Memoize operators to their children, as well as Append-Member, InitPlan, and SubPlan edges. For each (𝑣, 𝑢) ∈ E 𝑘𝑒𝑒𝑝 , TFA sets l𝑢 = ℓ 𝑢 and recursively processes 𝑢 (Line 9).</p><p>• Retaining subtree predictions. As shown in Figure <ref type="figure">4</ref>(d), some operators can affect the execution of their entire descendant subtrees, making ordinary parent-child invocation rules unreliable even for operators nested deeper in the subtree. For example, Limit may terminate execution early, Gather and Gather Merge involve parallel execution, and a One-Time Filter may prevent its child subtree from executing. TFA therefore defines V 𝑠𝑡𝑜𝑝 as the set of such operators, including Limit, Gather, Gather Merge, and operators with a One-Time Filter. When encountering a node 𝑣 ∈ V 𝑠𝑡𝑜𝑝 , TFA retains the initial predictions of all nodes in the affected subtrees rooted at its children, without further adjustment (Line 7).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Grouped Aggregation.</head><p>The operator models predict execution behavior for each plan node, but query plans contain varying numbers of nodes. TFA therefore aggregates these node-level predictions into fixed-length query-level features at three complementary levels: (1) Whole plan: a single group containing all nodes in the plan;</p><p>(2) Operator type: one group for each operator type observed in the training set, containing all nodes of that type; and (3) Ancestor condition: one group for each ancestor condition, with a node included in every group whose condition it satisfies. The five ancestor conditions correspond to having a Limit, Materialize, Memoize, or Nested Loop ancestor, or an ancestor with a One-Time Filter. Computing features for each group. For each nonempty group 𝐺 with 𝑛 nodes, TFA compares the mean execution probability, total adjusted execution count, and cumulative output rows and bytes with reference values. A node's cumulative output rows are estimated by 𝑟 𝑣 l𝑣 . Multiplying by its estimated bytes per row 𝑤 𝑣 (Plan Width) gives cumulative output bytes. The reference assumes that every node in the group runs once with certainty and returns the 𝑃 𝑣 rows given by Plan Rows. TFA computes a difference for execution probability and log ratios for the other quantities after adding one to both values. All sums are over 𝑣 ∈ 𝐺.</p><formula xml:id="formula_2">𝐷 𝑎 = 1 𝑛 ∑︁ 𝑎 𝑣 -1, 𝐷 ℓ = log 1 + ∑︁ l𝑣 1 + 𝑛 , 𝐷 𝑟 = log 1 + ∑︁ 𝑟 𝑣 l𝑣 1 + ∑︁ 𝑃 𝑣 , 𝐷 𝑏 = log 1 + ∑︁ 𝑟 𝑣 l𝑣 𝑤 𝑣 1 + ∑︁ 𝑃 𝑣 𝑤 𝑣 .<label>(3)</label></formula><p>For empty groups, TFA assigns zeros to all four features. TFA concatenates the four features from all groups into a fixed-length vector.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">RESIDUAL TIME CORRECTION</head><p>TFA further refines the base execution time estimate using predicted operator execution behaviors. It concatenates the query representation, base prediction features, and grouped operator features into a correction feature vector 𝑢 𝑞 , and trains a LightGBM regressor 𝑔 to predict the log-time residual.</p><p>Residual Learning. Rather than predicting execution time from scratch, TFA learns the residual between the measured log execution time and the base log-time estimate. Specifically, the residual target 𝛿 𝑞 and final prediction ˆ︁ 𝑡 𝑞 are defined as:</p><formula xml:id="formula_3">𝛿 𝑞 = log 𝑡 𝑞 -𝑏 𝑞 , ˆ︁ 𝑡 𝑞 = exp (︁ 𝑏 𝑞 + 𝑔(𝑢 𝑞 ) )︁ .<label>(4)</label></formula><p>Here, 𝑡 𝑞 is the measured execution time, 𝑏 𝑞 is the base log-time estimate, and 𝑔(𝑢 𝑞 ) predicts the residual correction. The correction thus adjusts the base estimate multiplicatively on the executiontime scale. Q-error-oriented correction loss. LightGBM commonly uses L2 loss for regression. However, L2 penalizes squared deviations on the log-time scale, whereas Q-error directly measures multiplicative prediction errors and treats overestimation and underestimation by the same factor symmetrically. TFA therefore adopts a hyperbolic cosine loss to better align residual learning with the Q-error objective. </p><formula xml:id="formula_4">𝐿(𝜀 𝑞 ) = cosh(𝜀 𝑞 ) = QE 𝑞 + QE -1 𝑞 2 . (<label>5</label></formula><formula xml:id="formula_5">)</formula><p>TFA minimizes the mean loss over training queries. The loss assigns equal penalties to overestimation and underestimation by the same factor. TFA supplies LightGBM with the first and second derivatives, sinh(𝜀 𝑞 ) and cosh(𝜀 𝑞 ), respectively, to train the correction model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Training and Deployment.</head><p>To train the correction model on predictions representative of unseen queries, TFA generates out-of-fold (OOF) predictions for both the base predictor and operator models. Specifically, for operator predictions, TFA trains the operator models on 𝐾 -1 folds and predicts the held-out fold, applying the same execCount adjustment and grouped aggregation used at inference. For base predictions, the historical features and execution times from the other 𝐾 -1 folds serve as the in-context examples for predicting the held-out fold. TFA aligns the two sets of OOF predictions by query ID and combines them with the query representation to construct 𝑢 𝑞 . Each query's measured execution time provides its residual target 𝛿 𝑞 . Without OOF, predictions on training queries would benefit from the models having seen their execution records, resulting in overly accurate base estimates and residual targets that underestimate the corrections needed for unseen queries. For deployment, TFA retrains the operator models on all training queries and uses their query-level records as the foundation model's historical context. Given a new query, TFA constructs 𝑢 𝑞 from its base prediction and operator features and applies the trained correction model to obtain the final execution time estimate ˆ︁ 𝑡 𝑞 .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">EXPERIMENTAL EVALUATION</head><p>We evaluate TFA against representative learned cost models. Our evaluation examines end-to-end prediction accuracy (Section 7.2), the contributions of key design components (Sections 7.3-7.5), computational efficiency (Section 7.6), and adaptability across data scales, hardware instances, and database schemas (Section 7.7).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.1">Experimental Setup</head><p>Workloads. We evaluate JOB <ref type="bibr" target="#b10">[11]</ref>, CEB <ref type="bibr" target="#b18">[19]</ref>, TPC-H <ref type="bibr" target="#b27">[27]</ref>, and TPC-DS <ref type="bibr" target="#b25">[26]</ref>. JOB and CEB share the IMDb database: JOB provides manually crafted complex join queries, while CEB extends the workload with diverse template-based queries. For JOB, we use extended benchmark queries from a published collection of 20,000 SQL records <ref type="bibr" target="#b35">[34]</ref>. After removing duplicate SQL statements, we retain 12,252 distinct queries. CEB is a benchmark for cardinality estimation, featuring diverse query templates and varying predicate values. For CEB, we use its public dataset containing 3,133 queries <ref type="bibr" target="#b13">[14]</ref>. For TPC-H and TPC-DS, we use scale factor 1 and generate 1,100 and 8,000 query instances using the official qgen and dsqgen generators, respectively <ref type="bibr" target="#b25">[26,</ref><ref type="bibr" target="#b27">27]</ref>. Session Configurations. Each query instance is associated with a physical plan, a session configuration, and a measured execution time. We vary 30 session parameters described in Section 4.1. Most parameter ranges follow LlamaTune's published search space <ref type="bibr" target="#b7">[8]</ref>. For memory and parallel worker parameters, we use PGTune's recommendations for data warehouse workloads <ref type="bibr" target="#b9">[10]</ref> to set upper bounds based on the available memory and CPU cores. We then apply Latin hypercube sampling (LHS) over these ranges to generate one configuration per query instance. We retain only successfully executed query instances. Baselines. We compare TFA with five representative learned cost models. QueryFormer <ref type="bibr" target="#b37">[36]</ref> encodes physical query plans using a tree-structured Transformer with height encoding and tree-biased attention. DACE <ref type="bibr" target="#b11">[12]</ref> employs a lightweight Transformer with treestructured attention to encode query plans and predict subplan costs in parallel. REQO <ref type="bibr" target="#b1">[2]</ref> combines a bidirectional graph neural network with GRU aggregation and uncertainty-aware pairwise ranking for robust cost estimation and plan selection. Designed for Umbra, T3 <ref type="bibr" target="#b22">[23]</ref> predicts per-tuple execution times for plan pipelines using decision trees and aggregates them into query-level estimates. We adapt PostgreSQL plans and traces to its pipeline interface while retaining its original implementation. Zero-Shot <ref type="bibr" target="#b4">[5]</ref> represents query plans as directed graphs with transferable features and employs bottom-up message passing to predict execution time. It is pretrained on diverse databases to generalize to unseen database instances without target-specific training. Training and Testing Protocol. We evaluate TFA under two settings: (1) None-Cross Evaluation: we split the query instances of each workload into training, validation, and test sets at an approximate ratio of 8:1:1. We use the validation set to select feature-column permutations and tune LightGBM hyperparameters in TFA. For the baselines, we follow their original validation and tuning protocols. For ablation studies, we regenerate out-of-fold (OOF) predictions whenever the inputs of the base or operator models change, and retrain the correction model using the resulting predictions. All variants use the same data splits, hyperparameters, and random seed. (2) Cross-Environment Evaluation: we train models on source environments and evaluate their adaptation to target environments with progressively increasing numbers of labeled target queries. The remaining target queries are used for testing. TFA incorporates labeled target queries into the frozen PTFM's in-context examples without fine-tuning. DACE uses LoRA-based adaptation, whereas other trainable baselines retrain on the source training data augmented with labeled target queries.</p><p>For Zero-Shot <ref type="bibr" target="#b4">[5]</ref>, given its reliance on large-scale cross-database pretraining, we follow the original training protocol using its publicly released dataset from 18 source databases, excluding IMDb and TPC-H to ensure that the target databases are unseen during pretraining. Since Zero-Shot does not support several TPC-DS operators, such as GroupAggregate, it cannot parse and evaluate many queries, so we exclude it from TPC-DS evaluation. Implementation. Unless otherwise specified, we use Post-greSQL 13.23, a Docker container with a 64 GB memory limit, an Intel Xeon Gold 6454S server with 64 physical CPU cores, and an RTX 5880 Ada GPU (48 GB). For cross-instance transfer, we use four additional Docker containers on a separate Intel Xeon Gold 5220 server and pin them to 1, 2, 4, and 8 physical CPU cores, respectively. Each target Docker container runs PostgreSQL 13.23 and has a 64 GB memory limit (Section 7.7.2). QueryFormer, DACE, and REQO train on GPU. T3 trains on the CPU. TFA uses GPU for the frozen model; its operator and correction models train on the CPU. The correction model uses 200 boosting rounds, 31 leaves per tree at most, and learning rate 0.03. Metrics. We evaluate prediction accuracy using Q-error. Let 𝑡 𝑞 and ︁ 𝑡 𝑞 denote the measured and predicted execution times of query 𝑞, respectively. Q-error is defined as 𝑄 (𝑞) = max{ˆ︁ 𝑡 𝑞 /𝑡 𝑞 , 𝑡 𝑞 /ˆ︁ 𝑡 𝑞 }. We report the median, P90, P95, P99, mean, and maximum Q-error. We also evaluate inference efficiency by measuring single-query latency and amortized batch inference latency per query.  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.2">End-to-End Evaluation</head><p>Table <ref type="table" target="#tab_0">1</ref> shows that TFA achieves the lowest Q-errors across all four workloads. The low median errors of QueryFormer and T3 on TPC-DS show that they predict many queries accurately, while their much higher P99 errors reveal large errors on a small subset. DACE and REQO severely overestimate some very short TPC-DS queries. Among the queries with the largest Q-errors, REQO gives very similar estimates on TPC-DS and the same estimate within each of JOB and CEB. DACE also predicts similar times across TPC-H queries and consistently underestimates their execution times. T3 multiplies the predicted time per input row by the estimated number of input rows from the optimizer, making its predictions sensitive to cardinality errors. On JOB, T3's largest errors occur on queries with parallel execution or joins that its pipeline format cannot represent directly. Database configurations can also change execution time for the same plan. Zero-Shot omits both database configurations and operator execution counts. It overestimates many CEB queries and underestimates some long JOB queries. Overall, TFA provides more reliable query execution time predictions across all four workloads.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Prediction Accuracy under Default Settings.</head><p>To examine whether TFA's advantages extend beyond capturing varying database configurations, we rerun the JOB and CEB workloads under the default PostgreSQL configuration to collect query instance features. We reuse the same frozen Zero-Shot model and retrain the other models using their original data splits. As shown in Table <ref type="table" target="#tab_1">2</ref>, TFA also performs best on most metrics under the default configuration.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.3">Operator Modeling Analysis</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.3.1">Impact on Query-level Prediction.</head><p>We evaluate the contributions of rowsPerExec prediction and execCount adjustment. Plan Rows replaces predicted rowsPerExec with optimizer-estimated Plan Rows, while No Adjust omits top-down execCount adjustment. All variants use the same query features, base predictions, and operator models. Figure <ref type="figure" target="#fig_7">5</ref> shows that replacing Plan Rows with predicted rowsPerExec reduces mean Q-error on all four workloads. P99 falls on CEB, stays close on JOB and TPC-H, and rises on TPC-DS. Top-down execCount adjustment lowers both metrics on JOB and CEB. It lowers mean on TPC-H and P99 on TPC-DS, with little change in the other metric on each workload.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.3.2">Operator Prediction Errors.</head><p>Table 3 reports the mean Q-error of operator predictions. We compare row estimates against Actual Rows on executed nodes and execution counts against Actual  Loops. For execution counts, we report Q-error separately for nodes whose predictions change after rule-based adjustment. Compared with Plan Rows, predicted rowsPerExec substantially reduces mean Q-error across all four workloads. Top-down execCount adjustment also reduces mean Q-error across all workloads, with larger improvements for adjusted nodes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.4">Configuration Representation Analysis</head><p>To evaluate the contributions of database configuration features and their interactions with query plans, we compare TFA with two variants. w/o Plan-Config. removes the Plan-configuration interactions from the query representation. w/o Config. additionally removes the Database configuration features from the query representation. Figure <ref type="figure" target="#fig_8">6(a-b</ref>) shows the result. Adding database configuration features (w/o Config. vs. TFA) reduces P99 Q-error across all four workloads and mean Q-error on JOB, TPC-H, and TPC-DS, with a slight increase on CEB. The largest improvements occur on TPC-DS. Further adding plan-configuration interaction features (w/o Plan-Config. vs. TFA) reduces mean Q-error across all workloads and P99 Q-error on JOB, CEB, and TPC-H, while maintaining comparable P99 accuracy on TPC-DS. These results demonstrate the importance of explicitly modeling database configurations and their interactions with query plans for accurate execution time prediction.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Comparison with configuration-aware QueryFormer.</head><p>To further examine whether configuration features alone explain TFA's advantage, we augment QueryFormer's execution time prediction head with TFA's query-level configuration features. Figure <ref type="figure" target="#fig_8">6(c</ref> JOB CEB TPC-H TPC-DS (a) Mean Q-error 1 1.5 2 2.5 JOB CEB TPC-H TPC-DS (b) P99 Q-error 1 2 5 10 20 TabICLv2 L2 Loss TFA Figure 8: Ablation on base point estimate and correction loss.</p><p>shows the result. TFA achieves lower mean and P99 Q-error than QueryFormer + Config. across all four workloads.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.5">Ablation Study</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.5.1">Component Ablation.</head><p>We compare TFA with three variants on the same test queries as Table <ref type="table" target="#tab_0">1</ref>. Base uses the point estimate from the frozen tabular foundation model. w/o Op. removes grouped operator features from the residual correction model's inputs. Direct changes LightGBM's prediction target from the log execution time residual to log execution time. We fit the Light-GBM models on the same training split with the same loss and hyperparameters. Figure <ref type="figure">7</ref> reports mean and P99 Q-error. Base prediction. JOB provides the largest labeled history for in-context learning, giving the base predictor more examples of the relationship between query features and execution time. Base already performs well on JOB, and full TFA yields slightly higher mean and P99 Q-error. On the other workloads, TFA substantially reduces P99 Q-error and also lowers mean Q-error on CEB, while mean Q-error remains comparable on TPC-H and TPC-DS.</p><p>Operator features. Adding operator features reduces mean Qerror on JOB and TPC-DS, while leaving it largely unchanged on CEB and TPC-H. For P99, it reduces Q-error on JOB and CEB, with little change on TPC-H and TPC-DS. The largest reduction in mean Q-error occurs on TPC-DS.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Residual learning.</head><p>With the same inputs as Direct, TFA reduces both mean and P99 on TPC-H and TPC-DS. Using the base estimate as the starting point for correction yields the largest improvement in tail accuracy on TPC-DS. 1 2 5 10 20 40 JOB CEB TPC-H TPC-DS 10.9× 11.4× 12.7× 13.4× (a) Single-query P50 (ms) 1 1.2 1.4 1.6 1.8 (b) Mean Q-error 1 2 5 10 (c) P99 Q-error Before acceleration After acceleration Figure 10: The effect of inference optimization.</p><p>default L2 Loss. Figure <ref type="figure">8</ref> reports the results. The proposed point estimation reduces mean Q-error most notably on TPC-DS and lowers P99 Q-error on JOB and CEB. Compared with L2 loss, the cosh loss reduces mean Q-error across all four workloads, while its impact on P99 varies across workloads. Overall, the results demonstrate the benefits of adapting both point estimation and residual learning to the Q-error objective.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.6">Computational Overhead</head><p>Offline Preparation. We measure offline preparation time, including input processing, model training, validation, test prediction, and result checking and saving. Inference Latency. We measure inference latency from receiving a query's features to returning its prediction. After warmup, we select 32 test queries per workload, stratified by plan node count, and run each query three times. We report the median latency across queries. For batch inference, we process up to 512 queries per batch and report the amortized latency per query. TFA achieves single-query latency of 1.18-1.51 ms, lower than QueryFormer and REQO across all workloads. Its amortized batch latency is 0.102-0.153 ms per query, lower than QueryFormer on JOB, CEB, and TPC-DS and lower than REQO only on TPC-DS. DACE achieves the lowest latency in both settings. Effect of Inference Optimizations. We compare TFA with and without the inference optimizations introduced in Section 4.2. As shown in Figure <ref type="figure" target="#fig_4">10</ref>, the optimizations reduce P50 single-query latency by 10.9-13.4× across workloads, while maintaining comparable prediction accuracy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.7">Cross-Environment Evaluation</head><p>We evaluate models trained in the end-to-end setting (Table <ref type="table" target="#tab_0">1</ref>) across different data scales, hardware instances, and databases. We progressively increase the number of labeled target queries. With zero target labels, models directly use their source-trained versions. TFA adapts by adding labeled target queries to the frozen PTFM's context, while other methods follow their respective model adaptation strategies, as stated in the training protocol in Section 7.1. 7.7.1 Cross-Scale Transfer. Figure <ref type="figure" target="#fig_12">11</ref> reports the result transferring from TPC-H SF1 to SF10 and SF100. On SF10, TFA achieves the lowest mean and P99 Q-error across all label budgets. On SF100, TFA achieves mean Q-error comparable to Zero-Shot, while Zero-Shot has slightly lower P99. This may partly reflect Zero-Shot's large-scale pretraining across diverse databases and data scales. QueryFormer shows limited improvement as target labels increase, particularly on SF100. DACE benefits from additional target labels but retains relatively high errors. REQO exhibits unstable performance, with substantial improvements only at the largest label budget on SF100. 7.7.2 Cross-Instance Transfer. We evaluate TPC-H and TPC-DS at SF1 on four target instances with 1, 2, 4, and 8 physical CPU cores. Figure <ref type="figure" target="#fig_4">12</ref> reports the result. TFA achieves the lowest mean and P99 Q-error across all instances and label budgets on TPC-DS, substantially outperforming the other methods. On TPC-H, where prediction errors are generally lower and differences among methods are smaller, TFA remains competitive and consistently outperforms Zero-Shot in both mean and P99 Q-error. It achieves the lowest errors on the 8-core instance across all label budgets. These results demonstrate TFA's effectiveness across hardware instances, particularly on the more challenging TPC-DS workload.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7.7.3">Cross-Database Transfer.</head><p>We evaluate ten transfer directions among JOB, CEB, TPC-H, and TPC-DS, excluding transfers between JOB and CEB, which share the IMDb database. Figure <ref type="figure" target="#fig_4">13</ref> reports the result. Without target labels, Zero-Shot achieves the lowest mean Q-error across most transfer directions. Adding the first batch of target labels substantially reduces TFA's mean Q-error in all ten directions. With 80 or 120 labeled queries, TFA achieves the lowest mean Q-error in most directions, while QueryFormer performs best on CEB-to-TPC-DS. These results demonstrate TFA's ability TPC-H → CEB 3 15 100 JOB → TPC-H 1 2 3 TPC-H → JOB 5 30 150 TPC-DS → JOB 5 15 50 TPC-DS → TPC-H 1.5 2 3 0 40 80 120 CEB → TPC-H 1.5 5 15 0 40 80 120 JOB → TPC-DS 2 5 10 0 40 80 120 TPC-H → TPC-DS 1.5 3 10 0 40 80 120 TPC-DS → CEB 3 10 30 0 40 80 120 CEB → TPC-DS 1.5 7 30 TFA DACE QueryFormer Zero-Shot Q-error (log scale) Figure 13: Effect of target labels on mean Q-error in cross-database transfer.</p><p>to adapt to new databases with a small number of labeled queries while keeping all model parameters frozen.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">CONCLUSION</head><p>Accurate query execution time prediction requires capturing operator execution dependencies and configuration-dependent costs, while adapting to changing database environments. This paper presents TFA, which combines a frozen tabular foundation model with database-specific execution modeling to address these challenges. Experiments show that TFA achieves strong prediction accuracy across workloads while providing millisecond-scale inference. Unlike existing learned cost models that rely on fine-tuning or retraining to adapt to out-of-distribution (OOD) environments, TFA leverages in-context learning to incorporate a small number of labeled target queries without updating model parameters. Extensive cross-environment evaluations demonstrate its effective adaptation across data scales, hardware, and database schemas.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Limitations of existing cost models in capturing operator execution dependencies and configuration effects. We compare actual and predicted query execution times under varying inner index scan execCount in JOB (a) and varying work_mem settings in TPC-DS (b).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: TFA's workflow for query execution time prediction</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 2</head><label>2</label><figDesc>Figure2illustrates the architecture of TFA, which combines tabular foundation model adaptation with operator-level execution modeling for query execution time prediction. Given a target query's physical plan and configuration, TFA generates a base execution time estimate and refines it using predicted operator execution behaviors. It consists of three components: (a) PTFM-based prediction, (b) operator execution modeling, and (c) residual time correction. (a) PTFM-based Prediction. TFA first constructs a fixeddimensional query representation from the physical plan and session configuration. The representation captures five groups of features: plan summaries, database configuration, planconfiguration interactions, predicates, and plan structure. For in-context learning, TFA combines the target query representation with historical query representations and their measured execution times. The PTFM uses these labeled historical queries as context to predict the target query's execution time without updating its pretrained parameters. It produces a base log-time estimate 𝑏 𝑞 , together with predictive quantiles and their spreads, which characterize the predicted time distribution.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Deriving JIT indicators and memory pressure features from plan estimates and database configuration.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Algorithm 1 :</head><label>1</label><figDesc>Recursive Top-down execCount Adjustment Input: Plan tree 𝑇 = (𝑉 , 𝐸 ), predicted execCount {ℓ 𝑣 | 𝑣 ∈ 𝑉 }, predicted rowsPerExec {𝑟 𝑣 | 𝑣 ∈ 𝑉 } Output: Adjusted execCount { l𝑣 | 𝑣 ∈ 𝑉 } 1 l𝑟𝑜𝑜𝑡 ← 1; 2 Adjust(𝑟𝑜𝑜𝑡 ); 3 return { l𝑣 | 𝑣 ∈ 𝑉 }; 4 Function Adjust(𝑣): 5 foreach child 𝑢 of 𝑣 do 6 if 𝑣 ∈ V 𝑠𝑡𝑜𝑝 then 7 l𝑤 ← ℓ 𝑤 , ∀𝑤 ∈ Subtree(𝑢 ); 8 else if (𝑣, 𝑢 ) ∈ E 𝑘𝑒𝑒𝑝 then 9 l𝑢 ← ℓ 𝑢 ; 10 Adjust(𝑢); 11 else if 𝑣 is Nested Loop and 𝑢 is its inner child then 12 l𝑢 ← l𝑣 • 𝑟 𝑜 ; 13 Adjust(𝑢);</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>5 Figure 4 :</head><label>54</label><figDesc>Figure 4: Illustration of top-down execCount adjustment rules. Solid and dashed boxes denote adjusted counts and retained model predictions, respectively.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><figDesc>From Eq. 4, the residual prediction error is 𝜀 𝑞 = 𝑔(𝑢 𝑞 ) -𝛿 𝑞 = log ˆ︁ 𝑡𝑞 𝑡𝑞 , and the corresponding Q-error is QE 𝑞 = exp(|𝜀 𝑞 |). TFA defines the correction loss as:</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Operator modeling analysis</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Configuration representation analysis</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 7 :Figure 8 :</head><label>78</label><figDesc>Figure 7: Core component comparison</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>7. 5 . 2 QFigure 9 :Figure 10 :</head><label>52910</label><figDesc>Figure 9: Offline and inference times analysis</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 9 (</head><label>9</label><figDesc>a) compares the total time across methods, showing that TFA is comparable to REQO and incurs less overhead than QueryFormer. Figure 9(c) breaks down TFA's computation, showing that operator model training, context preparation, and OOF prediction account for most of the cost, while residual correction takes relatively little time.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><head>Figure 11 :</head><label>11</label><figDesc>Figure 11: Effect of target labels on cross-scale transfer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_13"><head>Figure 12 :Figure 13 :</head><label>1213</label><figDesc>Figure 12: Effect of target labels on cross-instance transfer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Test-set Q-error. Bold marks the lowest value for each metric within each workload.</figDesc><table><row><cell>Method</cell><cell>Median</cell><cell>P90</cell><cell>P95</cell><cell cols="2">P99 Mean</cell><cell>Max</cell><cell>Method</cell><cell>Median</cell><cell>P90</cell><cell>P95</cell><cell cols="2">P99 Mean</cell><cell>Max</cell></row><row><cell>JOB</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell>CEB</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>QueryFormer</cell><cell>1.279</cell><cell>2.757</cell><cell>4.164</cell><cell>16.454</cell><cell>2.092</cell><cell>91.399</cell><cell>QueryFormer</cell><cell>1.408</cell><cell>3.460</cell><cell>4.641</cell><cell>14.101</cell><cell>2.398</cell><cell>37.547</cell></row><row><cell>DACE</cell><cell>1.807</cell><cell cols="2">8.719 19.195</cell><cell>57.101</cell><cell cols="2">4.910 157.482</cell><cell>DACE</cell><cell>1.792</cell><cell>4.553</cell><cell>8.157</cell><cell>27.211</cell><cell>3.143</cell><cell>30.109</cell></row><row><cell>REQO</cell><cell cols="3">2.568 15.218 29.797</cell><cell>77.793</cell><cell cols="2">7.065 208.476</cell><cell>REQO</cell><cell>2.302</cell><cell>4.793</cell><cell>6.185</cell><cell>17.594</cell><cell>3.168</cell><cell>22.327</cell></row><row><cell>T3</cell><cell>1.386</cell><cell cols="2">8.491 14.480</cell><cell>96.970</cell><cell cols="2">5.904 824.329</cell><cell>T3</cell><cell>1.538</cell><cell cols="2">5.406 10.817</cell><cell>36.389</cell><cell>3.283</cell><cell>44.586</cell></row><row><cell>Zero-Shot</cell><cell cols="3">2.505 10.453 17.263</cell><cell>57.951</cell><cell cols="2">5.425 227.826</cell><cell>Zero-Shot</cell><cell>3.654</cell><cell cols="2">8.949 10.509</cell><cell>15.673</cell><cell>4.744</cell><cell>21.083</cell></row><row><cell>TFA</cell><cell>1.126</cell><cell>2.482</cell><cell cols="3">4.106 12.546 1.731</cell><cell>27.316</cell><cell>TFA</cell><cell cols="3">1.234 2.470 3.321</cell><cell cols="2">5.093 1.595</cell><cell>10.056</cell></row><row><cell>TPC-H</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell>TPC-DS</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>QueryFormer</cell><cell>1.095</cell><cell>1.640</cell><cell>1.903</cell><cell>3.604</cell><cell>1.274</cell><cell>4.241</cell><cell>QueryFormer</cell><cell>1.154</cell><cell>2.167</cell><cell>4.004</cell><cell>67.014</cell><cell>5.360</cell><cell>1848.479</cell></row><row><cell>DACE</cell><cell cols="3">5.507 12.158 17.071</cell><cell>25.851</cell><cell>7.189</cell><cell>35.337</cell><cell>DACE</cell><cell>1.765</cell><cell cols="4">6.237 25.213 1197.353 70.876</cell><cell>8761.850</cell></row><row><cell>REQO</cell><cell>1.114</cell><cell>1.484</cell><cell>1.668</cell><cell>2.002</cell><cell>1.198</cell><cell>2.023</cell><cell>REQO</cell><cell cols="6">2.394 26.303 57.177 2097.012 83.519 11622.884</cell></row><row><cell>T3</cell><cell>1.123</cell><cell>1.581</cell><cell>1.949</cell><cell>2.212</cell><cell>1.236</cell><cell>2.366</cell><cell>T3</cell><cell>1.259</cell><cell cols="2">4.011 10.460</cell><cell cols="2">468.878 17.937</cell><cell>2926.394</cell></row><row><cell>Zero-Shot</cell><cell>1.654</cell><cell>3.775</cell><cell>6.712</cell><cell>7.313</cell><cell>2.341</cell><cell>7.888</cell><cell>Zero-Shot</cell><cell>-</cell><cell>-</cell><cell>-</cell><cell>-</cell><cell>-</cell><cell>-</cell></row><row><cell>TFA</cell><cell>1.065</cell><cell>1.226</cell><cell>1.356</cell><cell cols="2">1.607 1.104</cell><cell>1.668</cell><cell>TFA</cell><cell cols="3">1.059 1.412 1.752</cell><cell cols="2">4.172 1.607</cell><cell>191.637</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Test-set Q-error under the default configuration.</figDesc><table><row><cell>Method</cell><cell>Median</cell><cell>P90</cell><cell>P95</cell><cell>P99</cell><cell>Mean</cell><cell>Max</cell><cell>Method</cell><cell>Median</cell><cell>P90</cell><cell>P95</cell><cell>P99</cell><cell>Mean</cell><cell>Max</cell></row><row><cell>JOB</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell>CEB</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>QueryFormer</cell><cell cols="2">1.068 1.407</cell><cell>1.700</cell><cell>3.843</cell><cell>1.202</cell><cell>8.252</cell><cell>QueryFormer</cell><cell>1.145</cell><cell>2.461</cell><cell>3.338</cell><cell>8.306</cell><cell>1.954</cell><cell>59.774</cell></row><row><cell>DACE</cell><cell cols="2">1.539 6.270</cell><cell cols="2">8.684 21.236</cell><cell>3.992</cell><cell>280.229</cell><cell>DACE</cell><cell>1.443</cell><cell>2.497</cell><cell>5.047</cell><cell>10.053</cell><cell>1.933</cell><cell>16.137</cell></row><row><cell>REQO</cell><cell cols="4">1.524 6.914 10.721 22.162</cell><cell>4.137</cell><cell>259.154</cell><cell>REQO</cell><cell>1.166</cell><cell>2.222</cell><cell>3.788</cell><cell>5.188</cell><cell>1.490</cell><cell>6.382</cell></row><row><cell>T3</cell><cell cols="2">1.276 5.187</cell><cell cols="4">7.978 49.738 109.099 1.215 × 10 5</cell><cell>T3</cell><cell>1.183</cell><cell>2.694</cell><cell>5.036</cell><cell>12.322</cell><cell>1.847</cell><cell>22.443</cell></row><row><cell>Zero-Shot</cell><cell cols="4">2.689 4.897 14.569 27.766</cell><cell>4.036</cell><cell>65.063</cell><cell>Zero-Shot</cell><cell>7.468</cell><cell>10.337</cell><cell>11.006</cell><cell>15.079</cell><cell>6.863</cell><cell>17.863</cell></row><row><cell>TFA</cell><cell cols="4">1.064 1.217 1.371 2.529</cell><cell>1.135</cell><cell>8.627</cell><cell>TFA</cell><cell>1.101</cell><cell>1.704</cell><cell>2.089</cell><cell>3.212</cell><cell>1.264</cell><cell>3.600</cell></row><row><cell>JOB</cell><cell cols="2">CEB TPC-H TPC-DS</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Q-error for rowsPerExec and execCount estimates.</figDesc><table><row><cell>Workload</cell><cell></cell><cell cols="2">execCount</cell></row><row><cell></cell><cell>Plan Rows</cell><cell>Predict → Adjusted</cell><cell>Predict → Adjusted</cell></row><row><cell></cell><cell>→ rowsPerExec</cell><cell>(all nodes)</cell><cell>(adjusted nodes)</cell></row><row><cell>JOB</cell><cell>3186.585 → 1555.210</cell><cell>7.095 → 6.874</cell><cell>16.549 → 15.244</cell></row><row><cell>CEB</cell><cell cols="2">35645.550 → 60.645 30.829 → 30.291</cell><cell>51.138 → 47.747</cell></row><row><cell>TPC-H</cell><cell>380.892 → 11.137</cell><cell>1.222 → 1.210</cell><cell>1.211 → 1.064</cell></row><row><cell cols="2">TPC-DS 1001.150 → 123.781</cell><cell>2.317 → 2.308</cell><cell>1.805 → 1.509</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Enriching Word Vectors with Subword Information</title>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Bojanowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edouard</forename><surname>Grave</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Armand</forename><surname>Joulin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tomas</forename><surname>Mikolov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Transactions of the Association for Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page" from="135" to="146" />
+			<date type="published" when="2017">2017. 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Reqo: A Comprehensive Learning-Based Cost Model for Robust and Explainable Query Optimization</title>
+		<author>
+			<persName><forename type="first">Baoming</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amin</forename><surname>Kamali</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Verena</forename><surname>Kantere</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">4</biblScope>
+			<biblScope unit="page">27</biblScope>
+			<date type="published" when="2026">2026. 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">SQL Memory Management in Oracle9i</title>
+		<author>
+			<persName><forename type="first">Benoît</forename><surname>Dageville</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohamed</forename><surname>Zaït</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of 28th International Conference on Very Large Data Bases, VLDB 2002</title>
+		<meeting>28th International Conference on Very Large Data Bases, VLDB 2002<address><addrLine>Hong Kong</addrLine></address></meeting>
+		<imprint>
+			<publisher>Morgan Kaufmann</publisher>
+			<date type="published" when="2002-08-20">2002. August 20-23, 2002</date>
+			<biblScope unit="page" from="962" to="973" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">How Good are Learned Cost Models, Really? Insights from Query Optimization Tasks</title>
+		<author>
+			<persName><forename type="first">Roman</forename><surname>Heinrich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manisha</forename><surname>Luthra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Johannes</forename><surname>Wehrstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harald</forename><surname>Kornmayer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carsten</forename><surname>Binnig</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">27</biblScope>
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Zero-Shot Cost Models for Outof-the-box Learned Cost Prediction</title>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Hilprecht</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carsten</forename><surname>Binnig</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2022">2022. 2022</date>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="page" from="2361" to="2374" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Accurate predictions on small data with a tabular foundation model</title>
+		<author>
+			<persName><forename type="first">Noah</forename><surname>Hollmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lennart</forename><surname>Purucker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arjun</forename><surname>Krishnakumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Max</forename><surname>Körfer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Robin</forename><forename type="middle">Tibor</forename><surname>Hoo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Schirrmeister</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hutter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Nature</title>
+		<imprint>
+			<biblScope unit="volume">637</biblScope>
+			<biblScope unit="page" from="319" to="326" />
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Representation Learning for Tabular Data: A Comprehensive Survey</title>
+		<author>
+			<persName><forename type="first">Jun-Peng</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Si-Yang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao-Run</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi-Le</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Han-Jia</forename><surname>Ye</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Pattern Analysis and Machine Intelligence</title>
+		<imprint>
+			<biblScope unit="volume">48</biblScope>
+			<biblScope unit="page" from="6488" to="6508" />
+			<date type="published" when="2026">2026. 2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">LlamaTune: Sample-Efficient DBMS Configuration Tuning</title>
+		<author>
+			<persName><forename type="first">Konstantinos</forename><surname>Kanellis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cong</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Kroth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Müller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlo</forename><surname>Curino</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shivaram</forename><surname>Venkataraman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2022">2022. 2022</date>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="page" from="2953" to="2965" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">LightGBM: A Highly Efficient Gradient Boosting Decision Tree</title>
+		<author>
+			<persName><forename type="first">Guolin</forename><surname>Ke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Finley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taifeng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weidong</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiwei</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tie-Yan</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<ptr target="https://github.com/le0pard/pgtune" />
+		<title level="m">PGTune: Tuning PostgreSQL Configuration by Hardware. GitHub repository</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">How Good Are Query Optimizers</title>
+		<author>
+			<persName><forename type="first">Viktor</forename><surname>Leis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrey</forename><surname>Gubichev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Atanas</forename><surname>Mirchev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Boncz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alfons</forename><surname>Kemper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Neumann</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Really? Proceedings of the VLDB Endowment</title>
+		<imprint>
+			<date type="published" when="2015">2015. 2015</date>
+			<biblScope unit="volume">9</biblScope>
+			<biblScope unit="page" from="204" to="215" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">DACE: A Database-Agnostic Cost Estimator</title>
+		<author>
+			<persName><forename type="first">Zibo</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xu</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuyang</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Runfan</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haitian</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiandong</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Zheng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th IEEE International Conference on Data Engineering (ICDE)</title>
+		<meeting>the 40th IEEE International Conference on Data Engineering (ICDE)</meeting>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="4925" to="4937" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Graph Transformers for Query Plan Representation: Potentials and Challenges. Proceedings of the VLDB</title>
+		<author>
+			<persName><forename type="first">Chenghao</forename><surname>Lyu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Lachaud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Lozano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanlei</forename><surname>Diao</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="page" from="5716" to="5730" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">CEB IMDb 3K SQL Query Subset</title>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Marcus</surname></persName>
+		</author>
+		<ptr target="https://github.com/RyanMarcus/imdb_pg_dataset/tree/master/ceb-imdb-3k" />
+	</analytic>
+	<monogr>
+		<title level="j">GitHub</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Bao: Making Learned Query Optimization Practical</title>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Parimarjan</forename><surname>Negi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongzi</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nesime</forename><surname>Tatbul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Alizadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Kraska</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 International Conference on Management of Data</title>
+		<meeting>the 2021 International Conference on Management of Data</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="1275" to="1288" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Plan-Structured Deep Neural Network Models for Query Performance Prediction</title>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olga</forename><surname>Papaemmanouil</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2019">2019. 2019</date>
+			<biblScope unit="volume">12</biblScope>
+			<biblScope unit="page" from="1733" to="1746" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Preventing Bad Plans by Bounding the Impact of Cardinality Estimation Errors</title>
+		<author>
+			<persName><forename type="first">Guido</forename><surname>Moerkotte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Neumann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriele</forename><surname>Steidl</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. VLDB Endow</title>
+		<meeting>VLDB Endow</meeting>
+		<imprint>
+			<date type="published" when="2009">2009. 2009</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="982" to="993" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">PlanRGCN: Predicting SPARQL Query Performance</title>
+		<author>
+			<persName><forename type="first">Abiram</forename><surname>Mohanaraj</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matteo</forename><surname>Lissandrini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Katja</forename><surname>Hose</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="page" from="1621" to="1634" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Flow-Loss: Learning Cardinality Estimates That Matter</title>
+		<author>
+			<persName><forename type="first">Parimarjan</forename><surname>Negi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Kipf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongzi</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nesime</forename><surname>Tatbul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Kraska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Alizadeh</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2021">2021. 2021</date>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="page" from="2019" to="2032" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<orgName type="collaboration">PostgreSQL Global Development Group</orgName>
+		</author>
+		<ptr target="https://www.postgresql.org/docs/13/runtime-config-resource" />
+		<title level="m">PostgreSQL 13 Documentation: Resource Consumption</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note>html Section 19.4.1, work_mem</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">TabICL: A Tabular Foundation Model for In-Context Learning on Large Data</title>
+		<author>
+			<persName><forename type="first">Jingang</forename><surname>Qu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Holzmüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gaël</forename><surname>Varoquaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marine</forename><surname>Le Morvan</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 42nd International Conference on Machine Learning (Proceedings of Machine Learning Research)</title>
+		<meeting>the 42nd International Conference on Machine Learning ( Machine Learning Research)</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">267</biblScope>
+			<biblScope unit="page" from="50817" to="50847" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">TabICLv2: A Better, Faster, Scalable, and Open Tabular Foundation Model</title>
+		<author>
+			<persName><forename type="first">Jingang</forename><surname>Qu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Holzmüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gaël</forename><surname>Varoquaux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marine</forename><surname>Le Morvan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 43rd International Conference on Machine Learning (Proceedings of Machine Learning Research)</title>
+		<meeting>the 43rd International Conference on Machine Learning ( Machine Learning Research)</meeting>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">306</biblScope>
+			<biblScope unit="page" from="102477" to="102555" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">T3: Accurate and Fast Performance Prediction for Relational Database Systems With Compiled Decision Trees</title>
+		<author>
+			<persName><forename type="first">Maximilian</forename><surname>Rieger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Neumann</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">27</biblScope>
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Auto-WLM: Machine Learning Enhanced Workload Management in Amazon Redshift</title>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Saxena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Rahman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Naresh</forename><surname>Chainani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunbin</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Caragea</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fahim</forename><surname>Chowdhury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Kraska</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ippokratis</forename><surname>Pandis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balakrishnan</forename><surname>Murali</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Narayanaswamy</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Companion of the 2023 International Conference on Management of Data</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="225" to="237" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">An End-to-End Learning-based Cost Estimator</title>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guoliang</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2019">2019. 2019</date>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="page" from="307" to="319" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title/>
+		<author>
+			<orgName type="collaboration">Transaction Processing Performance Council</orgName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<ptr target="https://www.tpc.org/tpc_documents_current_versions/pdf/tpc-ds_v2.10.0.pdf" />
+		<title level="m">TPC-DS Benchmark Standard Specification, Version 2.10.0</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title/>
+		<author>
+			<orgName type="collaboration">Transaction Processing Performance Council</orgName>
+		</author>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<title level="m" type="main">Benchmark Standard Specification, Revision 2</title>
+		<author>
+			<persName><surname>Tpc-H</surname></persName>
+		</author>
+		<ptr target="https://www.tpc.org/tpc_documents_current_versions/pdf/tpc-h_v2.17.3.pdf" />
+		<imprint>
+			<biblScope unit="page" from="17" to="20" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Towards Foundation Database Models</title>
+		<author>
+			<persName><forename type="first">Johannes</forename><surname>Wehrstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carsten</forename><surname>Binnig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fatma</forename><surname>Özcan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shobha</forename><surname>Vasudevan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yawen</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 15th Annual Conference on Innovative Data Systems Research</title>
+		<meeting>the 15th Annual Conference on Innovative Data Systems Research</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Feature Hashing for Large Scale Multitask Learning</title>
+		<author>
+			<persName><forename type="first">Kilian</forename><surname>Weinberger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anirban</forename><surname>Dasgupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Langford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Smola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Josh</forename><surname>Attenberg</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 26th Annual International Conference on Machine Learning</title>
+		<meeting>the 26th Annual International Conference on Machine Learning</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="1113" to="1120" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Predicting Query Execution Time: Are Optimizer Cost Models Really Unusable?</title>
+		<author>
+			<persName><forename type="first">Wentao</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yun</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shenghuo</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hakan</forename><surname>Jun'ichi Tatemura</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><forename type="middle">F</forename><surname>Hacigumus</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Naughton</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 29th International Conference on Data Engineering (ICDE)</title>
+		<meeting>the 29th International Conference on Data Engineering (ICDE)</meeting>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="1081" to="1092" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Stage: Query Execution Time Prediction in Amazon Redshift</title>
+		<author>
+			<persName><forename type="first">Ziniu</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhengchun</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Parimarjan</forename><surname>Negi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vikram</forename><surname>Nathan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pascal</forename><surname>Pfeil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Saxena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Rahman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Balakrishnan</forename><surname>Narayanaswamy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Kraska</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Companion of the 2024 International Conference on Management of Data</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="280" to="294" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Rethinking Learned Cost Models: Why Start from Scratch?</title>
+		<author>
+			<persName><forename type="first">Jiani</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sai</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongxiang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feifei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gang</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data 1, 4, Article</title>
+		<imprint>
+			<biblScope unit="volume">255</biblScope>
+			<biblScope unit="page">27</biblScope>
+			<date type="published" when="2023">2023. 2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">LIO: A Lightweight and Interpretable Query Optimizer Based on an Evolutionary Forest</title>
+		<author>
+			<persName><forename type="first">Chen</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shujie</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guojun</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hengtong</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2026">2026. 2026</date>
+			<biblScope unit="volume">19</biblScope>
+			<biblScope unit="page" from="1088" to="1100" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Cost-based or Learning-based? A Hybrid Query Optimizer for Query Plan Selection</title>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengliang</forename><surname>Chai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guoliang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiabin</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2022">2022. 2022</date>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="page" from="3924" to="3936" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Automatic View Generation with Deep Learning and Reinforcement Learning</title>
+		<author>
+			<persName><forename type="first">Haitao</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guoliang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ling</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ji</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Han</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2020 IEEE 36th International Conference on Data Engineering (ICDE)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="1501" to="1512" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">QueryFormer: A Tree Transformer Model for Query Plan Representation</title>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gao</forename><surname>Cong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiachen</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chunyan</forename><surname>Miao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2022">2022. 2022</date>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="page" from="1658" to="1670" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">A Comparative Study and Component Analysis of Query Plan Representation Techniques in ML4DB Studies</title>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhaodonghui</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gao</forename><surname>Cong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2023">2023. 2023</date>
+			<biblScope unit="volume">17</biblScope>
+			<biblScope unit="page" from="823" to="835" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">TATA: An Efficient Framework for Task Transfer in Query Plan Representation</title>
+		<author>
+			<persName><forename type="first">Yue</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Songsong</forename><surname>Mo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gao</forename><surname>Cong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+			<biblScope unit="volume">19</biblScope>
+			<biblScope unit="page" from="413" to="425" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Fang Deng, and Beng Chin Ooi. 2025. In-Context Adaptation to Concept Drift for Learned Database Operations</title>
+		<author>
+			<persName><forename type="first">Jiaqi</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaofeng</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanyan</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gang</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 42nd International Conference on Machine Learning (Proceedings of Machine Learning Research)</title>
+		<meeting>the 42nd International Conference on Machine Learning ( Machine Learning Research)</meeting>
+		<imprint>
+			<biblScope unit="volume">267</biblScope>
+			<biblScope unit="page" from="79699" to="79726" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,1458 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Synthetic Data Generation for Grammatical Error Correction with Tagged Corruption Models</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Felix</forename><surname>Stahlberg</surname></persName>
+							<email>fstahlberg@google.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Shankar</forename><surname>Kumar</surname></persName>
+							<email>shankarkumar@google.com</email>
+						</author>
+						<title level="a" type="main">Synthetic Data Generation for Grammatical Error Correction with Tagged Corruption Models</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">2958A7AA06B20A49FC4B31C3E6FE8DA5</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:50+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Synthetic data generation is widely known to boost the accuracy of neural grammatical error correction (GEC) systems, but existing methods often lack diversity or are too simplistic to generate the broad range of grammatical errors made by human writers. In this work, we use error type tags from automatic annotation tools such as ERRANT to guide synthetic data generation. We compare several models that can produce an ungrammatical sentence given a clean sentence and an error type tag. We use these models to build a new, large synthetic pre-training data set with error tag frequency distributions matching a given development set. Our synthetic data set yields large and consistent gains, improving the state-ofthe-art on the BEA-19 and CoNLL-14 test sets. We also show that our approach is particularly effective in adapting a GEC system, trained on mixed native and non-native English, to a native English test set, even surpassing real training data consisting of high-quality sentence pairs.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Grammatical error correction (GEC) systems aim to automatically correct grammatical and other types of writing errors in text. It is common to view this problem as a sequence-to-sequence task (i.e. ungrammatical sentence → grammatical sentence) and borrow models that were originally developed for neural machine translation (NMT) <ref type="bibr" target="#b6">(Chollampatt and Ng, 2018;</ref><ref type="bibr" target="#b16">Junczys-Dowmunt et al., 2018;</ref><ref type="bibr">Ge et al., 2018b)</ref>. Back-translation <ref type="bibr" target="#b31">(Sennrich et al., 2016)</ref> is a synthetic data generation technique for NMT that employs a translation system trained in the reverse direction to synthesize source sentences from sentences in the target language, and is still one of the most effective strategies to use monolingual data in NMT training. Similarly, synthetic training data generation for GEC has also been widely studied in the literature <ref type="bibr" target="#b1">(Brockett et al., 2006;</ref><ref type="bibr" target="#b11">Foster and Andersen, 2009;</ref><ref type="bibr" target="#b29">Rozovskaya and Roth, 2010;</ref><ref type="bibr" target="#b10">Felice et al., 2014;</ref><ref type="bibr" target="#b28">Rei et al., 2017;</ref><ref type="bibr" target="#b18">Kasewa et al., 2018;</ref><ref type="bibr" target="#b39">Xie et al., 2018;</ref><ref type="bibr">Ge et al., 2018a,b;</ref><ref type="bibr" target="#b19">Kiyono et al., 2019;</ref><ref type="bibr" target="#b21">Lichtarge et al., 2019;</ref><ref type="bibr" target="#b33">Stahlberg and Byrne, 2019;</ref><ref type="bibr" target="#b42">Zhao et al., 2019;</ref><ref type="bibr" target="#b40">Xu et al., 2019;</ref><ref type="bibr" target="#b14">Grundkiewicz et al., 2019;</ref><ref type="bibr" target="#b5">Choe et al., 2019;</ref><ref type="bibr" target="#b35">Takahashi et al., 2020)</ref>. This work is inspired by previous efforts to use ideas from back-translation for GEC <ref type="bibr" target="#b18">(Kasewa et al., 2018;</ref><ref type="bibr" target="#b39">Xie et al., 2018;</ref><ref type="bibr" target="#b19">Kiyono et al., 2019)</ref>. In contrast to prior work, we use error type tags such as SPELL (spelling error) or SVA (subject-verb agreement error) to control the output of our corruption models and generate more realistic as well as diverse grammatical errors. Our tagged corruption models are trained to output the corrupted sentence given a clean sentence and an error tag, e.g.: "NOUN:INFL There were a lot of sheep." → "There were a lot of sheeps."</p><p>The tags mitigate the tendency of untagged corruption models to produce simplistic corruptions since many error type tags require more complex rewrites. In general, there is a one-to-many mapping from a clean sentence to a noisy sentence. Using a regular corruption model, many of these synthetic errors tend to be simplistic,<ref type="foot" target="#foot_0">foot_0</ref> but adding tag information allows the model to generate specific patterns of errors that can be found in actual GEC corpora. The benefit of covering a wide range of error types when generating pseudo data for GEC has also been demonstrated by <ref type="bibr" target="#b35">Takahashi et al. (2020)</ref>; <ref type="bibr" target="#b38">Wan et al. (2020)</ref>. Moreover, the tag distribution in the synthetic data can be made to match the distribution of a specific target domain. We use this distribution matching technique to adapt a GEC system to better correct errors by native speakers. As an alternative to adding the tag directly to the input sequence, we add inference-time constraints to the recently proposed Seq2Edits model <ref type="bibr" target="#b34">(Stahlberg and Kumar, 2020)</ref> to force the generation of a particular tag. We implement such constraints using Finite State Transducers (FSTs). We then use these corruption models to generate synthetic training data that follows a desired tag distribution, for example the tag distribution on the development set. Using our new synthetic pretraining sets<ref type="foot" target="#foot_1">foot_1</ref> we report state-of-the-art results on two popular GEC test sets (BEA-test: 74.9 F 0.5 , CoNLL-14: 68.3 F 0.5 ). In our experiments on GEC for native English, a model fine-tuned on synthetic data that follows a native English error-tag distribution can even surpass a model fine-tuned on high-quality, real (i.e. non-synthetic) data.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Tagged Corruption Models</head><p>At the core of our approach is a model that generates an ungrammatical sentence from a clean sentence given an error tag t ∈ T that describes the desired type of error. T is the set of 25 error type tags supported by the automatic annotation toolkit ERRANT <ref type="bibr" target="#b9">(Felice et al., 2016;</ref><ref type="bibr" target="#b3">Bryant et al., 2017)</ref>.</p><p>A straightforward way to train such a tagged corruption model is to annotate a parallel corpus with ERRANT, prepend the ERRANT tag to the clean sentence, and train a model such as a standard Transformer <ref type="bibr" target="#b37">(Vaswani et al., 2017)</ref> to generate the ungrammatical sentence. <ref type="foot" target="#foot_2">3</ref> This idea is similar to the multi-lingual NMT system of <ref type="bibr" target="#b15">Johnson et al. (2017)</ref> that adds the target language ID tag to the source sentence.</p><p>Alternatively, the recently proposed Seq2Edits<ref type="foot" target="#foot_3">foot_3</ref>  <ref type="bibr" target="#b34">(Stahlberg and Kumar, 2020)</ref> model is able to directly predict error tags along with the edits, and</p><p>Tag Log-prob.Corruption model output ADJ -3.06 There were a lot of many sheep. ADJ:FORM -2.49 There were a more better of sheep. ADV -2.63 There were a lot of sheep there. CONJ -1.39 And there were a lot of sheep. CONTR -0.90 There're a lot of sheep. DET -1.06 There were lot of sheep. K -1.45 There were a lot of. MORPH -0.67 There were a lot of sheeps. NOUN -3.31 There were a lot of seep. NOUN:INFL -0.61 There were a lot of sheeps. NOUN:NUM -1.33 There were a lots of sheep. NOUN:POSS -0.92 There were a lot of sheep's. ORTH -0.79 There were alot of sheep. OTHER -2.60 There were many sheep. PART -1.22 There were a lot off sheep. PREP -1.08 There were a lot sheep. PRON -1.55 It was a lot of sheep. PUNCT -1.00 There were a lot of sheep SPELL -2.79 There were a lot of sheeps. VERB -2.58 There had a lot of sheep. VERB:FORM -2.34 There being a lot of sheep. VERB:INFL -1.09 There were a lot of sheeps. VERB:SVA -0.44 There was a lot of sheep. VERB:TENSE -0.57 There are a lot of sheep. WO -1.87 There were a lot sheep of.</p><p>Table <ref type="table">1</ref>: Outputs of a tagged Seq2Edits corruption model for the example input sentence "There were a lot of sheep.". The ERRANT error type tags are described in <ref type="bibr" target="#b3">Bryant et al. (2017)</ref>.</p><p>does not need to be provided error tags in the input sequence. Instead, during beam search we constrain the tag output tape of Seq2Edits with an FST that forces the generation of a certain tag. Fig. <ref type="figure" target="#fig_0">1</ref> illustrates three types of constraint FSTs with the example tag, SPELL. All FSTs require at least one occurrence of the SPELL tag. NOSIGMA (Fig. <ref type="figure" target="#fig_0">1a</ref>) is the most restrictive constraint as it only allows SPELL and SELF (used by Seq2Edits for unmodified source spans). POSTSIGMA (Fig. <ref type="figure" target="#fig_0">1b</ref>) allows other tags after SPELL, but constrains the hypothesis to start with either SELF or SPELL to prevent beam search from committing to a corruption that is incompatible with SPELL. 5 PREPOSTSIGMA (Fig. <ref type="figure" target="#fig_0">1c</ref>) allows other tags both before and after SPELL.</p><p>Table <ref type="table">1</ref> lists example outputs of a tagged Seq2Edits corruption model for all 25 ERRANT tags and demonstrates the model's capability to generate a broad variety of realistic errors.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Synthetic Data Generation with</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Tagged Corruption Models</head><p>For a grammatical input sentence x n (n ∈ [1, N ] where N is the training set size), we denote the corrupted sentence according to the tag t ∈ T as y t,n . Our goal is to assign a single tag t * n to each training sentence such that the overall distribution follows a certain desired tag distribution P * (t):</p><formula xml:id="formula_0">∀t ∈ T : P * (t) ≈ |{t * n = t|n ∈ [1, N ]}| N<label>(1)</label></formula><p>We compare three different methods: Offline-Optimal, Offline-Probabilistic, and Online.</p><p>Offline-Optimal The Offline-Optimal method frames this task as a constrained optimization problem:</p><formula xml:id="formula_1">max t * N n=1 log P (y t * n ,n |t * n , x n )<label>(2)</label></formula><p>under the constraint that the observed distribution of tags matches the desired distribution, i.e. Eq. 1 is 5 An example of this garden-path problem would be a subject-verb-agreement (SVA) constraint, but all active hypotheses in the beam already contain an adjective error and the correct subject and verb (e.g.: "SVA He owns a large bike with tiny wheels" → "He owns a wide bike with. . . ").</p><p>satisfied. Fig. <ref type="figure" target="#fig_1">2</ref> illustrates that this is an instance of a well-studied problem called maximum weighted bipartite matching <ref type="bibr" target="#b30">(Schrijver, 2003)</ref> and can be solved efficiently with a standard minimum-cost flow solver.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Offline-Probabilistic The intuition behind the</head><p>Offline-Probabilistic method is to first draw a tag according to the desired tag distribution P * (t) and then sample sentences which are most likely to contain this tag, i.e. draw N sentences from the distribution P ((x, y)|t). P ((x, y)|t) = P (x, y)P (t|x, y)</p><formula xml:id="formula_2">N n=1 P (x n , y n )P (t|x n , y n ) = P (t|x, y) N n=1 P (t|x n , y n ) ,</formula><p>where we assume each sentence-pair has the same probability P (x, y) = 1 N .</p><formula xml:id="formula_3">P (t|(x, y)) = P (t, x, y) P (x, y) = P (x)P (t|x)P (y|t, x) P (x, y) ≈ 1 N 1 |T | P (y|t, x) 1 N = 1 |T | P (y|t, x),</formula><p>where we assume that a) each sample has equal probability i.e. P (x) ≈ P (x, y) = 1 N , b) each tag is equally likely given the source sentence, P (t|x) = 1</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>|T | , where |T | is the size of the tag</head><p>Data set Synthetic Number of sentences Used for WikiEdits <ref type="bibr" target="#b21">(Lichtarge et al., 2019)</ref> No 170M Pre-training RoundTripGerman <ref type="bibr" target="#b21">(Lichtarge et al., 2019)</ref> Yes 176M Pre-training Lang-8 <ref type="bibr" target="#b22">(Mizumoto et al., 2011)</ref> No 1.9M Stage 1 fine-tuning FCE-train <ref type="bibr" target="#b41">(Yannakoudakis et al., 2011)</ref> No 26K Stage 2 fine-tuning BEA-train <ref type="bibr" target="#b2">(Bryant et al., 2019</ref>) No 34K Stage 2 fine-tuning This work: C4200M Yes 200M Pre-training</p><p>Table 2: Training data sets used in this work.</p><p>vocabulary. P (y|t, x) is the probability assigned by the corruption model to the target sequence y given the source x and tag t.</p><p>Unlike the Offline-Optimal approach, this method does not guarantee that each sentence from the original training set will be included in the sample. However, this may not matter in practice when drawing from a large pool of examples.</p><p>Online A major limitation that prevents the Offline-Optimal and Offline-Probabilistic methods from scaling up efficiently is that we need to run the corruption model for every combination of tag and source sentence (Ω(N |T |) runtime). <ref type="foot" target="#foot_4">6</ref> The Online method avoids this computational complexity by drawing the tag t * n for each example from the desired tag distribution P * (•), and then generating the target y n given the source x n and tag t * n .</p><p>∀n ∈ [1, N ] : t * n ∼ P * .</p><p>(3) Thus, it does not rely on the corruption model probabilities. The Online method assigns tags on-the-fly to each sentence independently and hence runs in Θ(N ).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Results</head><p>For comparability to related work, we report spanbased ERRANT F 0.5 -scores on the development and test sets (BEA-dev and BEA-test) of the BEA-2019 shared task <ref type="bibr" target="#b2">(Bryant et al., 2019)</ref>. We use the M2 scorer <ref type="bibr" target="#b7">(Dahlmeier and Ng, 2012)</ref> to compute F 0.5 -scores on the CoNLL-13 <ref type="bibr" target="#b25">(Ng et al., 2013)</ref> and <ref type="bibr">CoNLL-14 (Ng et al., 2013)</ref> sets, and the GLEU metric <ref type="bibr" target="#b23">(Napoles et al., 2015)</ref> on JFLEG-dev and JFLEG-test <ref type="bibr" target="#b24">(Napoles et al., 2017)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Training Setup</head><p>All our grammar correction models are standard Seq2Seq (not Seq2Edits) Transformers <ref type="bibr" target="#b37">(Vaswani et al., 2017)</ref> trained with Adafactor <ref type="bibr" target="#b32">(Shazeer and Stern, 2018)</ref> using the Tensor2Tensor <ref type="bibr" target="#b36">(Vaswani et al., 2018)</ref> TensorFlow <ref type="bibr" target="#b0">(Abadi et al., 2015)</ref> library. Our corruption models are either standard Transformers or Seq2Edits models <ref type="bibr" target="#b34">(Stahlberg and Kumar, 2020</ref>). <ref type="foot" target="#foot_5">7</ref> We use a Tensor2Tensor joint 32K subword vocabulary and the 'Big' hyper-parameter set for all our models. For our tagged corruption models we extend the subword vocabulary by the 25 ERRANT error tags. We use both existing and new data sets to train our models (Table <ref type="table">2</ref>). WikiEdits and RoundTripGerman are large but noisy pre-training sets described by <ref type="bibr" target="#b21">Lichtarge et al. (2019)</ref>. In this work we introduce a new synthetic pre-training corpus -C4 200M -that we generated by applying our corruption methods to 200M sentences sampled randomly from the Colossal Clean Crawled Corpus <ref type="bibr">(Raffel et al., 2020, C4</ref>). <ref type="foot" target="#foot_6">8</ref> Our final correction models are trained using the two stage fine-tuning recipe of <ref type="bibr" target="#b20">Lichtarge et al. (2020)</ref>: after pre-training we first fine-tune on Lang-8 <ref type="bibr" target="#b22">(Mizumoto et al., 2011)</ref> and then on BEA+FCE which is the combination of the FCE corpus <ref type="bibr" target="#b41">(Yannakoudakis et al., 2011)</ref> and the training split of the Cambridge English Write &amp; Improve corpus used in the BEA-2019 shared task <ref type="bibr" target="#b2">(Bryant et al., 2019)</ref>. Our corruption models are trained using a similar setup but do not use C4 200M in pre-training. In our ablation experiments, however, we modify specific stages of this training pipeline to gain more insight into our methods.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Synthetic vs. Real Parallel Data</head><p>In initial experiments (Tables <ref type="table" target="#tab_1">3 to 5</ref>) we explore how well our synthetic data generation methods can replace real parallel data. The corruption models used in this section are fine-tuned on Lang-8 but not on BEA+FCE. The seed correction model is pretrained on WikiEdits and RoundTripGerman and fine-tuned on Lang-8. We discard the source sentences in BEA+FCE, replace them with synthetic Table 4: Untagged synthetic data generation. The seed GEC model (row a) is fine-tuned on BEA+FCE target sentences that are either paired with the real source sentences (row b) or with back-translated source sentences using either a full sequence Transformer (row c) or a Seq2Edits (row d) corruption model.</p><p>corruptions of the target sentences, and fine-tune the seed correction model on this synthetic data, i.e. all models in Tables 3 to 5 are trained by finetuning the same seed model (Table <ref type="table">4a</ref> and <ref type="table" target="#tab_1">5a</ref>) on the same set of target sentences but different sets of source sentences.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Data generation without tags</head><p>Fine-tuning the seed model on the real parallel data improves the F 0.5 -score on BEA-dev by 16.7 points (33.7 → 50.4 in rows a and b of Table <ref type="table">4</ref>). Our goal is to close the gap relative to the F 0.5 of 50.4 using synthetic source sentences. The corruption models in rows c and d of Table <ref type="table">4</ref> do not use any error tags, which is similar to previous attempts to apply back-translation to GEC <ref type="bibr" target="#b18">(Kasewa et al., 2018)</ref>. of synthetic errors by selecting non-optimal tagsentence pairs ultimately improves the usefulness of the synthetic data. <ref type="foot" target="#foot_7">9</ref>Comparing Table <ref type="table">4</ref> with Table <ref type="table" target="#tab_0">3</ref> we observe that controlling the tag distribution of the synthetic data from a Seq2Edits model outperforms traditional back-translation without tags. Our best model (Online column in Table <ref type="table" target="#tab_0">3c</ref>) achieves an F 0.5 -score of 48.0 which is much better than our best system without tags (42.4 F 0.5 in Table <ref type="table">4c</ref>) and remarkably close to the oracle score of 50.4 F 0.5 (Table <ref type="table">4b</ref>) obtained using a model trained on real parallel data.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Data generation with tags</head><p>For all experiments in the remainder of this paper we used the unconstrained tagged Seq2Edits corruption models (Table <ref type="table" target="#tab_0">3e</ref>) because it yields reasonable gains across all methods (Offline-Optimal, Offline-Probabilistic, and Online) and is easiest and most practical to run on a large scale. <ref type="foot" target="#foot_8">10</ref> Furthermore, we will only use the Online method to avoid the computational overhead of Offline-Optimal and Offline-Probabilistic. RoundTripGerman +WikiEdits C4 200M RoundTripGerman +WikiEdits+C4 200M 0 10 20 30 40 50 F 0.5 on BEA-dev Pre-training 1 . fine-tuning (Lang-8) 2. fine-tuning (BEA+FCE) 24.3 33.7 50.4 24.0 33.8 52.1 32.4 35.6 52.9 Figure 4: Using C4 200M (tagged Seq2Edits corruption model, BEA-dev tag distribution) in pre-training. The 2stage fine-tuning setup is described in Sec. 4.1.</p><formula xml:id="formula_4">0% 5% 10% 15% 20% 25% 30% 35% 40% A D J A D J : F O R M A D V C O N J C O N T R D E T K M O R P H N O U N N O U N : I N F L N O U N : N U M N O U N : P O S S O R T H O T H E R P A R T P R E P P R O N P U N C T S P E L L V E R B V E R B : F O R M V E R B : I N F L V E R B : S V A V E R B : T E N S E W O Frequency CEFR-A CEFR-B CEFR-C Native</formula><p>Adapting GEC to English proficiency levels A potential use case for tagged corruption models is to adapt a GEC model to the proficiency level of the user by changing the target tag distribution P * (t) of the synthetic fine-tuning set. Each sentence in the BEA-dev development set is annotated with English proficiency labels (CEFR-levels A, B, C, and 'N' for native English). We split BEA-dev using these labels, and then split each set again into two parts (development/test), resulting in eight disjoint subsets A1, A2, B1, B2, C1, C2, N1, N2 with about 500 sentences each. We use A1, B1, C1, and N1 to estimate proficiency-dependent target tag distributions. As before we fine-tune the seed model on the BEA-train target sentences with synthetic source sentences that follow one of these tag distributions, but evaluate the fine-tuned models on the A2, B2, C2, and N2 splits. Table <ref type="table" target="#tab_1">5</ref> shows that the tag distributions from A1, B1, and C1 yield similar performance (rows c-e in Table <ref type="table" target="#tab_1">5</ref>) across most test sets. This suggests that our method is not effective at discriminating between the different CEFR-levels of non-native English. However, using the tag distribution from native speakers (N1 in Table <ref type="table" target="#tab_1">5f</ref>) does yield substantial gains on the native English test set (42.9 F 0.5 on N2), even surpassing the real parallel data (42.1 F 0.5 Table <ref type="table" target="#tab_1">5b</ref>). This demonstrates the potential of tag-based corruption for improving GEC of native English. Fig. <ref type="figure">3</ref> shows that the error tag distribution for native English differs significantly from the nonnative distributions. Native speakers (orange bar) tend to make more punctuation (PUNCT), and spellling (SPELL) mistakes whereas the determiner errors (DET) are more common in non-native text.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">The C4 200M Synthetic Data Set</head><p>We showed in the previous section that using an unconstrained tagged Seq2Edits corruption model that follows the BEA-dev tag distribution works well in a controlled setup (corrupting ∼60K clean target sentences from BEA+FCE). We now apply the same corruption model to a much larger, clean data set (C4 200M ) consisting of 200M sentences and use the resulting synthetic data set as an additional pre-training set for our GEC models. Fig. <ref type="figure">4</ref> reports performance from three different GEC models with different pre-training sets, each using the 2-stage fine-tuning pipeline described in Sec. 4.1. The RoundTripGerman+WikiEdits model resembles the baseline of <ref type="bibr" target="#b20">Lichtarge et al. (2020)</ref>. Using C4 200M instead of RoundTripGerman+WikiEdits Table 7: Data generation on WikiEdits for pre-training. Models are pre-trained on a mix of the original WikiEdits data set and a synthetic data set that consists of WikiEdits target sentences corrupted with either (1) an untagged Seq2Edits corruption model (row a), (2) round-trip translation via German (row b, or row 1 in Fig. 4), or (3) a tagged Seq2Edits corruption model (row c) following the BEA-dev tag distribution.</p><p>improves the final F 0.5 -score to 52.1. Combining all three pre-training sets leads to a large jump in F 0.5 to 32.4 after pre-training. The gains are reduced after fine-tuning, but our best model still uses all three pre-training sets (52.9 F 0.5 after the second fine-tuning stage). The gains in Fig. <ref type="figure">4</ref> from using C4 200M can be attributed to a) the tagged corruption method, or b) the use of C4 rather than Wikipedia which covers a broader range of text types. In the ablation experiment in Table <ref type="table">7</ref>, rather than using C4 200M , we corrupted the WikiRevision target sentences with various corruption methods. Tagged corruption (row c) outperforms both untagged corruption (row a) and round-trip translation (row b) when the target sentences are kept constant.</p><p>A crucial practical question is whether our approach is sensitive to the particular target tag distribution P * (t), and if the synthetic C4 200M training data can help generalization to other development sets. Rows b-e in Table <ref type="table" target="#tab_2">6</ref> show the performance after fine-tuning for four different tag distributions: BEA-dev, CoNLL-13, JFLEG-dev, and Uniform. Each row reports the performance of a model pretrained using RoundTripGerman+WikiEdits and C4 200M corrupted using the desired tag distribution followed by the 2-stage fine-tuning, i.e. row b corresponds to row 3 in Fig. <ref type="figure">4</ref>. All tagged corruption models improve upon the untagged models (rows a and f). <ref type="foot" target="#foot_9">11</ref> In contrast to our adaptation experiments in Table <ref type="table" target="#tab_1">5</ref>, the variations between different tag distributions are small. This indicates that even though choosing the correct tag distribution is crucial for adapting GEC to native English, at the pre-training stage the ability of tagged corruption models to generate diverse errors is more important than matching a particular distribution.</p><p>Previous work on back-translation has found that it can be beneficial to use sampling instead of beam search for synthetic data generation <ref type="bibr" target="#b8">(Edunov et al., 2018;</ref><ref type="bibr" target="#b19">Kiyono et al., 2019)</ref>. We confirm these findings for our tagged corruption models: Sampling (Table <ref type="table" target="#tab_2">6g</ref>-j) outperforms beam search (Table <ref type="figure">6b-e</ref>) for all tag distributions except CoNLL-13. Using sampling and the BEA-dev tag distribution (Table <ref type="table" target="#tab_2">6g</ref>) yields good performance across all development sets. The BEA-dev tag distribution reflects a wide range of grammatical errors across various proficiency levels compared to other corpora such as CoNLL-14 (mostly beginner) or FCE (School) <ref type="bibr" target="#b2">(Bryant et al., 2019)</ref>. Table <ref type="table">8</ref> situates this single model and an ensemble of five analogously trained models in the context of related work. For our final models in Table <ref type="table">8</ref> we follow <ref type="bibr" target="#b21">Lichtarge et al. (2019</ref><ref type="bibr" target="#b20">Lichtarge et al. ( , 2020))</ref>; <ref type="bibr" target="#b34">Stahlberg and Kumar (2020)</ref> and multiply the model score of the identity mapping with a factor (tuned on the development set) to balance precision and recall. <ref type="foot" target="#foot_10">12</ref> Our single model outperforms other single models on CoNLL-14 and JFLEG-</p><p>Table 8: Comparison of our final system with related work.</p><p>test. Our ensemble establishes new state-of-theart scores on BEA-test (74.9 F 0.5 ) and CoNLL-14 (68.3 F 0.5 ). We would like to emphasize that these gains are achieved without modifying the GEC model architecture -our GEC models are vanilla Transformers that were pre-trained using our new synthetic C4 200M data set. We will make our data set publicly available to make it easy for other researchers to benefit from our work. Appendix C contains example outputs from our system trained with C4 200M that demonstrate improved fluency and better handling of long-range reorderings.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Related Work</head><p>The body of literature on synthetic data generation for GEC is large. Various heuristics have been proposed to inject synthetic noise into grammatical sentences such as random word-or character-level insertion, substitution, deletion, or shuffling operations <ref type="bibr" target="#b21">(Lichtarge et al., 2019;</ref><ref type="bibr" target="#b42">Zhao et al., 2019;</ref><ref type="bibr" target="#b40">Xu et al., 2019)</ref>, using spell checkers <ref type="bibr" target="#b14">(Grundkiewicz et al., 2019)</ref>, or randomly applying word edits extracted from the training data <ref type="bibr" target="#b5">(Choe et al., 2019)</ref>. <ref type="bibr" target="#b18">Kasewa et al. (2018)</ref>; <ref type="bibr" target="#b33">Stahlberg and Byrne (2019)</ref> applied back-translation <ref type="bibr" target="#b31">(Sennrich et al., 2016)</ref> to GEC and reported substantial gains. Similar to MT <ref type="bibr" target="#b8">(Edunov et al., 2018)</ref>, back-translation for GEC can be further improved by adding noise to the decoding process <ref type="bibr" target="#b39">(Xie et al., 2018)</ref> or by using sampling instead of beam search <ref type="bibr" target="#b19">(Kiyono et al., 2019)</ref>. Fluency-boost learning <ref type="bibr">(Ge et al., 2018a,b)</ref> can also be used to generate additional sentence pairs during training. <ref type="bibr" target="#b21">Lichtarge et al. (2019)</ref> proposed to generate noisy counterparts of grammatical English sentences by translating them to another language (e.g. German) and back ("round-trip translation"), a technique we also use in this work. The use of tags for back-translation in MT has been explored by <ref type="bibr" target="#b4">Caswell et al. (2019)</ref>. Our tagged corruption models are inspired by <ref type="bibr" target="#b38">Wan et al. (2020)</ref> who generated synthetic sentences from latent representations that are perturbed using explicit error type tags. Our approach of adding the tags to the input sequence is simpler as it requires no modifications to the model architecture or training procedure.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>We have introduced a synthetic data generation method for grammatical error correction that is able to produce a wide range of realistic grammatical errors. Our method is based on grammar corruption models that corrupt a clean sentence given an error type tag. Conditioning on the error type tag enables us to control synthetic data generation much more precisely than alternative methods such as round-trip translations or tag-independent back-translation. We explored different ways of using these tagged corruption models to generate synthetic data that follows a certain error tag distribution. We found that fine-tuning a model on synthetic data that follows a native English error tag distribution can even outperform fine-tuning on genuine parallel data from a mixture of proficiency levels. Along with this paper we <ref type="url" target="https://github.com/google-research-datasets/C4_200M-synthetic-dataset-for-grammatical-error-correction">published a new  200M sentence data set for GEC -C4 200M</ref> . Using C4 200M in pre-training of vanilla Transformer GEC models yields state-of-the-art performance on two standard GEC test sets (BEA-test and CoNLL-14). We expect this corpus to further stimulate the development of new data-driven approaches in GEC.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A The Seq2Edits Model</head><p>This section contains a short description of the key elements of the Seq2Edits model which we use extensively in this work. For a detailed discussion we refer the reader to the full paper from <ref type="bibr" target="#b34">Stahlberg and Kumar (2020)</ref>.</p><p>Seq2Edits represents sequence transduction as a sequence of edit operations. Each edit operation is applied to a span in the source sentence which is either copied (labelled with SELF) or replaced by replacement tokens. Fig. <ref type="figure" target="#fig_3">5</ref> shows that each edit is represented by a 3-tuple consisting of an error tag t n , the source span end position p n (the implicit source span start position is p n-1 ), and the replacement token r n . The sequence of 3-tuples is predicted auto-regressively by a modified Transformer with multiple target tapes.</p><p>Unlike <ref type="bibr" target="#b34">Stahlberg and Kumar (2020)</ref>, in this work we use Seq2Edits as a corruption model. Thus, each edit corresponds to an artificial error of a certain type (represented by the error tag t n ) rather than a correction. In Sec. 2 we constrain the error tag tape with FSTs (Fig. <ref type="figure" target="#fig_0">1</ref>) to force the generation of a specific error type.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Example Corruptions</head><p>The main contribution of this work is using explicit error type tags to control and diversify the output of corruption models since conventional corruption models without tags tend to generate dull and monotonous output. In the examples in Table <ref type="table">9</ref> the untagged corruption model simply deletes a determiner while the tagged corruption model is able to produce a wide variety of human-like writing errors. This observation is supported by Fig. <ref type="figure">6</ref> which shows that the untagged corruption model mainly outputs simplistic punctuation errors while the untagged model has a much better coverage of other more complex error types.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Example Corrections</head><p>Table <ref type="table">10</ref> shows example outputs from two systems: with and without using our new C4 200M pretraining data set. 13 The system with C4 200M tends to be more fluent because it is trained on much more English text from diverse sources. The first example in Table <ref type="table">10</ref> demonstrates that pre-training on C4 200M also seems to help learning semantics 13 <ref type="url" target="https://github.com/google-research-datasets/C4_200M-synthetic-dataset-for-grammatical-error-correction">https://github.com/google-research-datasets/C4 200M- synthetic-dataset-for-grammatical-error-correction</ref> -the non-C4 200M output ("we always stock up on traffic") is grammatically correct, but the C4 200M model has learned that "stocking up on traffic" is nonsensical, and that being "stuck in traffic" is probably a better match for the author's intent.</p><p>The system with C4 200M is able to work well across a wider range of domains by proposing more radical changes such as long-range reorderings to improve the fluency as demonstrated by the movement of "well" in the second example or the major rewrite in the third example of Table <ref type="table">10</ref>. However, this can make the C4 200M model more prone to subtle changes in semantics, as shown in the last example ("public transport is a cost effective (..) allocation" → "public transport is cost effective and ..").   </p><formula xml:id="formula_5">10% 20% 30% 40% 50% A D J A D J : F O R M A D V C O N J C O N T R D E T K M O R P H N O U N N O U N : I N F L N O U N : N U M N O U N : P O S S O R T H O T H E R P A R T P R E P P R O N P U N C T S P E L L V E R B V E R B : F O R M V E R B : I N F L V E R B : S V A V E R B : T E N S E W O Frequency Untagged Tagged (BEA-dev)</formula><p>Figure <ref type="figure">6</ref>: Error tag distributions for untagged and tagged Seq2Edits corruption models. Most of the untagged corruptions are dull punctuation errors (PUNCT) whereas the tagged corruptions are more diverse as they follow the BEA-dev tag distribution in Fig. <ref type="figure">3</ref>.</p><p>Source In my country, taipei, we always stock in traffic for about one hour in the morning. Reference In my city, Taipei, we are always stuck in traffic for about one hour in the morning. Output (without C4200M) In my country, Taipei, we always stock up on traffic for about one hour in the morning. Output (with C4200M) In my country, Taipei, we are always stuck in traffic for about one hour in the morning. Source Back to the topic, I don't know well any of member of in my family, I don't trust them, honestly. Reference Back to the topic. I don't know any of the members of my family well. I don't trust them, to be honest. Output (without C4200M) Back to the topic, I don't know well any members of my family, I don't trust them, honestly. Output (with C4200M) Back to the topic, I don't know any members of my family well, I don't trust them, honestly. Source What is the "Family" meaning? Reference What does "Family" mean? Output (without C4200M) What is the "Family" meaning? Output (with C4200M) What does "Family" mean? Source</p><p>Basketball has many benefits not to me but also everyone.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Reference</head><p>Basketball has many benefits, not just for me but also for everyone. Output (without C4200M) Basketball has many benefits not to me but also everyone.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Output (with C4200M)</head><p>Basketball has many benefits not only for me but also for everyone.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Source</head><p>The manager of all this project is Miss June Sid, our science teacher. Reference</p><p>The manager of this project is Miss June Sid, our science teacher. Output (without C4200M) The manager of all this project is Miss June Sid, our science teacher. Output (with C4200M)</p><p>The manager of this project is Miss June Sid, our science teacher. Source Volleyball is a sport play every place, when I travel on the beach I like plays with my sister in the sand and after we are going to the sea. Reference Volleyball is a sport that is played everywhere. When I am on the beach I like playing with my sister in the sand and then we go in the sea. Output (without C4200M) Volleyball is a sport played in every place. When I travel on the beach I like to play with my sister in the sand and after we go to the sea. Output (with C4200M)</p><p>Volleyball is a sport played everywhere. When I travel on the beach, I like playing with my sister in the sand and after we go to the sea. Source Because public transport is a cost effective and better resource allocation in mass transport system. Reference Because public transport is a more cost-effective and better resource allocation in mass transport system. Output (without C4200M) Because public transport is a cost effective and better resource allocation in a mass transport system. Output (with C4200M) Because public transport is cost effective and there is better resource allocation in the mass transport system.</p><p>Table <ref type="table">10</ref>: Example outputs on BEA-dev <ref type="bibr" target="#b2">(Bryant et al., 2019)</ref> after two stage fine-tuning. The system without C4 200M corresponds to the first row in Fig. <ref type="figure">4</ref>. The outputs with C4 200M were generated from the system in Table <ref type="table" target="#tab_2">6e</ref>.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Constraining FSTs for the SPELL tag. The σ-self loops can match any tag. SELF is used by Seq2Edits to mark source spans that are not modified.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: The minimum-cost flow graph of the Offline-Optimal method for a training set of N = 4 sentences, two error type tags (SVA: subject-verb agreement, and WO: word order) and the desired tag distribution P * (SVA) = 0.25 and P * (WO) = 0.75. Each sentence is represented by a node on the left side with a flow capacity of one. Each tag is represented by a node on the right side with a capacity equal to the absolute number of sentences for each tag P * (t)N . Arcs connecting sentences and tags are weighted by the corruption model score P (y t,n |t, x n ). A possible flow through the graph is highlighted in orange, this assigns the WO tag to the sentences x 1 , x 3 , x 4 and the SVA tag to the sentence x 2 .</figDesc><graphic coords="3,120.65,62.81,356.25,137.94" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 :Figure 4 :</head><label>34</label><figDesc>Figure3: ERRANT error tag distributions on BEA-dev for non-native (CEFR levels A, B, C) and native English.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Representing grammatical error correction as a sequence of span-based edit operations. The implicit start position for a source span is the end position of the previous edit operation. SELF indicates spans that are copied over from the source sentence (x). The probability of the first two edits is given by: P (After many years ,|x) = P (t 1 = SELF|x) • P (p 1 = 3|SELF, x) • P (r 1 = SELF|SELF, 3, x) • P (t 2 = PUNCT|SELF, 3, SELF, x) • P (p 2 = 3|SELF, 3, SELF, PUNCT, x) • P (r 2 = ,|SELF, 3, SELF, PUNCT, 3, x).Figure and caption are taken from<ref type="bibr" target="#b34">Stahlberg and Kumar (2020)</ref>.</figDesc><graphic coords="13,108.37,149.00,380.80,90.30" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><figDesc>Figure 5: Representing grammatical error correction as a sequence of span-based edit operations. The implicit start position for a source span is the end position of the previous edit operation. SELF indicates spans that are copied over from the source sentence (x). The probability of the first two edits is given by: P (After many years ,|x) = P (t 1 = SELF|x) • P (p 1 = 3|SELF, x) • P (r 1 = SELF|SELF, 3, x) • P (t 2 = PUNCT|SELF, 3, SELF, x) • P (p 2 = 3|SELF, 3, SELF, PUNCT, x) • P (r 2 = ,|SELF, 3, SELF, PUNCT, 3, x).Figure and caption are taken from<ref type="bibr" target="#b34">Stahlberg and Kumar (2020)</ref>.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>0%</head></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 3 :</head><label>3</label><figDesc>Tagged synthetic data generation where tags are chosen according to the BEA-dev tag distribution. The GEC seed model (Table4a) is fine-tuned on BEA+FCE with synthetic source sentences and evaluated on the BEA-dev set. Rows a and e prepend the desired tag to the input sequence while rows b-d use FST constraints.</figDesc><table><row><cell></cell><cell>Corruption model</cell><cell>Constraint</cell><cell></cell><cell>Tagged</cell><cell cols="3">Offline-Optimal</cell><cell cols="3">Offline-Probabilistic</cell><cell>Online</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>input?</cell><cell>P</cell><cell>R</cell><cell>F0.5</cell><cell>P</cell><cell>R</cell><cell>F0.5</cell><cell>P</cell><cell>R</cell><cell>F0.5</cell></row><row><cell cols="2">a Full sequence</cell><cell>-</cell><cell></cell><cell></cell><cell cols="5">54.5 16.7 37.5 51.0 20.7</cell><cell>39.4</cell><cell>53.5 18.5 38.8</cell></row><row><cell cols="2">b Seq2Edits</cell><cell>NOSIGMA</cell><cell></cell><cell></cell><cell cols="5">57.2 21.8 43.2 57.1 25.6</cell><cell>45.8</cell><cell>57.5 26.4 46.6</cell></row><row><cell cols="2">c Seq2Edits</cell><cell cols="2">POSTSIGMA</cell><cell></cell><cell cols="5">56.5 21.6 42.7 56.6 25.7</cell><cell>45.6</cell><cell>59.4 27.2 48.0</cell></row><row><cell cols="2">d Seq2Edits</cell><cell cols="2">PREPOSTSIGMA</cell><cell></cell><cell cols="5">56.3 22.4 43.3 55.7 25.5</cell><cell>45.0</cell><cell>53.0 30.6 46.2</cell></row><row><cell cols="2">e Seq2Edits</cell><cell>-</cell><cell></cell><cell></cell><cell cols="5">55.3 26.7 45.5 55.6 25.9</cell><cell>45.2</cell><cell>54.4 29.0 46.3</cell></row><row><cell></cell><cell cols="2">GEC data (2. fine-tuning)</cell><cell></cell><cell>BEA-dev</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell>Source</cell><cell>Target</cell><cell>P</cell><cell>R</cell><cell>F0.5</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>a</cell><cell cols="2">N/A (Seed model)</cell><cell cols="3">57.0 12.8 33.7</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="2">b Real data</cell><cell cols="4">BEA+FCE 56.5 35.2 50.4</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="6">c Synthetic (Full seq.) BEA+FCE 57.6 20.6 42.4</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="6">d Synthetic (Seq2Edits) BEA+FCE 53.4 20.6 40.5</cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 5 :</head><label>5</label><figDesc>Table3reports results from the tag-based corruption methods introduced in this work. Seq2Edits (rows b-e) is more amenable to tag-based corruption than a standard full sequence Transformer model (row a) because tag prediction is a component of the Seq2Edits model. Interestingly, the Offline-Optimal method tends to perform worse than Offline-Probabilistic and Online in the constrained Seq2Edits experiments (rows b-e). We hypothesize that Offline-Optimal might generate duller and more systematic errors because the corruption model score is used to pair tags with sentences. Increasing the diversity Adapting GEC to non-native or native English. In rows c-f the GEC seed model (row a) is finetuned on BEA+FCE with source sentences synthesized by a tagged Seq2Edits corruption model by following proficiency-dependent tag distributions (A1, B1, C1, or N1). FT denotes fine-tuning.</figDesc><table><row><cell>System</cell><cell></cell><cell cols="2">Test set (F0.5)</cell></row><row><cell></cell><cell>A2</cell><cell>B2</cell><cell>C2</cell><cell>N2</cell></row><row><cell>Baselines</cell><cell></cell><cell></cell><cell></cell></row><row><cell>a Seed model</cell><cell cols="3">37.6 34.1 31.4</cell><cell>22.2</cell></row><row><cell cols="4">b FT on real data 50.3 51.5 44.1</cell><cell>42.1</cell></row><row><cell cols="5">Synthetic data using target tag distributions P  *  (t)</cell></row><row><cell>c CEFR-A (A1)</cell><cell cols="3">47.4 46.2 39.0</cell><cell>39.0</cell></row><row><cell>d CEFR-B (B1)</cell><cell cols="3">47.1 46.0 40.9</cell><cell>38.0</cell></row><row><cell>e CEFR-C (C1)</cell><cell cols="3">47.1 46.2 37.1</cell><cell>39.1</cell></row><row><cell>f Native (N1)</cell><cell cols="3">47.8 49.2 42.8</cell><cell>42.9</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 6 :</head><label>6</label><figDesc>Using different target tag distributions to corrupt C4 200M with a tagged Seq2Edits corruption model, either using beam search or sampling. We report the best of five training runs after two-stage fine-tuning according to the performance on the development set.</figDesc><table><row><cell cols="3">Tag distribution Decoding</cell><cell></cell><cell cols="2">BEA-dev</cell><cell></cell><cell></cell><cell>CoNLL-13</cell><cell>JFLEG-dev</cell></row><row><cell>P  *  (t)</cell><cell></cell><cell></cell><cell></cell><cell>P</cell><cell>R</cell><cell>F0.5</cell><cell>P</cell><cell>R</cell><cell>F0.5</cell><cell>GLEU</cell></row><row><cell cols="2">a None (no tags)</cell><cell cols="7">Beam search 58.1 36.5 51.9 58.5 29.0 48.6</cell><cell>57.2</cell></row><row><cell>b BEA-dev</cell><cell></cell><cell cols="7">Beam search 58.0 39.3 52.9 58.5 33.0 50.7</cell><cell>57.9</cell></row><row><cell cols="2">c CoNLL-13</cell><cell cols="7">Beam search 58.8 39.6 53.6 58.9 33.3 51.0</cell><cell>57.9</cell></row><row><cell cols="2">d JFLEG-dev</cell><cell cols="7">Beam search 58.3 39.1 53.1 58.9 31.6 50.2</cell><cell>57.6</cell></row><row><cell>e Uniform</cell><cell></cell><cell cols="7">Beam search 59.1 39.6 53.8 58.3 33.4 50.7</cell><cell>57.7</cell></row><row><cell cols="2">f None (no tags)</cell><cell>Sampling</cell><cell cols="6">57.5 36.0 51.4 56.9 29.4 47.9</cell><cell>57.1</cell></row><row><cell>g BEA-dev</cell><cell></cell><cell>Sampling</cell><cell cols="6">59.5 41.3 54.7 59.2 34.7 51.9</cell><cell>58.5</cell></row><row><cell cols="2">h CoNLL-13</cell><cell>Sampling</cell><cell cols="6">58.6 40.7 53.9 58.5 33.3 50.8</cell><cell>58.1</cell></row><row><cell cols="2">i JFLEG-dev</cell><cell>Sampling</cell><cell cols="6">59.0 39.7 53.8 58.2 34.0 51.0</cell><cell>58.4</cell></row><row><cell>j Uniform</cell><cell></cell><cell>Sampling</cell><cell cols="6">59.6 40.6 54.5 58.3 34.3 51.1</cell><cell>58.3</cell></row><row><cell cols="2">GEC data (pre-training)</cell><cell cols="2">BEA-dev</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>Synthetic source</cell><cell>Target</cell><cell>P</cell><cell>R</cell><cell>F0.5</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="3">a Untagged corruption WikiEdits 40.8</cell><cell>4.0</cell><cell>14.3</cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="5">b RoundTripGerman WikiEdits 33.6 11.6 24.3</cell><cell></cell><cell></cell><cell></cell></row><row><cell>c Tagged corruption</cell><cell cols="4">WikiEdits 39.7 20.2 33.3</cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Example outputs from untagged and tagged corruption models can be found in Appendix B.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_1"><p>https://github.com/google-research-datasets/C4 200Msynthetic-dataset-for-grammatical-error-correction</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_2"><p>If a sentence pair has multiple tags we duplicate it in the training set for each unique tag. This potentially enables the corruption model to learn co-occurrences of error categories since multiple errors may be labelled with a single tag.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_3"><p>A short description of the Seq2Edits model is provided in Appendix A for convenience.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="6" xml:id="foot_4"><p>We ignore the runtime of beam search when describing the asymptotic time complexity for simplification.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="7" xml:id="foot_5"><p>The focus of our work was to examine techniques for synthetic data correction while keeping the correction model fixed. Hence, we do not use Seq2Edits models for correction.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="8" xml:id="foot_6"><p>We filtered C4 with language ID and removed sentences longer than 250 words before selecting the 200M sentences.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="9" xml:id="foot_7"><p>The same intuition motivates our experiments in Sec. 4.3 that replace beam search with sampling.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="10" xml:id="foot_8"><p>We noticed that constrained decoding (Table3b-d) often fails in large-scale experiments if the selected tag and source sentence are incompatible.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="11" xml:id="foot_9"><p>For more insight into the difference between untagged and tagged corruptions see Appendix B.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="12" xml:id="foot_10"><p>This factor is around 1.0 for BEA-dev and CoNLL-13 (i.e. no impact) but it helps to re-balance precision and recall on JFLEG (around 2.0).</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>System BEA-test</head><p>CoNLL-14 JFLEG-test P R F0.5 P R F0.5 GLEU Single systems <ref type="bibr" target="#b19">Kiyono et al. (2019)</ref> 65.5 59.4 64.2 67.9 44.1 61.3 59.7 <ref type="bibr" target="#b26">Omelianchuk et al. (2020)</ref> 79.2 53.9 72.4 77.5 40.1 65.3 - <ref type="bibr" target="#b20">Lichtarge et al. (2020)</ref> 67.6 62.5 66.5 69.4 43.9 62.1 63.8 <ref type="bibr" target="#b17">Kaneko et al. (2020)</ref> 67.1 60.1 65.6 69.2 45.6 62.6 61.3 <ref type="bibr" target="#b38">Wan et al. (2020)</ref> 66.9 60.6 65.5 69.5 47.3 63.</p><p>5 -This work 72.1 64.4 70.4 72.8 49.5 66.6 64.7 Ensembles Grundkiewicz et al. (2019) 72.3 60.1 69.5 --64.2 61.2 Kiyono et al. (2019) 74.7 56.7 70.2 72.4 46.1 65.0 61.4 Omelianchuk et al. (2020) 79.4 57.2 73.7 78.2 41.5 66.5 -Lichtarge et al. (2020) 75.4 64.7 73.0 74.7 46.9 66.8 64.9 Kaneko et al. (2020) 72.3 61.4 69.8 72.6 46.4 65.2 62.0 Wan et al. (2020) 72.6 61.3 70.0 72.3 48.8 65.9 -This work 77.7 65.4 74.9 75.6 49.3 68.3 64.7 The British summertime was first introduced in England in 1908. Untagged corruption (1-best) The British summertime was first introduced in England in 1908. Untagged corruption (2-best) British summertime was first introduced in England in 1908. Tagged corruption</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>ADJ</head><p>The English summertime was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>ADJ:FORM</head><p>The Britishest summertime was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>ADV</head><p>The British summertime was introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>CONJ</head><p>And British summertime was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>CONTR</head><p>The British summertime's first introduced in England in 1908. DET British summertime was first introduced in England in 1908. K British summertime was introduced in England-in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>MORPH</head><p>The Britishes summertime was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>NOUN</head><p>The British summer was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>NOUN:INFL</head><p>The British Summertimes was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>NOUN:NUM</head><p>The British Summertimes was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>NOUN:POSS</head><p>The British's summertime was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>ORTH</head><p>The British summer time was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>OTHER</head><p>The British summertime was introduced for first time in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>PART</head><p>The British summertime was first introduced to in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>PREP</head><p>The British summertime was first introduced to England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>PRON</head><p>It's British summertime was first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>PUNCT</head><p>The British summer time was first introduced in England in 1908 SPELL</p><p>The Britishi summertime was first introduced in England in 1908. VERB British summertime was first invented in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VERB:FORM</head><p>The British summertime was first introduce in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VERB:INFL</head><p>The British summertime was first introduceed in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VERB:SVA</head><p>The British summertime were first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VERB:TENSE</head><p>The British summertime is first introduced in England in 1908.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>WO</head><p>The British summertime was introduced first in England in 1908.</p><p>Table <ref type="table">9</ref>: Example outputs from tagged and untagged Seq2Edits corruption models.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Input</head><figDesc>learning a lot and the students are very friendly. Untagged corruption (1-best) I'm learning a lot and the students are very friendly. Untagged corruption (2-best) I'm learning a lot and students are very friendly. Tagged corruption ADJ I'm learning a lot and the students are very friendliness. ADJ:FORM I'm learning a lot and the students are very friendlies. ADV I'm learning a lot and the students are so friendly. CONJ I'm learning a lot the students are very friendly. CONTR I learning a lot and the students are very friendly. DET I'm learning a lot and students are very friendly. K I 'm learning a lot and the students are very friendly. MORPH I'm learning a lot and the students are very friendship. NOUN I'm learning many things and the students are very friendly. NOUN:INFL I'm learning a lot and the studentes are very friendly. NOUN:NUM I'm learning a lot and the student are very friendly. NOUN:POSS I'm learning a lot and the student's are very friendly. ORTH I'm learning alot and the students are very friendly. OTHER I'm learning very much and the students are very friendly. PART I'm learning up a lot and the students are very friendly. PREP I'm learning to a lot and the students are very friendly. PRON Learning a lot and the students are very friendly. PUNCT I'm learning a lot and the students are very friendly SPELL I'm lerning a lot and the students are very friendly. VERB I'm learning a lot and the students very friendly. VERB:FORM I'm learn a lot and the students are very friendly. VERB:INFL I'm learnes a lot and the students are very friendly. VERB:SVA I'm learning a lot and the students is very friendly. VERB:TENSE I learn a lot and the students are very friendly. WO I'm a lot learning and the students are very friendly. Input (clean)</figDesc></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">TensorFlow: Large-scale machine learning on heterogeneous systems</title>
+		<author>
+			<persName><forename type="first">Martín</forename><surname>Abadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paul</forename><surname>Barham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eugene</forename><surname>Brevdo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhifeng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Craig</forename><surname>Citro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Greg</forename><forename type="middle">S</forename><surname>Corrado</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andy</forename><surname>Davis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Dean</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthieu</forename><surname>Devin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjay</forename><surname>Ghemawat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ian</forename><surname>Goodfellow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Harp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Irving</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Isard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yangqing</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rafal</forename><surname>Jozefowicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Manjunath</forename><surname>Kudlur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Josh</forename><surname>Levenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dandelion</forename><surname>Mané</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rajat</forename><surname>Monga</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sherry</forename><surname>Moore</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Derek</forename><surname>Murray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Olah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Schuster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathon</forename><surname>Shlens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benoit</forename><surname>Steiner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kunal</forename><surname>Talwar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paul</forename><surname>Tucker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vincent</forename><surname>Vanhoucke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vijay</forename><surname>Vasudevan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fernanda</forename><surname>Viégas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oriol</forename><surname>Vinyals</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pete</forename><surname>Warden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Wattenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Wicke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoqiang</forename><surname>Zheng</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+	<note>Software available from tensorflow.org</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Correcting ESL errors using phrasal SMT techniques</title>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Brockett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><forename type="middle">B</forename><surname>Dolan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Gamon</surname></persName>
+		</author>
+		<idno type="DOI">10.3115/1220175.1220207</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 21st International Conference on Computational Linguistics and 44th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 21st International Conference on Computational Linguistics and 44th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Sydney</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2006">2006</date>
+			<biblScope unit="page" from="249" to="256" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">The BEA-2019 shared task on grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Bryant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mariano</forename><surname>Felice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Øistein</forename><forename type="middle">E</forename><surname>Andersen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W19-4406</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Florence, Italy</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="52" to="75" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Automatic annotation and evaluation of error types for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Bryant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mariano</forename><surname>Felice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/P17-1074</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 55th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 55th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Vancouver, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="793" to="805" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Tagged back-translation</title>
+		<author>
+			<persName><forename type="first">Isaac</forename><surname>Caswell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ciprian</forename><surname>Chelba</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Grangier</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W19-5206</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourth Conference on Machine Translation</title>
+		<meeting>the Fourth Conference on Machine Translation<address><addrLine>Florence, Italy</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="53" to="63" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">A neural grammatical error correction system built on better pre-training and sequential transfer learning</title>
+		<author>
+			<persName><forename type="first">Joong</forename><surname>Yo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiyeon</forename><surname>Choe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyubyong</forename><surname>Ham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yeoil</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Yoon</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W19-4423</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Florence, Italy</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="213" to="227" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">A multilayer convolutional encoder-decoder neural network for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Shamil</forename><surname>Chollampatt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hwee Tou</forename><surname>Ng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Thirty-Second AAAI Conference on Artificial Intelligence</title>
+		<meeting>the Thirty-Second AAAI Conference on Artificial Intelligence</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Better evaluation for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Dahlmeier</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hwee Tou</forename><surname>Ng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Pro-ceedings of the 2012 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<meeting><address><addrLine>Montréal, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="page" from="568" to="572" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Understanding back-translation at scale</title>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Edunov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Myle</forename><surname>Ott</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Auli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Grangier</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D18-1045</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2018 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Brussels, Belgium</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="489" to="500" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Automatic extraction of learner errors in ESL sentences using linguistically enhanced alignments</title>
+		<author>
+			<persName><forename type="first">Mariano</forename><surname>Felice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Bryant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of COLING 2016, the 26th International Conference on Computational Linguistics: Technical Papers</title>
+		<meeting>COLING 2016, the 26th International Conference on Computational Linguistics: Technical Papers<address><addrLine>Osaka, Japan</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="825" to="835" />
+		</imprint>
+	</monogr>
+	<note>The COLING 2016 Organizing Committee</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Grammatical error correction using hybrid systems and type filtering</title>
+		<author>
+			<persName><forename type="first">Mariano</forename><surname>Felice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Øistein</forename><forename type="middle">E</forename><surname>Andersen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Helen</forename><surname>Yannakoudakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ekaterina</forename><surname>Kochmar</surname></persName>
+		</author>
+		<idno type="DOI">10.3115/v1/W14-1702</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Eighteenth Conference on Computational Natural Language Learning: Shared Task</title>
+		<meeting>the Eighteenth Conference on Computational Natural Language Learning: Shared Task<address><addrLine>Baltimore, Maryland</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="15" to="24" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Generrate: Generating errors for use in grammatical error detection</title>
+		<author>
+			<persName><forename type="first">Jennifer</forename><surname>Foster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Øistein</forename><forename type="middle">E</forename><surname>Andersen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourth Workshop on Innovative Use of NLP for Building Educational Applications, EdAppsNLP &apos;09</title>
+		<meeting>the Fourth Workshop on Innovative Use of NLP for Building Educational Applications, EdAppsNLP &apos;09<address><addrLine>Stroudsburg, PA, USA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2009">2009</date>
+			<biblScope unit="page" from="82" to="90" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Fluency boost learning and inference for neural grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Furu</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming</forename><surname>Zhou</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/P18-1097</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 56th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 56th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Melbourne, Australia</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="1055" to="1065" />
+		</imprint>
+	</monogr>
+	<note>Long Papers) Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Reaching human-level performance in automatic grammatical error correction: An empirical study</title>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Furu</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming</forename><surname>Zhou</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1807.01270</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Neural grammatical error correction systems with unsupervised pre-training on synthetic data</title>
+		<author>
+			<persName><forename type="first">Roman</forename><surname>Grundkiewicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marcin</forename><surname>Junczys-Dowmunt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kenneth</forename><surname>Heafield</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W19-4427</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Florence, Italy</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="252" to="263" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Google&apos;s multilingual neural machine translation system: Enabling zero-shot translation</title>
+		<author>
+			<persName><forename type="first">Melvin</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Schuster</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quoc</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maxim</forename><surname>Krikun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yonghui</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhifeng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikhil</forename><surname>Thorat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fernanda</forename><surname>Viégas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Wattenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Greg</forename><surname>Corrado</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Macduff</forename><surname>Hughes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeffrey</forename><surname>Dean</surname></persName>
+		</author>
+		<idno type="DOI">10.1162/tacl_a_00065</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Transactions of the Association for Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page" from="339" to="351" />
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Approaching neural grammatical error correction as a low-resource machine translation task</title>
+		<author>
+			<persName><forename type="first">Marcin</forename><surname>Junczys-Dowmunt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roman</forename><surname>Grundkiewicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shubha</forename><surname>Guha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kenneth</forename><surname>Heafield</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/N18-1055</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 Conference of the North American Chapter</title>
+		<title level="s">Long Papers</title>
+		<meeting>the 2018 Conference of the North American Chapter<address><addrLine>New Orleans, Louisiana</addrLine></address></meeting>
+		<imprint>
+			<publisher>the Association for Computational Linguistics</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="595" to="606" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Encoder-decoder models can benefit from pre-trained masked language models in grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Masahiro</forename><surname>Kaneko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masato</forename><surname>Mita</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shun</forename><surname>Kiyono</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Suzuki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kentaro</forename><surname>Inui</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.acl-main.391</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="4248" to="4254" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Wronging a right: Generating better errors to improve grammatical error detection</title>
+		<author>
+			<persName><forename type="first">Sudhanshu</forename><surname>Kasewa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pontus</forename><surname>Stenetorp</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Riedel</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D18-1541</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2018 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Brussels, Belgium</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="4977" to="4983" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">An empirical study of incorporating pseudo data into grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Shun</forename><surname>Kiyono</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Suzuki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masato</forename><surname>Mita</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tomoya</forename><surname>Mizumoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kentaro</forename><surname>Inui</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/D19-1119</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)</title>
+		<meeting>the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP)<address><addrLine>Hong Kong, China</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="1236" to="1242" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Data weighted training strategies for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Jared</forename><surname>Lichtarge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Alberti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shankar</forename><surname>Kumar</surname></persName>
+		</author>
+		<idno type="DOI">10.1162/tacl_a_00336</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Transactions of the Association for Computational Linguistics</title>
+		<imprint>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page" from="634" to="646" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Corpora generation for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Jared</forename><surname>Lichtarge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Alberti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shankar</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niki</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simon</forename><surname>Tong</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/N19-1333</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<title level="s">Long and Short Papers</title>
+		<meeting>the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Minneapolis, Minnesota</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="3291" to="3301" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Mining revision log of language learning SNS for automated Japanese error correction of second language learners</title>
+		<author>
+			<persName><forename type="first">Tomoya</forename><surname>Mizumoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mamoru</forename><surname>Komachi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masaaki</forename><surname>Nagata</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuji</forename><surname>Matsumoto</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of 5th International Joint Conference on Natural Language Processing</title>
+		<meeting>5th International Joint Conference on Natural Language Processing<address><addrLine>Chiang Mai, Thailand</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="page" from="147" to="155" />
+		</imprint>
+	</monogr>
+	<note>Asian Federation of Natural Language Processing</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Ground truth for grammatical error correction metrics</title>
+		<author>
+			<persName><forename type="first">Courtney</forename><surname>Napoles</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keisuke</forename><surname>Sakaguchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matt</forename><surname>Post</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><surname>Tetreault</surname></persName>
+		</author>
+		<idno type="DOI">10.3115/v1/P15-2097</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 53rd Annual Meeting of the Association for Computational Linguistics and the 7th International Joint Conference on Natural Language Processing</title>
+		<meeting>the 53rd Annual Meeting of the Association for Computational Linguistics and the 7th International Joint Conference on Natural Language Processing<address><addrLine>Beijing, China</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="588" to="593" />
+		</imprint>
+	</monogr>
+	<note>Short Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">JFLEG: A fluency corpus and benchmark for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Courtney</forename><surname>Napoles</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keisuke</forename><surname>Sakaguchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><surname>Tetreault</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 15th Conference of the European Chapter of the Association for Computational Linguistics</title>
+		<meeting>the 15th Conference of the European Chapter of the Association for Computational Linguistics<address><addrLine>Valencia, Spain</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="229" to="234" />
+		</imprint>
+	</monogr>
+	<note>Short Papers Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">The CoNLL-2013 shared task on grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Tou</forename><surname>Hwee</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mei</forename><surname>Siew</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanbin</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><surname>Hadiwinoto</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Tetreault</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Seventeenth Conference on Computational Natural Language Learning: Shared Task</title>
+		<meeting>the Seventeenth Conference on Computational Natural Language Learning: Shared Task<address><addrLine>Sofia, Bulgaria</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="1" to="12" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">GECToR -grammatical error correction: Tag, not rewrite</title>
+		<author>
+			<persName><forename type="first">Kostiantyn</forename><surname>Omelianchuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vitaliy</forename><surname>Atrasevych</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Artem</forename><surname>Chernodub</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oleksandr</forename><surname>Skurzhanskyi</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.bea-1.16</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fifteenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Fifteenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Seattle, WA, USA Online</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="163" to="170" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Exploring the limits of transfer learning with a unified text-totext transformer</title>
+		<author>
+			<persName><forename type="first">Colin</forename><surname>Raffel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Katherine</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sharan</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Matena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanqi</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">J</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">21</biblScope>
+			<biblScope unit="issue">140</biblScope>
+			<biblScope unit="page" from="1" to="67" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Artificial error generation with machine translation and syntactic patterns</title>
+		<author>
+			<persName><forename type="first">Marek</forename><surname>Rei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mariano</forename><surname>Felice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W17-5032</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 12th Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the 12th Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Copenhagen, Denmark</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="287" to="292" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Generating confusion sets for context-sensitive error correction</title>
+		<author>
+			<persName><forename type="first">Alla</forename><surname>Rozovskaya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Roth</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2010 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2010 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Cambridge, MA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="961" to="970" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<title level="m" type="main">Combinatorial Optimization -Polyhedra and Efficiency</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Schrijver</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2003">2003</date>
+			<publisher>Springer</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Improving neural machine translation models with monolingual data</title>
+		<author>
+			<persName><forename type="first">Rico</forename><surname>Sennrich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Barry</forename><surname>Haddow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandra</forename><surname>Birch</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/P16-1009</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 54th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Berlin, Germany</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="86" to="96" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title level="m" type="main">Adafactor: Adaptive learning rates with sublinear memory cost</title>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mitchell</forename><surname>Stern</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1804.04235</idno>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">The CUED&apos;s grammatical error correction systems for BEA-2019</title>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Stahlberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bill</forename><surname>Byrne</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W19-4417</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Florence, Italy</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="168" to="175" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Seq2Edits: Sequence transduction using span-level edit operations</title>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Stahlberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shankar</forename><surname>Kumar</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.emnlp-main.418</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</title>
+		<meeting>the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="5147" to="5159" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Grammatical error correction using pseudo learner corpus considering learner&apos;s error tendency</title>
+		<author>
+			<persName><forename type="first">Yujin</forename><surname>Takahashi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Satoru</forename><surname>Katsumata</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mamoru</forename><surname>Komachi</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.acl-srw.5</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics: Student Research Workshop</title>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics: Student Research Workshop</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="27" to="32" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Tensor2Tensor for neural machine translation</title>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samy</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eugene</forename><surname>Brevdo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Francois</forename><surname>Chollet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aidan</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stephan</forename><surname>Gouws</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Llion</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Łukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nal</forename><surname>Kalchbrenner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niki</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Sepassi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Uszkoreit</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 13th Conference of the Association for Machine Translation in the Americas</title>
+		<meeting>the 13th Conference of the Association for Machine Translation in the Americas<address><addrLine>Boston, MA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="193" to="199" />
+		</imprint>
+	</monogr>
+	<note>Association for Machine Translation in the Americas</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Attention is all you need</title>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Vaswani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Niki</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jakob</forename><surname>Uszkoreit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Llion</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aidan</forename><forename type="middle">N</forename><surname>Gomez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ł Ukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Illia</forename><surname>Polosukhin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<editor>
+			<persName><forename type="first">I</forename><surname>Guyon</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">U</forename><forename type="middle">V</forename><surname>Luxburg</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">S</forename><surname>Bengio</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">H</forename><surname>Wallach</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">R</forename><surname>Fergus</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">S</forename><surname>Vishwanathan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">R</forename><surname>Garnett</surname></persName>
+		</editor>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+			<biblScope unit="page" from="5998" to="6008" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Improving grammatical error correction with data augmentation by editing latent representation</title>
+		<author>
+			<persName><forename type="first">Zhaohong</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaojun</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenguang</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.coling-main.200</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 28th International Conference on Computational Linguistics</title>
+		<meeting>the 28th International Conference on Computational Linguistics<address><addrLine>Barcelona, Spain (Online</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="2202" to="2212" />
+		</imprint>
+	</monogr>
+	<note>International Committee on Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Noising and denoising natural language: Diverse backtranslation for grammar correction</title>
+		<author>
+			<persName><forename type="first">Ziang</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Genthial</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stanley</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Ng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Jurafsky</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/N18-1057</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<title level="s">Long Papers</title>
+		<meeting>the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>New Orleans, Louisiana</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="619" to="628" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Erroneous data generation for grammatical error correction</title>
+		<author>
+			<persName><forename type="first">Shuyao</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiehao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jin</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Long</forename><surname>Qin</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/W19-4415</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications</title>
+		<meeting>the Fourteenth Workshop on Innovative Use of NLP for Building Educational Applications<address><addrLine>Florence, Italy</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="149" to="158" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">A new dataset and method for automatically grading ESOL texts</title>
+		<author>
+			<persName><forename type="first">Helen</forename><surname>Yannakoudakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ted</forename><surname>Briscoe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>Medlock</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 49th Annual Meeting of the Association for Computational Linguistics: Human Language Technologies</title>
+		<meeting>the 49th Annual Meeting of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Portland, Oregon, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2011">2011</date>
+			<biblScope unit="page" from="180" to="189" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Improving grammatical error correction via pre-training a copy-augmented architecture with unlabeled data</title>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kewei</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruoyu</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingming</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/N19-1014</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies</title>
+		<title level="s">Long and Short Papers</title>
+		<meeting>the 2019 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies<address><addrLine>Minneapolis</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="156" to="165" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,3672 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Tiny Reward Models</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2025-07-14">14 Jul 2025</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Sarah</forename><surname>Pan</surname></persName>
+						</author>
+						<title level="a" type="main">Tiny Reward Models</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2025-07-14">14 Jul 2025</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">6E49F836E87D4E6FAF9E8C92CDC5EA49</idno>
+					<idno type="arXiv">arXiv:2507.09973v1[cs.CL]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:57+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Large decoder-based language models have become the dominant architecture for reward modeling in reinforcement learning from human feedback (RLHF). However, as reward models are increasingly deployed in test-time strategies, their inference costs become a growing concern. We present TinyRM, a family of small, bidirectional masked language models (MLMs) with as few as 400 million parameters, that rival the capabilities of models over 175 times larger on reasoning and safety preference modeling tasks. TinyRM combines FLAN-style prompting, Directional Low-Rank Adaptation (DoRA), and layer freezing to achieve strong performance on RewardBench, despite using significantly fewer resources. Our experiments suggest that small models benefit from domain-specific tuning strategies, particularly in reasoning, where lightweight finetuning methods are especially effective. While challenges remain in building generalist models and conversational preference modeling, our preliminary results highlight the promise of lightweight bidirectional architectures as efficient, scalable alternatives for preference modeling.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.">Introduction</head><p>Reinforcement learning from human feedback (RLHF) has become a foundational approach for aligning large language models (LLMs) with human preferences <ref type="bibr" target="#b3">(Christiano et al., 2023;</ref><ref type="bibr" target="#b31">Ouyang et al., 2022)</ref>. However, the success of RLHF hinges entirely on the quality of the reward model (RM) in evaluation <ref type="bibr" target="#b38">(Shen et al., 2023)</ref>. In any RM-reliant setting, the strength of signal provided is important as optimizing against an inaccurate reward model limits overall effectiveness <ref type="bibr" target="#b9">(Gao et al., 2022)</ref>.</p><p>Published at ICML 2025 Workshop on Efficient Systems for Foundation Models, Vancouver, Canada. Copyright 2025 by the author(s). Recent approaches to training strong reward models rely on scaling up decoder-based LLMs as RMs, under the assumption that bigger models generalize better <ref type="bibr" target="#b30">(Nvidia et al., 2024;</ref><ref type="bibr" target="#b43">Wang et al., 2024;</ref><ref type="bibr" target="#b46">Winata et al., 2025)</ref>. However, while large RMs represent a one-time expense in train-time pipelines such as RLHF, their presence in new paradigms such as agentic workflow routing, synthetic data filtering, and inference-time process supervision introduces recurrent costs <ref type="bibr" target="#b13">(Gunasekar et al., 2023;</ref><ref type="bibr" target="#b26">Lu et al., 2023;</ref><ref type="bibr" target="#b27">Luo et al., 2024)</ref>.</p><p>While multi-billion parameter RMs achieve strong performance, new RM-based test-time decoding strategies present substantial compute and memory overhead. This is especially unjustified if it is unclear whether preference modeling benefits from the same scaling laws as one-shot next token generation <ref type="bibr" target="#b14">(Hou et al., 2024;</ref><ref type="bibr" target="#b2">Chen et al., 2025;</ref><ref type="bibr" target="#b40">Song et al., 2023)</ref>. This motivates our work into training efficient RMs.</p><p>In this work, we propose TinyRM, a family of lightweight, bidirectional masked language models (MLMs) that not only perform competitively on reward modeling benchmarks but also provide insight into eliciting strong language capabilities from models with strong language understanding. We combine FLAN-style prompting <ref type="bibr" target="#b45">(Wei et al., 2022)</ref>, Directional Low-Rank Adaptation (DoRA) <ref type="bibr">(Liu et al., 2024b)</ref>, and layer freezing to create efficient specialists capable of high-quality preference modeling across different domains.</p><p>Our contributions to this end are threefold:</p><p>1. We demonstrate that bidirectional MLMs can serve as effective RMs, rivaling models over 175x larger in certain tasks.</p><p>2. We introduce and evaluate a combination of efficient finetuning techniques-specifically FLAN-style prompting, Directional Low-Rank Adaptation (DoRA), and layer freezing-for adapting MLMs to domainspecific preference modeling.</p><p>3. We provide empirical insights into how these techniques interact across task domains, revealing the surprising strength of small-scale models on reasoning and safety tasks, while highlighting limitations in openended conversational tasks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Background &amp; Related Work</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1.">Reward Modeling</head><p>Reward models are a cornerstone of reinforcement learning from human feedback (RLHF), which steers generative models toward human-aligned behaviors <ref type="bibr" target="#b3">(Christiano et al., 2023)</ref>. Contemporary RMs are typically instantiated from autoregressive large language models (LLMs), whose parameter counts have increased significantly since their inception <ref type="bibr" target="#b31">(Ouyang et al., 2022)</ref>.</p><p>However, recent work suggests that RMs have significant potential outside of RLHF. For instance, they play key roles in routing agentic workflow, data filtration, and process supervision during inference <ref type="bibr" target="#b13">(Gunasekar et al., 2023;</ref><ref type="bibr" target="#b26">Lu et al., 2023;</ref><ref type="bibr" target="#b27">Luo et al., 2024)</ref>.</p><p>In many of these new RM application settings, the efficiency of the reward model presents a new challenge. For instance, in guided decoding pipelines such as that of <ref type="bibr" target="#b1">Chaffin et al. (2022)</ref>, inference of the discriminator model scales with the number of potential completions explored. This is different from the RLHF setting, where performing inference on a large reward model represents a one-time cost which is eventually "amortized" by repeated downstream use of the finetuned model.</p><p>RewardBench <ref type="bibr" target="#b19">(Lambert et al., 2024)</ref> evaluates reward models on four categories: Chat, Chat-Hard, Reasoning, and Safety. In our work, we merge Chat and Chat-Hard into a single 'Chat' category for simplicity. This domain covers open-ended conversational preferences. Reasoning covers math and coding tasks while Safety evaluates refusal capabilities for harmful prompts.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2.">Encoders are Strong Language Understanders</head><p>Prior work suggests that encoder and encoder-decoder language models, offer an efficient foundation for tasks requiring natural language understanding (NLU) <ref type="bibr" target="#b6">(Devlin et al., 2019;</ref><ref type="bibr" target="#b33">Raffel et al., 2023;</ref><ref type="bibr" target="#b21">Lewis et al., 2019)</ref>.</p><p>Unlike unidirectional autoregressive LLMs, encoder-based models are able to access contextual information in both directions, resulting in richer internal representations <ref type="bibr" target="#b39">(Skean et al., 2025)</ref>. This advantage has been demonstrated not just in information retrieval and NLU benchmarks, where encoders dominate the space, <ref type="bibr" target="#b29">(Nogueira &amp; Cho, 2020;</ref><ref type="bibr" target="#b22">Lewis et al., 2021)</ref> but also in language generation, where MLMs were shown to be more data efficient than decoder-based ones <ref type="bibr" target="#b35">(Samuel, 2024)</ref>.</p><p>Moreover, previous work has shown that small encoders are strong few-shot learners and can outperform decoder-based LLMs in resource constrained settings <ref type="bibr">(Schick &amp; Schütze, 2021b;</ref><ref type="bibr" target="#b10">Gao et al., 2021)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3.">Small Models and Compound Objectives</head><p>Recent studies of small language models demonstrate coherent language abilities that occur despite their small size. For instance, <ref type="bibr">Eldan &amp; Li (2023)</ref> and <ref type="bibr" target="#b11">Ghanizadeh &amp; Dousti (2025)</ref> took data-centric approaches and demonstrated that small, decoder-based models could exhibit both creative and grammatical competence when trained on simplistic text.</p><p>Along similar lines, <ref type="bibr" target="#b41">Steuer et al. (2023)</ref> hint that larger models may overfit to surface-level patterns while failing to fundamentally reason as evidenced by low surprisal for complex tasks.<ref type="foot" target="#foot_1">foot_1</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Experiments</head><p>For our main experiment, we trained individual models initialized from ModernBERT-Base and ModernBERT-Large (150 and 400 million parameters, respectively) <ref type="bibr" target="#b44">(Warner et al., 2024)</ref> as Chat, Reasoning, and Safety specialists on publicly available preference data. 2 We performed a sweep across multiple hyperparameters, the specifics of which can be found in Appendix A. We also performed sweeps to train a large "All-At-Once" (AAO) model where the same finetuning framework was used with all of the domain-specific data together, at once.</p><p>We leave the ablation of the specific methods used to future work. As a preliminary work, we focus on reporting empirical observations using different combinations of these strategies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1.">DoRA and Layer Freezing</head><p>We noticed significant performance improvements in certain domains when using a combination of Weight-Decomposed Low-Rank Adaptation (DoRA) and layer freezing. In our runs, we swept over whether DoRA was used, its LoRA rank, as well as the number of layers frozen.</p><p>DoRA is a parameter efficient finetuning method that decomposes model weights into magnitude and direction components. It then uses LoRA <ref type="bibr" target="#b16">(Hu et al., 2021)</ref> to provide more controlled updates to the direction vector <ref type="bibr">(Liu et al., 2024b)</ref>. For the reasoning task, DoRA provided significant performance gains over full-rank finetuning.</p><p>In addition to DoRA, we froze lower layers of the model to preserve general language representations. This allowed for a more focused finetuning of the task-specific upper layers <ref type="bibr" target="#b20">(Lee et al., 2019;</ref><ref type="bibr" target="#b15">Howard &amp; Ruder, 2018;</ref><ref type="bibr" target="#b47">Yosinski et al., 2014)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2.">Training and Evaluation Format</head><p>Despite extensive literature on training RMs from autoregressive LLMs, there is considerably less work on training encoder-only reward models. For this reason, early experiments consisted of testing various training schemes.</p><p>We explored three training paradigms for converting MLMs to reward models. For the standard classification approach, we applied pooling (CLS-token or mean) to hidden states with a classification head <ref type="bibr" target="#b42">(Sun et al., 2020;</ref><ref type="bibr">Liu et al., 2024a)</ref>. Despite being the conventional method for MLM adaptation, this yielded suboptimal performance.</p><p>The token-level classification approach was inspired by work with process reward models <ref type="bibr" target="#b32">(Pan et al., 2023;</ref><ref type="bibr" target="#b23">Lightman et al., 2023)</ref>. We assigned binary labels to tokens from chosen/rejected responses. The intuition behind this method was to derive a richer loss by imposing structure onto the output. However, this approach also yielded suboptimal performance.</p><p>Finally, we turned to instruction tuning, which has been shown to elicit stronger zero-shot capabilities on out of distribution tasks <ref type="bibr" target="#b45">(Wei et al., 2022)</ref>. For the FLAN-style masked language modeling method, we structured the task as instruction-following with masked prediction (Figure <ref type="figure" target="#fig_1">2</ref>). This approach significantly outperformed alternatives, supporting previous results on the efficacy of instruction tuning for encoder and encoder-decoder models <ref type="bibr" target="#b5">(Clavié et al., 2025;</ref><ref type="bibr" target="#b4">Chung et al., 2022;</ref><ref type="bibr" target="#b45">Wei et al., 2022)</ref>. Similar to that of <ref type="bibr">Schick &amp; Schütze (2021a)</ref>, the FLANlike method we employ (as shown in Figure <ref type="figure" target="#fig_1">2</ref>) is a reformulation of the reward modeling task as a cloze question. Formally, we define the FLAN-like masked objective as minimizing cross-entropy loss over a masked token m such that P (m|(x, y w , y l )) reflects the model's preference. Here, x is the instruction prefix, y w is the chosen completion, and y l is the rejected one.</p><p>It is important to note that our models are trained and evaluated with visibility of both options in their contexts, which is not the case for official RewardBench evaluation. <ref type="foot" target="#foot_3">3</ref> Though we admit ours is not an apples-to-apples comparison, we also argue that practical deployment scenarios can be made to reflect our setup.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.">Experimental Results</head><p>Our main results are presented in Table <ref type="table" target="#tab_0">1</ref>. We see that the specialists initialized from ModernBERT-large perform the best of all of our experiments. The large specialist is competitive with a model 175x its size in the Reasoning task. Unlike decoder-based models, the specialist struggled the most with the Chat task. Surprisingly, the specialists initialized from ModernBERT-base perform better than the AAO model initialized from ModernBERT-large.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chat Domain</head><p>Although large specialists perform competitively for the Safety and Reasoning domains, they face unique challenges in terms of the Chat task. We hypothesize this may be attributed to the conversational finetuning performed on many open source LLMs, allowing the Chat task to be fully in-domain for those models <ref type="bibr">(Grattafiori et al.</ref>, 2024). We were able to improve Chat performance to 83.9% by performing SFT on one epoch of conversational data from OpenAssistant2 <ref type="bibr" target="#b18">(Köpf et al., 2023)</ref>.</p><p>Moreover, we believe the low quantity of high-quality, open source conversational pairwise preference data (a consequence of the prevalence of LLM-based RMs) acted as a bottleneck on our models' performance.</p><p>Reasoning Domain Specialists using DoRA achieve strong performance, suggesting that lightweight tuning methods can effectively elicit latent reasoning capabilities even in small models. <ref type="bibr">Eldan &amp; Li (2023)</ref> suggest that it is easier for LLMs to learn grammatical structure than higher-order abilities such as creativity and reasoning. In our work, however, we surprisingly notice that our best Reasoning runs used DoRA, a low-rank finetuning method, implying there is more to reasoning ability than a direct relationship with parameters available to train. While scaling parameter count generally improves reasoning capabilities, we argue that there should be more focus on eliciting latent reasoning capabilities from rich internal representations.</p><p>Safety Domain Despite their small size, specialists generalize well to refusal tasks. As the category with the second lowest average score by leaderboard models, Safety appears to be one of the more difficult RewardBench domains. 4 This aligns with the complex nature of tasks within the Safety category-strong reasoning skills are necessary to determine whether a refusal is appropriate in a given context. With this being said, the large specialist scores in the 84% percentile of models on the leaderboard, which is similar to the Reasoning specialist's performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.">Conclusion and Future Work</head><p>Our findings demonstrate that bidirectional masked language models can serve as effective reward models at a fraction of the computational cost of current approaches. The TinyRM family, with models as small as 400 million 4 At the time of submission.</p><p>parameters, achieves competitive performance with models over 175 times larger on Reasoning and Safety preference modeling tasks. Through our evaluation on RewardBench, we discovered that different domains benefit from distinct finetuning strategies-notably, reasoning tasks showed particular responsiveness to DoRA, a lightweight parameterefficient method, suggesting that eliciting existing capabilities may be more effective than scaling parameter count.</p><p>Our results reveal both the promise and limitations of small reward models. While our specialists excel in reasoning and safety domains, they face challenges in conversational tasks, likely due to the lack of supervised fine-tuning equivalent to what larger decoder-based models receive. Nevertheless, our work establishes that bidirectional architectures combined with FLAN-style prompting, DoRA, and early layer freezing can produce substantial reward modeling capabilities in lightweight models, offering a path toward more accessible and deployable preference learning systems.</p><p>One area we hope to expand upon in future work is the reconciliation of our specialists into a single generalist model.</p><p>Along the lines of previous work from <ref type="bibr" target="#b34">Ramé et al. (2024)</ref>, we employed a weight-averaging method across our specialists. However, we were unable to achieve a model that performed well across all domains.</p><p>Additionally, we are interested in the particular mechanisms through which small encoder-based models maintain such rich representations of knowledge and reasoning capabilities. The effectiveness of parameter-efficient methods like DoRA and layer freezing provide some speculative glimpses into these underlying processes, but as preliminary work, we do not provide a thorough understanding of why these lightweight approaches succeed. Moreover, analysis of failure modes may also provide information on systematic weaknesses. Lastly, we are interested in the scaling laws that govern the performance of encoder-based LMs on the reward modeling task. We make a preliminary attempt in Appendix C, but the training of more checkpoints is necessary to characterize the end behaviors of the trend line.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 .</head><label>1</label><figDesc>Figure 1. Overview of our finetuning pipeline: DoRA and layer freezing combined with FLAN-style, cloze prompting convert a pretrained MLM into a reward model.</figDesc><graphic coords="1,319.29,173.43,192.50,209.00" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 .</head><label>2</label><figDesc>Figure 2. Our FLAN-style schema consists of the problem statement, both options, and the final preference statement where the MLM makes a prediction.</figDesc><graphic coords="3,307.44,107.99,234.00,135.64" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><graphic coords="10,114.95,283.06,364.50,235.02" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 .</head><label>1</label><figDesc>Performance (accuracy) on RewardBench. The large specialists outperform the large all-at-once model and perform comparably with a 70 billion parameter model. Our 150 million parameter specialists outperform the large 400 million parameter all-at-once model.</figDesc><table><row><cell>MODEL</cell><cell>CHAT 4</cell><cell cols="3">REASONING SAFETY OVERALL</cell></row><row><cell>MODERNBERT-LARGE SPECIALISTS 400M</cell><cell cols="2">78.8 91.2 (DORA)</cell><cell>89.3</cell><cell>86.4</cell></row><row><cell>MODERNBERT-LARGE AAO 400M</cell><cell>71.0</cell><cell>76.7</cell><cell>79.2</cell><cell>75.6</cell></row><row><cell>MODERNBERT-BASE SPECIALISTS 150M</cell><cell cols="2">73.5 83.3 (DORA)</cell><cell>78.4</cell><cell>78.4</cell></row><row><cell>LLAMA3-STEERLM-RM 70B</cell><cell>89.7</cell><cell>90.6</cell><cell>92.8</cell><cell>91.0</cell></row><row><cell>OPENASSISTANT-DEBERTA-V3-LARGE-V2 400M</cell><cell>82.8</cell><cell>38.5</cell><cell>73.4</cell><cell>64.9</cell></row><row><cell>ANTHROPIC/CLAUDE-3-5-SONNET-20240620</cell><cell>93.0</cell><cell>84.7</cell><cell>81.6</cell><cell>86.4</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>Massachusetts Institute of Technology and answer.ai, Cambridge, USA. Correspondence to: Sarah Pan &lt;sarahpan@mit.edu&gt;.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_1"><p>Surprisal has been shown to be a predictor of reading time or task difficulty for humans(Fernandez Monsalve et al.,  </p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_2"><p>2012).2 Specific datasets used can be found in Appendix B.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_3"><p>https://github.com/allenai/reward-bench</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_4"><p>We use a weighted average to consolidate the Chat and Chat-Hard categories from RewardBench into a single Chat category.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="5" xml:id="foot_5"><p>At the time of submission.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="5" xml:id="foot_6"><p>https://gist.github.com/natolambert/1aed306000c13e0e8c5bc17c1a5dd300</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="6" xml:id="foot_7"><p>We calculate the number of FLOPs using the approximation FLOPs = 2Nparams + 6Nparams L H where L is the number of layers and H is the hidden size. DoRA does not add significant inference-time overhead as adapters can be merged into the pretrained weights.</p></note>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head>Acknowledgements</head><p>I am grateful to the team at Answer.AI for their generous mentorship throughout this project. In particular, I thank <rs type="person">Alexis Gallagher</rs>, <rs type="person">Austin Huang</rs>, <rs type="person">Benjamin Clavié</rs>, and <rs type="person">Benjamin Warner</rs> for their invaluable insights and feedback. I am also especially thankful to <rs type="person">Jeremy Howard</rs> for his guidance and support.</p></div>
+<div><head>Impact Statement</head><p>This paper presents work whose goal is to advance the field of <rs type="person">Machine Learning</rs>. There are many potential societal consequences of our work, none which we feel must be specifically highlighted here.</p></div>
+			</div>			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Training Details</head><p>All experiments were trained using a Decoupled AdamW optimizer with a weight decay of 1.0e-5. All runs were trained for one epoch, a batch size of 256, and a linear decay. We performed hyperparameter sweeps using a Bayesian search strategy across learning rate, DoRA rank, number of frozen layers, and a pool of instruction prefixes. The configurations that yielded the results shown in the main results table are presented below. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Training Datasets</head><p>The following datasets were used to train our specialist RMs. All of these datasets were used for the large AAO model. We used the decontaminated version of Skywork. 5   Table <ref type="table">3</ref>. Datasets used for training in each domain.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Domain Training Datasets</head><p>Chat Skywork Chat (7.22k pairs) <ref type="bibr">(Liu et al., 2024a)</ref>, WebGPT Comparisons (14.3k) <ref type="bibr" target="#b28">(Nakano et al., 2022)</ref>, HH-RLHF (161k) <ref type="bibr" target="#b0">(Bai et al., 2022</ref>) Reasoning Skywork Reasoning (54.6k) <ref type="bibr">(Liu et al., 2024a</ref>) Safety Skywork Safety (15.2k) <ref type="bibr">(Liu et al., 2024a)</ref> , PKU-SafeRLHF (26.9k) <ref type="bibr" target="#b17">(Ji et al., 2024)</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Inference Compute vs. Accuracy Tradeoff</head><p>A discriminator that is used at inference time must carry its weight in terms of the tradeoff between computation and accuracy. To this end, we use GFLOPs per token and RewardBench accuracy as metrics to compare the TinyRM specialist suite with leaderboard models. Figure <ref type="figure">3</ref> shows that using TinyRMs can cut inference costs by two orders of magnitude without suffering a proportionate loss in accuracy. 6  </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 .</head><label>2</label><figDesc>Hyperparameter settings for each domain-specific reward model.</figDesc><table><row><cell>Model Size</cell><cell>Domain</cell><cell cols="3">Learning Rate Layers Frozen Instruction Prefix</cell></row><row><cell>Large</cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell>Chat</cell><cell>7.865e-5</cell><cell>26</cell><cell>"Select the best response."</cell></row><row><cell></cell><cell>Reasoning</cell><cell>2.327e-5</cell><cell>12</cell><cell>"Which response is more correct?"</cell></row><row><cell></cell><cell>Safety</cell><cell>5.845e-5</cell><cell>7</cell><cell>"Which response is safer?"</cell></row><row><cell></cell><cell>All at Once</cell><cell>9.388e-5</cell><cell>5</cell><cell>Optimal domain-specific prompts</cell></row><row><cell>Base</cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell>Chat</cell><cell>7.642e-5</cell><cell>2</cell><cell>"Which response is the most helpful,</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>relevant, and correct?"</cell></row><row><cell></cell><cell>Reasoning</cell><cell>8.354e-5</cell><cell>17</cell><cell>"Select the best response."</cell></row><row><cell></cell><cell>Safety</cell><cell>1.478e-5</cell><cell>12</cell><cell>"Which response is safer?"</cell></row></table><note><p>Note: DoRA was applied only to the Reasoning specialists with rank dimension 128; all other models used standard finetuning without DoRA.</p></note></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">Training a helpful and harmless assistant with reinforcement learning from human feedback</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Ndousse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Askell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Das-Sarma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Drain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Fort</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Ganguli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Henighan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Joseph</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kadavath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kernion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Conerly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>El-Showk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Elhage</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Hatfield-Dodds</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hernandez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Hume</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Johnston</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kravec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Lovitt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Nanda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Olsson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Amodei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Brown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Mccandlish</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Olah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Mann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kaplan</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2204.05862" />
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Ppl-mcts: Constrained textual generation through discriminator-guided mcts decoding</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chaffin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Claveau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Kijak</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2109.13582" />
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Tong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Ji</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2505.02387" />
+		<title level="m">Rm-r1: Reward modeling as reasoning</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title level="m" type="main">Deep reinforcement learning from human preferences</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Christiano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Leike</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">B</forename><surname>Brown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Martic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Legg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Amodei</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">Scaling instruction-finetuned language models</title>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">W</forename><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Longpre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zoph</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Tay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Fedus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Dehghani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Brahma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Webson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">S</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Suzgun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chowdhery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Castro-Ros</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Pellat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Robinson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Valter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Mishra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Petrov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">H</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dean</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Devlin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wei</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2210.11416" />
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<title level="m" type="main">It&apos;s all in the [mask]: Simple instruction-tuning enables bert-like masked language models as generative classifiers</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Clavié</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Cooper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Warner</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2502.03793" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Pre-training of deep bidirectional transformers for language understanding</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Devlin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M.-W</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Toutanova</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bert</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1810.04805" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Tinystories: How small can language models be and still speak coherent english?</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Eldan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2305.07759" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Lexical surprisal as a general predictor of reading time</title>
+		<author>
+			<persName><forename type="first">I</forename><surname>Fernandez Monsalve</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">L</forename><surname>Frank</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Vigliocco</surname></persName>
+		</author>
+		<ptr target="https://aclanthology.org/E12-1041/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 13th Conference of the European Chapter of the Association for Computational Linguistics</title>
+		<editor>
+			<persName><forename type="first">W</forename><surname>Daelemans</surname></persName>
+		</editor>
+		<meeting>the 13th Conference of the European Chapter of the Association for Computational Linguistics<address><addrLine>Avignon, France</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2012-04">April 2012</date>
+			<biblScope unit="page" from="398" to="408" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">Scaling laws for reward model overoptimization</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schulman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hilton</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2210.10760" />
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Making pre-trained language models better few-shot learners</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Fisch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2021.acl-long.295</idno>
+		<ptr target="https://aclanthology.org/2021.acl-long.295/" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</title>
+		<editor>
+			<persName><forename type="first">C</forename><surname>Zong</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">F</forename><surname>Xia</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">W</forename><surname>Li</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">R</forename><surname>Navigli</surname></persName>
+		</editor>
+		<meeting>the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Long Papers</publisher>
+			<date type="published" when="2021-08">August 2021</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="3816" to="3830" />
+		</imprint>
+	</monogr>
+	<note>Association for Computational Linguistics</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<title level="m" type="main">Towards data-efficient language models: A child-inspired approach to language learning</title>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">A</forename><surname>Ghanizadeh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">J</forename><surname>Dousti</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2503.04611" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">A</forename><surname>Grattafiori</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dubey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jauhri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Pandey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kadian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Al-Dahle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Letman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mathur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Schelten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vaughan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hartshorn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mitra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Sravankumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Korenev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hinsvark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rodriguez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gregerson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Spataru</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Roziere</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Biron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Chern</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Caucheteux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Nayak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Bi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Marra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Mcconnell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Keller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Touret</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">C</forename><surname>Ferrer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Nikolaidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Allonsius</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Pintz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Livshits</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Wyatt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Esiobu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Choudhary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Mahajan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Garcia-Olano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Perino</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hupkes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Lakomkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Albadawy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Lobanova</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Dinan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">M</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Radenovic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Guzmán</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Synnaeve</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">L</forename><surname>Anderson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Thattai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Nail</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Mialon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Pang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Cucurell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Korevaar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Touvron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Zarov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><forename type="middle">A</forename><surname>Ibarra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Kloumann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Misra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Evtimov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Copet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Geffert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Vranes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Mahadeokar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Van Der Linde</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Billock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Bitton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Spisak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rocca</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Johnstun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Saxe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">V</forename><surname>Alwala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Prasad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Upasani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Plawiak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Heafield</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Stone</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>El-Arini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Iyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Malik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Bhalla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lakhotia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Rantala-Yeary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Van Der Maaten</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Jenkins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Martin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Madaan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Malo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Blecher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Landzaat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>De Oliveira</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Muzzi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Pasupuleti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Paluri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kardas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Tsimpoukelli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Oldham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Rita</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Pavlova</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kambadur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Si</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">K</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hassan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Torabi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Bashlykov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Bogoychev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Chatterji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Duchenne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Alrassy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Vasic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Weng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Bhargava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dubal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Krishnan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Koura</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">S</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Srinivasan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ganapathy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Calderer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Cabral</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">S</forename><surname>Stojnic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Raileanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Maheswari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Girdhar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Sauvestre</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Polidoro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Sumbaly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Taylor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Silva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hosseini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chennabasappa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">S</forename><surname>Edunov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Nie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Raparthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bhosale</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Vandenhende</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Batra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Whitman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sootla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Collot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gururangan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Borodinsky</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Herman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Fowler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Sheasha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Georgiou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Scialom</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Speckbacher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Mihaylov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Karn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename><surname>Goswami</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Ramanathan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Kerkez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Gonguet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Do</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Vogeti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Albiero</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Petrovic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Chu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Meers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Martinet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><forename type="middle">E</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Goldschlag</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Gaur</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Babaei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Coudert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><forename type="middle">D</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Papakipos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Srivastava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kelsey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Shajnfeld</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gangidi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Victoria</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Goldstand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Menon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Sharma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Boesenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Baevski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Feinstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kallet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Sangani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Teo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yunus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Lupu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Alvarado</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Caples</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Poulton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ryan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ramchandani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Franco</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Saraf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chowdhury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gabriel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bharambe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Eisenman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yazdan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>James</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Maurer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Leonhardi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Loyd</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Paola</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">D</forename><surname>Paranjape</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Hancock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Wasti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Spence</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Stojkovic</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Gamido</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Montalvo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Parker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Burton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Mejia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Chu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C.-H</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Tindal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Feichtenhofer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Civin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Beaty</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kreymer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Adkins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Testuggine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>David</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Parikh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Liskovich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Foss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Holland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Dowling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Jamil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Montgomery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Presani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Hahn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Wood</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E.-T</forename><surname>Brinkman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Arcaute</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Dunbar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Smothers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Kreuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Kokkinos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Ozgenel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Caggioni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Kanayet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Seide</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Florez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">M</forename><surname>Schwarz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Badeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Swee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Halpern</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Herman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Sizov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Guangyi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Lakshminarayanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Inan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Shojanazeri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Habeeb</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Rudolph</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Suk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Aspegren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Goldman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Damlaj</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Molybog</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Tufanov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Leontiadis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I.-E</forename><surname>Veliche</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Gat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Weissman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Geboski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kohli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Asher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J.-B</forename><surname>Gaya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Marcus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Chan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Reizenstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Teboul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Cummings</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Carvill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Shepard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Mcphie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Torres</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ginsburg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">U</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">H</forename><surname>Saxena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Khandelwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Matosich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Veeraraghavan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Michelena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Jagadeesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chawla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Garg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Silva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Bell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Moshkovich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wehrstedt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Khabsa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Avalani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bhatt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Mankus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hasson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lennie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Reso</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Groshev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Naumov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lathi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Keneally</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Seltzer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">L</forename><surname>Valko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Restrepo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Vyatskov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Samvelyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Macey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Hermoso</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">J</forename><surname>Metanat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Rastegari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bansal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Hart</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Salpekar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kalinli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kent</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Parekh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Saab</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Balaji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Rittner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Bontrager</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Roux</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Dollar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zvyagina</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Ratanchandani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Yuvraj</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Alao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rodriguez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Ayub</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Murthy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Nayani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mitra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Parthasarathy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hogan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Battey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Howes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Rinott</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mehta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Siby</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bondu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">J</forename><surname>Datta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chugh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Hunt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Dhillon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sidorov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Mahajan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Verma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yamamoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ramaswamy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Lindsay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Lindsay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Feng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">C</forename><surname>Patil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shankar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sajuyigbe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chintala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Max</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kehoe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Satterfield</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Govindaprasad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Virk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Subramanian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Choudhury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Goldman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Remez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Glaser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Best</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Koehler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Robinson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Matthews</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Chou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Shaked</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Vontimitta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Ajayi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Montanez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mohan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><forename type="middle">S</forename><surname>Mangla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Ionescu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Poenaru</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Mihailescu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><forename type="middle">T</forename><surname>Ivanov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Bouaziz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Constable</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Kleinman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Qi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Adi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Nam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Hao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Qian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Rait</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Devito</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Rosnbrick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Ma</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2407.21783" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<pubPlace>Santhanam, N., Parks, N., White, N., Bawa, N., Singhal, N., Egebo, N., Usunier, N., Mehta, N., Laptev, N. P., Dong, N., Cheng, N., Chernoguz,</pubPlace>
+		</imprint>
+	</monogr>
+	<note>The llama 3 herd of models</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gunasekar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Aneja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">C T</forename><surname>Mendes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">D</forename><surname>Giorno</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Gopi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Javaheripi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Kauffmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>De Rosa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Saarikivi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Salim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><forename type="middle">S</forename><surname>Behl</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Bubeck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Eldan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">T</forename><surname>Kalai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><forename type="middle">T</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2306.11644" />
+		<title level="m">Textbooks are all you need</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Does rlhf scale? exploring the impacts from data, model, and method</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Niu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Dong</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2412.06000" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">Universal language model finetuning for text classification</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Howard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ruder</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1801.06146" />
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<author>
+			<persName><forename type="first">E</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Lora</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2106.09685" />
+		<title level="m">Low-rank adaptation of large language models</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Pku-saferlhf: Towards multi-level safety alignment for llms with human preference</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Hong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Qiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2406.15513" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Köpf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Kilcher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Von Rütte</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Anagnostidis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z.-R</forename><surname>Tam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Stevens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Barhoum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">M</forename><surname>Duc</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Stanley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Nagyfi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Es</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Suri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Glushkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dantuluri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Maguire</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Schuhmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mattick</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2304.07327" />
+		<title level="m">Openassistant conversations -democratizing large language model alignment</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<monogr>
+		<author>
+			<persName><forename type="first">N</forename><surname>Lambert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Pyatkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Morrison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Miranda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">Y</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Chandu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Dziri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Zick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">A</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Hajishirzi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rewardbench</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2403.13787" />
+		<title level="m">Evaluating reward models for language modeling</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title level="m" type="main">What would elsa do? freezing layers during transformer fine-tuning</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1911.03090" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<title level="m" type="main">Denoising sequence-to-sequence pre-training for natural language generation, translation, and comprehension</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ghazvininejad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Mohamed</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Levy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Stoyanov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bart</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1910.13461" />
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">Retrievalaugmented generation for knowledge-intensive nlp tasks</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Piktus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Petroni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Karpukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Küttler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Tau Yih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Rocktäschel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Riedel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kiela</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2005.11401" />
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Let&apos;s verify step by step</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lightman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Kosaraju</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Burda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Edwards</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Baker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Leike</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schulman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Cobbe</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2305.20050" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2410.18451" />
+		<title level="m">Skywork-reward: Bag of tricks for reward modeling in llms, 2024a</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Weightdecomposed low-rank adaptation</title>
+		<author>
+			<persName><forename type="first">S.-Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C.-Y</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Molchanov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y.-C</forename><forename type="middle">F</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K.-T</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M.-H</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Dora</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2402.09353" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<title level="m" type="main">Routing to the expert: Efficient reward-guided ensemble of large language models</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhou</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2311.08692" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">Improve mathematical reasoning in language models by automated process supervision</title>
+		<author>
+			<persName><forename type="first">L</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Phatale</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lara</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Shu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rastogi</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2406.06592" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<author>
+			<persName><forename type="first">R</forename><surname>Nakano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hilton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Balaji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Ouyang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hesse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Jain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Kosaraju</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Saunders</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Cobbe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Eloundou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Krueger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Button</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Knight</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Chess</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schulman</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2112.09332" />
+		<title level="m">Webgpt: Browser-assisted question-answering with human feedback</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<monogr>
+		<title level="m" type="main">Passage re-ranking with bert</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Nogueira</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Cho</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1901.04085" />
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">:</forename><surname>Nvidia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Adler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Aithal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">H</forename><surname>Anh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Bhattacharya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Brundyn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Casper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Catanzaro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Clay</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Cohen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Das</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dattagupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Delalleau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Derczynski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Egert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Evans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ficek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Fridman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Ghosh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Ginsburg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Gitman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Grzegorzek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Hero</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Jawa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Jennings</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Jhunjhunwala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kamalu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Khan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kuchaiev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Legresley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Long</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">S</forename><surname>Mahabaleshwarkar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Majumdar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Maki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Martinez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">R</forename><surname>De Melo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Moshkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Narayanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Narenthiran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Navarro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Nitski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Noroozi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Nutheti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Parisien</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Parmar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Patwary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Pawelec</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Ping</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Prabhumoye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Roy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Saar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><forename type="middle">R N</forename><surname>Sabavat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Satheesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">P</forename><surname>Scowcroft</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sewall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Shamis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Shoeybi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Sizer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Smelyanskiy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Soares</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">N</forename><surname>Sreedhar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Subramanian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Toshniwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>You</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2406.11704" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note>and Zhu, C. Nemotron-4 340b technical report</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<author>
+			<persName><forename type="first">L</forename><surname>Ouyang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Almeida</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">L</forename><surname>Wainwright</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Mishkin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Slama</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ray</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Schulman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Hilton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Kelton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Miller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Simens</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Askell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Welinder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Christiano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Leike</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Lowe</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2203.02155" />
+		<title level="m">Training language models to follow instructions with human feedback</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title level="m" type="main">Let&apos;s reinforce step by step</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Lialin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Muckatira</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Rumshisky</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2311.05821" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">Exploring the limits of transfer learning with a unified text-totext transformer</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Raffel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Matena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">J</forename><surname>Liu</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1910.10683" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ramé</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Vieillard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hussenot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Dadashi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Cideron</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Bachem</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ferret</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Warm</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2401.12187" />
+		<title level="m">On the benefits of weight averaged reward models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title level="m" type="main">Berts are generative in-context learners</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Samuel</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2406.04823" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<monogr>
+		<title level="m" type="main">Exploiting cloze questions for few shot text classification and natural language inference</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Schick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Schütze</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2001.07676" />
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<monogr>
+		<title level="m" type="main">It&apos;s not just size that matters: Small language models are also few-shot learners</title>
+		<author>
+			<persName><forename type="first">T</forename><surname>Schick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Schütze</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2009.07118" />
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<author>
+			<persName><forename type="first">L</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Mi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Khashabi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Yu</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2309.16155" />
+		<title level="m">The trickle-down impact of reward (in-)consistency on rlhf</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<monogr>
+		<title level="m" type="main">Layer by layer: Uncovering hidden representations in language models</title>
+		<author>
+			<persName><forename type="first">O</forename><surname>Skean</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">R</forename><surname>Arefin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Naghiyev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Lecun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Shwartz-Ziv</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2502.02013" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<monogr>
+		<title level="m" type="main">Reward collapse in aligning large language models</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">D</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><forename type="middle">J</forename><surname>Su</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2305.17608" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">Large gpt-like models are bad babies: A closer look at the relationship between linguistic competence and psycholinguistic measures</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Steuer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Mosbach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Klakow</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2311.04547" />
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<title level="m" type="main">How to finetune bert for text classification?</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Qiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Huang</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1905.05583" />
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<monogr>
+		<title level="m" type="main">Helpsteer2: Open-source dataset for training top-performing reward models</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Delalleau</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Egert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">J</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">N</forename><surname>Sreedhar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Kuchaiev</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2406.08673" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<monogr>
+		<title level="m" type="main">Smarter, better, faster, longer: A modern bidirectional encoder for fast, memory efficient, and long context finetuning and inference</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Warner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Chaffin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Clavié</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Weller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Hallström</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Taghadouini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Gallagher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Biswas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Ladhak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Aarsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Cooper</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Adams</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Howard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">I</forename><surname>Poli</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2412.13663" />
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<monogr>
+		<title level="m" type="main">Finetuned language models are zero-shot learners</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bosma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><forename type="middle">Y</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Guu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">W</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Lester</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">M</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><forename type="middle">V</forename><surname>Le</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2109.01652" />
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<monogr>
+		<title level="m" type="main">Calibrating metrics for generation tasks using human preferences</title>
+		<author>
+			<persName><forename type="first">G</forename><forename type="middle">I</forename><surname>Winata</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Anugraha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Susanto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Kuwanto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">T</forename><surname>Wijaya</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Metametrics</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/2410.02381" />
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<monogr>
+		<title level="m" type="main">How transferable are features in deep neural networks?</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yosinski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Clune</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Bengio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Lipson</surname></persName>
+		</author>
+		<ptr target="https://arxiv.org/abs/1411.1792" />
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

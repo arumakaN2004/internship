@@ -1,0 +1,1719 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">π 2 -Flow: Analyzing and Improving π-Flow</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-12-09">9 Dec 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Yong-Hyun</forename><surname>Park</surname></persName>
+							<email>park19@engineering.upenn.edu</email>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Pennsylvania</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Guande</forename><surname>He</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Pennsylvania</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Jiatao</forename><surname>Gu</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Pennsylvania</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Xun</forename><surname>Huang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">University of Pennsylvania</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">π 2 -Flow: Analyzing and Improving π-Flow</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-12-09">9 Dec 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">A4171E24EFA6317AC7F799014837EA3E</idno>
+					<idno type="arXiv">arXiv:2612.15428v1[cs.CV]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:59+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Few-step distillation of diffusion models is widely performed with distribution matching distillation (DMD), which achieves high visual quality at the cost of sample diversity. Recently, π-Flow has emerged as a promising alternative that preserves diversity by training a velocity policy to imitate the teacher along student-generated trajectories, yet it still lags behind DMD in visual quality, especially at 2 NFE. In this work, we show that this gap stems from state-dependent teacher reliability: while π-Flow queries the teacher at student-generated states, a diffusion teacher is reliable only near its own trajectories, and errors accumulated over a long jump carry queries into regions where teacher supervision breaks down. Building on this analysis, we introduce π 2 -Flow, a progressive π-Flow distillation framework that keeps supervision within reliable regions. To learn a strong 4-NFE model, π 2 -Flow trains the student with on-policy π-Flow under a jump-length curriculum that gradually expands queries from short to long jumps. To avoid querying the teacher after long jumps at fewer steps, we further distill this 4-NFE model into a 1-2 NFE student by imitating the frozen 4-NFE policy along a small, fixed set of its trajectories. Across Qwen-Image and Wan2.1 (1.3B and 14B), π 2 -Flow outperforms prior π-Flow-based methods and closes the quality gap with DMD at 4 and 2 NFE (1 NFE on Qwen-Image), while preserving higher overall sample diversity.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.">Introduction</head><p>Diffusion models generate high-quality images and videos, but their iterative sampling process makes inference expensive <ref type="bibr" target="#b2">[3,</ref><ref type="bibr" target="#b14">15,</ref><ref type="bibr" target="#b16">17,</ref><ref type="bibr" target="#b23">24,</ref><ref type="bibr">35,</ref><ref type="bibr" target="#b37">39]</ref>. Distillation reduces this cost by training a student to generate samples in only a few steps <ref type="bibr" target="#b30">[31]</ref>. The challenge is to retain both the visual quality and the sample diversity of the original model as the number of function evaluations (NFE) decreases.</p><p>Existing distillation methods approach this challenge in two broad ways. Distribution matching distillation (DMD) optimizes the student's output distribution directly without requiring individual samples to follow the teacher's trajectories <ref type="bibr" target="#b39">[41,</ref><ref type="bibr" target="#b40">42,</ref><ref type="bibr" target="#b47">49]</ref>. While widely effective at scale <ref type="bibr" target="#b13">[14,</ref><ref type="bibr" target="#b18">19,</ref><ref type="bibr" target="#b39">41,</ref><ref type="bibr" target="#b41">43,</ref><ref type="bibr" target="#b45">47,</ref><ref type="bibr" target="#b48">50]</ref>, its mode-seeking objective often reduces sample diversity <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b8">9,</ref><ref type="bibr" target="#b43">45]</ref>. Flow-map distillation instead trains a student to reproduce the teacher's denoising trajectories in a few steps, naturally preserving sample diversity <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b29">30,</ref><ref type="bibr" target="#b33">34]</ref>. Standard flow-map objectives <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b26">27,</ref><ref type="bibr" target="#b29">30]</ref>, however, rely on Jacobian-vector products (JVPs), which become costly and unstable on large image and video backbones <ref type="bibr" target="#b31">[32,</ref><ref type="bibr" target="#b42">44,</ref><ref type="bibr" target="#b45">47]</ref>. Recently, π-Flow made flow-map training scalable by parameterizing the flow map through a velocity policy trained without JVPs <ref type="bibr" target="#b5">[6]</ref>, enabling practical few-step distillation across large image and video models <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b42">44]</ref>.</p><p>Despite this progress, π-Flow still lags behind DMDbased methods in generation quality, and this gap widens at 2 NFE (Tables <ref type="table">1</ref> and <ref type="table" target="#tab_0">2</ref>). Reducing the budget to two steps requires each step to take a long jump along the denoising trajectory, where π-Flow falls well short of its 4-NFE quality (Section 5.3). This raises a central question: why does π-Flow struggle to learn long jumps?</p><p>In this paper, we trace this failure to the on-policy distillation of π-Flow. To learn a jump along the denoising trajectory, a π-Flow student first rolls out its own prediction to reach an intermediate state, and then queries the teacher at that student-generated state for velocity supervision (Figure <ref type="figure" target="#fig_0">1a</ref>). This on-policy training assumes that the teacher can provide valid supervision at any state the student visits, as in standard imitation learning (DAgger) <ref type="bibr" target="#b10">[11,</ref><ref type="bibr" target="#b28">29]</ref>. A diffusion teacher, however, is reliable only near its own trajectories and becomes unreliable when queried out of distribution (OOD). Because the student's prediction error accumulates over the jump, a short jump stays close to the teacher's trajectories, whereas a long jump carries the student state into OOD regions where teacher supervision breaks down (Figure <ref type="figure" target="#fig_0">1b</ref>, Section 4.1). We refer to this issue as statedependent teacher reliability.</p><p>Building on this analysis, we propose π 2 -Flow (progressive π-Flow), a two-stage distillation recipe that keeps supervision within reliable regions by first learning a 4-NFE model and then distilling it into a 1-2 NFE student (Figure <ref type="figure" target="#fig_0">1c</ref>). In Stage 1 (4 NFE), π 2 -Flow trains the student with on-policy π-Flow using a jump-length curriculum that gradually expands queries from short to long jumps, so that student queries stay in distribution throughout training. In Stage 2 (1-2 NFE), rather than learning long jumps directly from the velocity teacher, the student imitates the trajectories of the frozen 4-NFE model without querying the velocity teacher, in the spirit of progressive self-distillation (PSD) <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b9">10]</ref>. Because optimizing this trajectory distillation over fresh prompt-noise pairs at every step causes the loss to plateau early, we distill a compact, fixed set of 4-NFE trajectories with full-batch updates, which enables steady convergence and substantially improves 1-2 NFE quality.</p><p>We evaluate π 2 -Flow on text-to-image generation with Qwen-Image <ref type="bibr" target="#b37">[39]</ref> and text-to-video generation with Wan2.1-1.3B and 14B <ref type="bibr">[35]</ref>, spanning two distinct π-Flow policy parameterizations <ref type="bibr" target="#b31">[32,</ref><ref type="bibr" target="#b42">44]</ref>. Across tasks, model scales, and step budgets (4 and 2 NFE, and 1 NFE on Qwen-Image), π 2 -Flow outperforms prior π-Flow-based methods on most benchmarks <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b42">44]</ref> and closes the quality gap with DMD-based baselines <ref type="bibr" target="#b13">[14,</ref><ref type="bibr" target="#b39">41,</ref><ref type="bibr" target="#b45">47]</ref>, achieving superior or comparable visual quality while preserving higher sample diversity.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.">Related Work</head><p>Distribution matching distillation Distribution matching distillation (DMD) <ref type="bibr" target="#b39">[41,</ref><ref type="bibr" target="#b40">42,</ref><ref type="bibr" target="#b47">49]</ref> minimizes a reverse-KL divergence between the student and teacher output distributions using the score difference between the frozen teacher and a fake score network trained on student samples. DMD has been widely adopted for few-step image and video generation, including large text-to-image models <ref type="bibr" target="#b39">[41]</ref>, bidirec-tional video models <ref type="bibr" target="#b13">[14,</ref><ref type="bibr" target="#b45">47]</ref>, and autoregressive video models <ref type="bibr" target="#b18">[19,</ref><ref type="bibr" target="#b32">33,</ref><ref type="bibr" target="#b41">43,</ref><ref type="bibr" target="#b48">50]</ref>. Because reverse KL is mode-seeking, however, DMD reduces sample diversity <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b8">9,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b43">45]</ref> and requires maintaining an auxiliary score network alongside the student <ref type="bibr" target="#b1">[2]</ref>.</p><p>Flow maps and consistency distillation Consistency models <ref type="bibr" target="#b26">[27,</ref><ref type="bibr" target="#b27">28,</ref><ref type="bibr" target="#b33">34,</ref><ref type="bibr" target="#b34">36]</ref> and flow-map distillation <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b29">30,</ref><ref type="bibr" target="#b46">48]</ref> train a student to jump along the teacher's probabilityflow ODE trajectories, preserving sample diversity without an auxiliary critic. Flow-map objectives fall into three families <ref type="bibr" target="#b3">[4]</ref>: Eulerian self-distillation (ESD) <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b26">27]</ref>, Lagrangian self-distillation (LSD) <ref type="bibr" target="#b29">[30]</ref>, and progressive selfdistillation (PSD) <ref type="bibr" target="#b9">[10,</ref><ref type="bibr" target="#b30">31]</ref>. Standard ESD and LSD differentiate through the student map using Jacobian-vector products (JVPs), which are expensive on large image and video models. π-Flow <ref type="bibr" target="#b5">[6]</ref> eliminates JVPs in LSD by parameterizing the flow map through a velocity policy trained with on-policy distillation <ref type="bibr" target="#b28">[29]</ref>. Subsequent work simplifies this policy parameterization for large image and video models using either a training-only residual proxy (SMD) <ref type="bibr" target="#b42">[44]</ref> or a discrete-velocity policy (PDD) <ref type="bibr" target="#b31">[32]</ref>. While π-Flow is effective at 4 NFE, it learns long jumps poorly because its onpolicy queries leave the teacher's reliable region. π 2 -Flow addresses this limitation by combining curriculum-guided on-policy π-Flow at 4 NFE with PSD-style trajectory distillation for 1-2 NFE generation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Preliminaries</head><p>Flow matching We use the timestep t ∈ [0, 1] from clean data (t = 0) to pure noise (t = 1) throughout. Flow matching <ref type="bibr" target="#b24">[25,</ref><ref type="bibr" target="#b25">26]</ref> perturbs data x 0 ∼ p data with Gaussian noise x 1 ∼ N (0, I) as x t = (1 -t)x 0 + tx 1 , and trains a velocity network by minimizing E x0,x1,t ∥v ϕ (x t , t) -(x 1 -x 0 )∥ 2  2 .</p><p>Samples are generated by integrating the probability-flow ODE dx t = v ϕ (x t , t) dt from t = 1 to t = 0. Throughout the paper, v ϕ denotes the frozen guided teacher, which uses classifier-free guidance <ref type="bibr" target="#b15">[16]</ref> with optional skip-layer guidance <ref type="bibr" target="#b20">[21]</ref> (for details, see Appendix A.1).</p><p>Flow-map distillation The teacher's flow map transports a state x s from timestep s to a target timestep t &lt; s along the ODE trajectory x τ ,</p><formula xml:id="formula_0">Φ t←s (x s ) = x s - ∫︂ s t v ϕ (x τ , τ ) dτ.</formula><p>Flow-map distillation trains a student map Φ θ t←s to approximate Φ t←s in a few steps. Lagrangian self-distillation (LSD) <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b29">30]</ref> matches the target-time derivative of the student map to the teacher velocity at the transported state,</p><formula xml:id="formula_1">L LSD = E s&gt;t,xs ⃦ ⃦ ⃦∂tΦ θ t←s (x s ) -v ϕ (︁ Φ θ t←s (x s ), t )︁ ⃦ ⃦ ⃦ 2 2</formula><p>, which requires a JVP for ∂ t Φ θ t←s . Progressive selfdistillation (PSD) <ref type="bibr" target="#b3">[4,</ref><ref type="bibr" target="#b9">10]</ref> instead matches a long jump to the composition of two shorter jumps through an intermediate timestep r ∈ (t, s),</p><formula xml:id="formula_2">L PSD = E s,r,t,xs ⃦ ⃦ ⃦Φ θ t←s (x s ) -Φ θ t←r (︁ Φ θ r←s (x s ) )︁ ⃦ ⃦ ⃦ 2 2 ,<label>(1)</label></formula><p>where θ denotes θ with gradients stopped.</p><p>π-Flow π-Flow <ref type="bibr" target="#b5">[6]</ref> parameterizes the student flow map through a velocity policy (Figure <ref type="figure" target="#fig_0">1a</ref>). One evaluation of the student network at a source (x s , s) produces a policy π = f θ (x s , s), which defines the student trajectory</p><formula xml:id="formula_3">Φ θ t←s (x s ) = x s - ∫︂ s t π(x τ , τ ) dτ.</formula><p>Since ∂ t Φ θ t←s (x s ) = π(x t , t), substituting this map into L LSD with a detached rollout xt = Φ θ t←s (x s ) gives the π-Flow loss</p><formula xml:id="formula_4">L π = E s,t,xs ⃦ ⃦ π(x t , t) -v ϕ (︁ Φ θ t←s (x s ), t )︁⃦ ⃦ 2 2 ,<label>(2)</label></formula><p>which requires no JVP. As shown in Figure <ref type="figure" target="#fig_0">1a</ref>, Eq. ( <ref type="formula" target="#formula_4">2</ref>) performs DAgger-style on-policy distillation <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b28">29]</ref>, i.e., the student rolls out its own policy π from x s to visit a state xt , queries the teacher velocity v ϕ (x t , t) at that studentgenerated state, and updates π(x t , t) to imitate the teacher there.</p><p>In practice, recent π-Flow methods parameterize π(x τ , τ ) = π(τ ) to depend only on time τ and not on the intermediate state x τ , so that the rollout Φ θ t←s (x s ) = x s -∫︁ s t π(τ ) dτ can be evaluated in closed form from a single forward pass at (x s , s). We instantiate π 2 -Flow with two such parameterizations. For text-to-image generation, we adopt SMD <ref type="bibr" target="#b42">[44]</ref>, which adds a lightweight residual proxy during on-policy training and discards it at inference to take a single constant velocity per step. For text-to-video generation, we adopt the discrete-velocity (DV) policy of PDD <ref type="bibr" target="#b31">[32]</ref>, which predicts velocities at discretized time steps and interpolates them linearly across each step. For detailed formulations, see Appendix A.2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.">Method</head><p>We first trace the failure of π-Flow on long jumps to state-dependent teacher reliability at student queries (Section 4.1). Guided by this analysis, we then present π 2 -Flow, which learns a 4-NFE model through a jump-length curriculum (Section 4.2) and distills its trajectories into a 1-2 NFE student (Section 4.3).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1.">Analysis: State-Dependent Teacher Reliability</head><p>π-Flow queries the teacher at xt (Eq. ( <ref type="formula" target="#formula_4">2</ref>)), a state produced by the student's own policy. In DAgger-style on-policy distillation, the expert is assumed to provide reliable supervision at any state the student visits, allowing the student to correct its own rollout errors <ref type="bibr" target="#b28">[29]</ref>. A diffusion teacher does not satisfy this assumption, as it is reliable near its own trajectories and can be unreliable far from them. Whether a teacher query provides valid supervision thus depends on where the student queries the teacher. We call this statedependent teacher reliability (Figure <ref type="figure" target="#fig_0">1b</ref>). Jump length makes this dependence severe. Because the student obtains xt by integrating its policy π over [t, s], any discrepancy between π and the teacher velocity v ϕ accumulates over the interval, carrying xt farther from the teacher's trajectories as the jump length |s -t| increases. To test whether the teacher remains reliable at these queries, we examine the videos produced when the guided teacher continues generation from the student's query state xt across increasing jump lengths (Figure <ref type="figure" target="#fig_1">2</ref>; for setup details, see Ap- pendix A.5). Starting from pure noise (s = 1), the student takes a single jump to t, and the guided teacher integrates the remaining interval [0, t] from xt , which we compare against the teacher's reference trajectory. For the initialized student, continuation quality drops sharply as the jump length |s -t| increases (Figure <ref type="figure" target="#fig_1">2</ref>, red), with a short jump causing almost no degradation and a long jump causing severe breakdown (Figure <ref type="figure" target="#fig_1">2</ref>, bottom right). Once a long jump early in training pushes xt this far off the reference trajectory, the teacher cannot recover a clean video from xt , so matching v ϕ (x t , t) there supervises the student with an unreliable target.</p><p>Design principle This analysis yields a clear principle for on-policy distillation: keep the student's queries xt near the teacher's trajectories, where the teacher is reliable. In Stage 1 (4 NFE), we follow this principle directly during on-policy π-Flow by starting from short jumps and gradually expanding to full-segment jumps via a curriculum (Section 4.2). As shown in Figure </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2.">Stage 1: Learning a 4-NFE Policy</head><p>Stage 1 trains a 4-NFE student with on-policy π-Flow by combining a jump-length curriculum (Figure <ref type="figure" target="#fig_2">3a</ref>) with ∆σ action weighting (Figure <ref type="figure" target="#fig_2">3b</ref>) and guided initialization.</p><p>Jump-length curriculum Within each of the four segments, standard π-Flow learns a jump s → t by sampling the jump length |s -t| uniformly up to the full segment length ∆ max , immediately exposing the student to long jumps. Instead, at training step iter of total_iter, our curriculum bounds the maximum jump length by the training progress iter/total_iter:</p><formula xml:id="formula_5">x 1 x 0:75 x 0:5 x 0:25 x 0 (noise) (data) ¼ S 1 = f µ (x 1 ; 1) ¼ S 2 = f µ (x T 0:5 ; 0:5) ¼ T 1 ¼ T 0:75 ¼ T 0:5 ¼ T 0:25 4-NFE teacher (¼ T ) 2-NFE student (¼ S ) k¢¾ (¼ S ¡ ¼ T )k 2 2</formula><formula xml:id="formula_6">|s -t| ∼ U (︂ 0, iter total_iter ∆ max )︂ .</formula><p>Early in training, the student only takes short jumps from s, keeping xt close to the teacher's trajectories. As iter/total_iter approaches 1, the sampling range gradually expands to the full segment, so long jumps are queried only after the policy has learned reliable predictions on short jumps (Figure <ref type="figure" target="#fig_2">3a</ref>).</p><p>∆σ action weighting While the curriculum keeps xt in the teacher's reliable region, long jumps enter only later in training and are therefore sampled much less frequently than short jumps. To compensate for this imbalance, we weight each query t ∈ [σ k+1 , σ k ] by the teacher's step size ∆σ k = σ k -σ k+1 , which increases under the shifted noise schedule as the jump from s to t gets longer (Figure <ref type="figure" target="#fig_2">3b</ref>; for schedule details, see Appendix A.2):</p><formula xml:id="formula_7">L = E [︂ ⃦ ⃦ ∆σ k (︁ π(x t , t) -v ϕ (x t , t) )︁⃦ ⃦ 2 2 ]︂ .</formula><p>From a DAgger perspective, this is equivalent to matching the teacher's one-step displacement (action) ∆σ k v ϕ rather than the raw velocity v ϕ . In the final segment, however, ∆σ k becomes excessively large near t = 0, so we omit the curriculum and ∆σ weighting there. convergence. To decouple guidance distillation from π-Flow, before Stage 1 we distill the guided teacher into the student network via knowledge distillation (KD),</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Guided initialization</head><formula xml:id="formula_8">L KD = E x0,x1,t ⃦ ⃦ π(x t , t) -v ϕ (x t , t) ⃦ ⃦ 2 2 , where x t = (1 -t)x 0 + tx 1 .</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3.">Stage 2: Distilling Trajectories to 1-2 NFE</head><p>At 1-2 NFE, we find that even with a jump-length curriculum, the jumps are too long for the student to generate reliable query states xt (Section 5.3). To learn a 1-2 NFE policy without querying v ϕ at student-generated states, Stage 2 distills the frozen 4-NFE model from Stage 1 into a 1-2 NFE student along the 4-NFE model's own trajectories (Figure <ref type="figure" target="#fig_4">4</ref>), and optimizes this objective over a fixed set of trajectories so that training converges reliably.</p><p>Progressive π-Flow Inspired by PSD (Eq. ( <ref type="formula" target="#formula_2">1</ref>)), we train a 2-NFE student policy π S to imitate a frozen 4-NFE teacher policy π T by distilling two short steps into one long step (Figure <ref type="figure" target="#fig_4">4</ref>). In standard DAgger, the student rolls out π S to intermediate states xt and matches the teacher's action at each visited state. However, because our velocity policies depend only on time and not on the intermediate state xt (Section 3), matching actions along the trajectory does not require student rollouts and reduces directly to matching displacements over action intervals ∆σ:</p><formula xml:id="formula_9">L = E [︂ ∑︂⃦ ⃦ ∆σ (︁ π S -π T )︁⃦ ⃦ 2 2 ]︂ ,<label>(3)</label></formula><p>where π T is obtained by rolling out the frozen 4-NFE model from random noise, and π S is predicted by the 2-NFE student at the initial noise and the midpoint of this 4-NFE trajectory. For the DV policy, the sum matches per-interval actions across the remaining grid steps with unit weights in the second step, whereas for SMD it matches the accumulated displacement at student step boundaries (Appendices A and C). For 1 NFE, the same objective distills the full 4-NFE trajectory into a single student step from initial noise.</p><p>Fixed trajectory set Empirically, sampling fresh teacher trajectories to distill at every update causes the Stage 2 loss to plateau early (Figure <ref type="figure" target="#fig_5">5</ref>), yielding limited 2-NFE quality (Table <ref type="table" target="#tab_1">4</ref>). Instead, we construct a fixed set of 4-NFE teacher trajectories, precompute them once before training, and minimize Eq. ( <ref type="formula" target="#formula_9">3</ref>) over this fixed set using full-batch updates at every step. Training on the fixed set allows the loss to decrease steadily (Figure <ref type="figure" target="#fig_5">5</ref>) and substantially improves 2-NFE quality on unseen evaluation prompts (Table <ref type="table" target="#tab_1">4</ref>), with a moderate trade-off in sample diversity (Section 5.2; for held-out loss analysis, see Appendix D.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.">Experiments</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1.">Setup</head><p>Models We evaluate π 2 -Flow on text-to-image generation with Qwen-Image <ref type="bibr" target="#b37">[39]</ref> at 1024 × 1024 using the SMD policy <ref type="bibr" target="#b42">[44]</ref>, and on text-to-video generation with Wan2.1-T2V 1.3B and 14B [35] (81 frames at 832 × 480) using the DV policy <ref type="bibr" target="#b31">[32]</ref>. For full training details, hyperparameters, and compute budgets, see Appendix A.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Baselines</head><p>On Qwen-Image, we compare against the distribution-matching DMD2 <ref type="bibr" target="#b39">[41]</ref> and TwinFlow <ref type="bibr" target="#b7">[8]</ref>, and the π-Flow-based π-Flow <ref type="bibr" target="#b5">[6]</ref>, SMD <ref type="bibr" target="#b42">[44]</ref>, and PDD <ref type="bibr" target="#b31">[32]</ref>. On Wan2.1, we compare against the 50-step guided teacher sampled with UniPC <ref type="bibr" target="#b44">[46]</ref>, the DMD-based rCM <ref type="bibr" target="#b45">[47]</ref> and AnyFlow <ref type="bibr" target="#b13">[14]</ref>, and the π-Flow-based PDD <ref type="bibr" target="#b31">[32]</ref> and SMD <ref type="bibr" target="#b42">[44]</ref>. Rows marked * evaluate official checkpoints, while † denotes our reproduction following the official recipe (for published PDD numbers, see Appendix B).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Evaluation</head><p>For text-to-image generation, we report OneIG-Bench <ref type="bibr" target="#b4">[5]</ref> (overall and diversity), DPG-Bench <ref type="bibr" target="#b17">[18]</ref>, GenEval <ref type="bibr" target="#b12">[13]</ref>, HPSv2.1 <ref type="bibr" target="#b38">[40]</ref>, and PickScore <ref type="bibr" target="#b22">[23]</ref>. For textto-video generation, we report five-seed means of VBench <ref type="bibr" target="#b19">[20]</ref> Total, Quality, Semantic, and dynamic degree on the extended prompts of Huang et al. <ref type="bibr" target="#b18">[19]</ref>. Following PDD <ref type="bibr" target="#b31">[32]</ref>, we measure sample diversity on the same five seeds as the mean pairwise feature distance among the five videos per prompt. We report cosine (1 -cos) and L2 distances in V-JEPA 2 <ref type="bibr" target="#b0">[1]</ref> and VideoMAE V2 <ref type="bibr" target="#b35">[37]</ref> feature spaces. For protocol details, see Appendix A.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2.">Main Results</head><p>Text-to-image generation Table <ref type="table">1</ref> and Figures <ref type="figure">6</ref><ref type="figure">7</ref>compare π 2 -Flow against prior distillation methods on Qwen-Image at 4, 2, and 1 NFE. Built on the SMD policy, π 2 -Flow outperforms both distribution-matching baselines (DMD2 and TwinFlow) and prior π-Flow-based baselines (π-Flow, SMD, and PDD † ) on most benchmarks across all step budgets. For additional results and samples, see Appendix C and Figure <ref type="figure" target="#fig_11">14</ref>. ¼ 2 -Flow SMD † TwinFlow Figure 7. Qualitative comparison on Qwen-Image at 1 NFE. π 2 -Flow compared with 1-NFE baselines (1024 × 1024).</p><p>Text-to-video generation Table <ref type="table" target="#tab_0">2</ref> and Figure <ref type="figure" target="#fig_8">8</ref>  </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Sample diversity Because π 2 -Flow distills the teacher's</head><p>Table <ref type="table">1</ref>. Text-to-image generation on Qwen-Image. We report OneIG-Bench <ref type="bibr" target="#b4">[5]</ref>, DPG-Bench <ref type="bibr" target="#b17">[18]</ref>, GenEval <ref type="bibr" target="#b12">[13]</ref>, HPSv2.1 (HPS) <ref type="bibr" target="#b38">[40]</ref>, PickScore (Pick) <ref type="bibr" target="#b22">[23]</ref>, and OneIG-Bench diversity. * Our evaluation of the official checkpoint. † Our reproduction with the official recipe. Within each block, bold : best; underlined : second best; shaded : third best. See Appendix C for details.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Method</head><p>OneIG DPG GenEval HPS Pick Diversity</p><p>4 NFE DMD2 * [41] .503 88.07 .864 32.05 22.91 .120 π-Flow * [6] .513 88.04 .863 30.72 22.63 .185 TwinFlow * [8] .487 86.39 .814 30.22 22.24 .151 SMD * [44] .520 88.52 .869 31.42 22.81 .136 PDD † [32] .495 88.10 .862 31.32 22.73 .168 π 2 -Flow (ours) .527 88.69 .862 32.46 22.94 .135 2 NFE TwinFlow * [8] .476 86.93 .822 30.30 22.34 .132 PDD † [32] .471 87.58 .861 29.74 22.44 .168 SMD † [44] .492 87.68 .854 30.63 22.66 .126 π 2 -Flow (ours) .504 88.64 .867 31.74 22.90 .141 1 NFE TwinFlow * [8] .465 86.76 .830 29.45 22.24 .122 SMD † [44] .423 87.46 .832 29.61 22.32 .139 π 2 -Flow (ours) .407 87.57 .868 29.83 22.44 .146</p><p>trajectories directly rather than optimizing a mode-seeking DMD loss, it preserves stronger sample diversity than DMD  baselines (Tables <ref type="table">1</ref> and <ref type="table" target="#tab_0">2</ref>, Figure <ref type="figure" target="#fig_9">9</ref>). Table 3. Stage 2 objective. Evaluated on Wan2.1-1.3B at 2 NFE. All variants are initialized from the Stage 1 model and trained on fresh prompt-noise pairs. Objective VBench ↑ π 2 -Flow (ours, fresh pairs) 83.51 π-Flow (curriculum + ∆σ) 82.89 π-Flow (uniform t) 83.17 2-NFE quality (Tables <ref type="table" target="#tab_0">2</ref> and <ref type="table" target="#tab_1">4</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3.">Ablation Studies</head><p>We conduct ablation studies on Wan2.1-1.3B and report five-seed mean VBench Total scores. For additional ablations on query schedules, off-policy sources, and fixed-set composition, see Appendix D.3.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Stage 1</head><p>To assess the contribution of each component in Stage 1, we ablate guided initialization (KD) and the jumplength curriculum with ∆σ action weighting at 4 NFE (Table <ref type="table" target="#tab_2">5</ref>). Removing either KD or the curriculum with ∆σ weighting lowers VBench, and removing both-reducing to standard π-Flow from the base model with uniform t sampling-causes a substantial drop. Furthermore, applying either the curriculum alone or ∆σ weighting alone performs worse than uniform t sampling (Table <ref type="table">10</ref> in Appendix D.3), confirming that the curriculum and ∆σ action weighting must be used together so that less-visited long jumps receive sufficient weight.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Stage 2</head><p>We examine two questions for 2-NFE distillation: whether progressive π-Flow is necessary over standard π-Flow, and whether the fixed trajectory set is necessary. First, Table <ref type="table">3</ref> compares progressive π-Flow against training a 2-NFE student directly with on-policy π-Flow from the same Stage 1 initialization on fresh prompt-noise pairs (for KD initialization, see Table <ref type="table">11</ref> in Appendix D.3). Direct 2-NFE π-Flow with either our curriculum or uniform t sampling falls behind progressive π-Flow, confirming that avoiding long-jump teacher queries improves 2-NFE distillation. Second, Table <ref type="table" target="#tab_1">4</ref> compares optimizing progressive π-Flow on fresh prompt-noise pairs against a fixed set of 64 trajectories with full-batch updates. While fresh pairs preserve higher diversity, their training loss plateaus early (Figure <ref type="figure" target="#fig_5">5</ref>). Training on the fixed set substantially improves VBench while retaining higher V-JEPA 2 diversity than the 2-NFE DMD baselines in Table <ref type="table" target="#tab_0">2</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.">Conclusion and Limitations</head><p>We have shown that π-Flow struggles to learn long jumps because of state-dependent teacher reliability, as velocity errors integrated over a long jump carry student queries out of the teacher's reliable region. Building on this analy-sis, π 2 -Flow pairs a jump-length curriculum with ∆σ action weighting and guided initialization in Stage 1 to keep on-policy queries reliable at 4 NFE, and distills the resulting 4-NFE model into a 1-2 NFE student via progressive π-Flow on a fixed trajectory set in Stage 2. Across text-to-image (Qwen-Image at 4, 2, and 1 NFE) and textto-video (Wan2.1-1.3B and 14B at 4 and 2 NFE) generation, π 2 -Flow outperforms prior π-Flow-based methods and achieves visual quality superior or comparable to DMDbased methods, while preserving higher overall sample diversity than DMD.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>While π 2 -Flow achieves the highest VBench Quality scores on Wan2.1, its Semantic scores lag behind those of the DMD-based baselines, particularly on Wan2.1-14B (Table <ref type="table" target="#tab_0">2</ref>). In addition, on Wan2.1, distilling a fixed set of trajectories in Stage 2 reduces sample diversity at 2 NFE compared to our 4-NFE model (Tables <ref type="table" target="#tab_0">2</ref> and <ref type="table" target="#tab_1">4</ref>). Improving semantic alignment alongside visual quality and preserving 4-NFE diversity at 2 NFE remain open directions for future work. and gradient clipping at 100.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Training budget</head><p>Table 6 lists the training cost of each stage. All runs use NVIDIA B200 GPUs: Wan2.1-1.3B trains on one node with 8 GPUs and Wan2.1-14B on four nodes with 32 GPUs. GPU-hours are the summed time of the training updates times the number of GPUs; they exclude model loading, checkpointing, and the one-time rollouts of the 4-NFE model on the Stage 2 set. The three stages take 7.8 hours in total on 1.3B and 29.8 hours on 14B. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.4. Evaluation</head><p>We generate one video for each of the 946 extended prompts of Self-Forcing <ref type="bibr" target="#b18">[19]</ref> with seeds 0-4 and average the VBench scores over the five seeds. Following PDD <ref type="bibr" target="#b31">[32]</ref>, sample diversity is computed on the same videos with V-JEPA 2 ViT-g <ref type="bibr" target="#b0">[1]</ref> and VideoMAE V2 giant <ref type="bibr" target="#b35">[37]</ref>. The ℓ 2 distance uses unnormalized embeddings, so its scale differs between the two encoders. Videos from all models are saved in the same format before encoding.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.5. Teacher Continuation</head><p>Figure <ref type="figure" target="#fig_1">2</ref> uses 64 prompts on Wan2.1-1.3B, each paired with its own noise. For each prompt, the guided teacher first generates a reference trajectory with 128 Euler steps on the time grid. From pure noise, the student jumps to level t, and the guided teacher finishes generation from the reached state with DPM-Solver++(2M). We compare this video with the one finished from the reference state at the same t, using the CLIP score and VBench imaging quality. The initialized student is the KD model, and the curriculum student is the Stage 1 model after 64, 128, 192, and 256 updates, when the curriculum first reaches jumps of 8, 16, 24, and 32 steps.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Published PDD Results</head><p>Table <ref type="table" target="#tab_4">7</ref> lists the VBench scores reported in the PDD paper <ref type="bibr" target="#b31">[32]</ref> next to our reproduction. Following the official recipe, our reproduction evaluates a checkpoint every 25 updates and reports the best one. The main comparison (Table <ref type="table" target="#tab_0">2</ref>) uses the reproduction because it shares prompts, seeds, and the evaluation pipeline with every other row. Our reproduction scores below the published numbers. On Wan2.1-14B, training Stage 1 with a batch size of 64 instead of 256 raises the Total score above the published PDD, but lowers diversity (V-JEPA 2 cosine distance 0.0555 vs. 0.0708), so we use 256. C. Text-to-Image on Qwen-Image Setup We build on the public SMD implementation for Qwen-Image <ref type="bibr" target="#b37">[39]</ref> and keep its policy, loss, time grid, and optimizer. On top of it, we add the three parts of π 2 -Flow. KD regresses the teacher velocity under SMD's guidance on 8,192 teacher-generated images for 512 updates with a batch size of 64. Stage 1 then trains SMD for 1,000 updates on its categorized 120K prompts at 1024 × 1024, with our jump-length curriculum and ∆σ weighting over the first 512 updates; as on Wan, the final segment samples t uniformly. In Stage 2, the 4-NFE model generates trajectories once for a fixed set of 64 prompt-noise pairs, 16 from each prompt category. Because SMD takes a single velocity per step, the 2-NFE student matches these trajectories at the step boundaries: its first step lands on the 4-NFE state at the midpoint, and its second step goes from that state to the final sample. We train for 512 full-batch updates with learning rate 2 × 10 -5 and β = (0, 0.999). For 1 NFE, Stage 2 distills the same 4-NFE trajectories into a single step that maps the initial noise directly to the final sample, using the same optimizer and 512-update schedule. Because SMD releases only a 4-NFE checkpoint, we train SMD † directly at 2 and 1 NFE with the official code and recipe for 2,000 updates.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Evaluation</head><p>We report OneIG-Bench (English, overall and DreamSim diversity) <ref type="bibr" target="#b4">[5]</ref>, DPG-Bench <ref type="bibr" target="#b17">[18]</ref>, GenEval <ref type="bibr" target="#b12">[13]</ref>, HPSv2.1 <ref type="bibr" target="#b38">[40]</ref>, and PickScore <ref type="bibr" target="#b22">[23]</ref> at 1024 × 1024 with four images per prompt, using the same pipeline for every model. The official checkpoints are Qwen-Image-Lightning (4-step, V2.0) for DMD2, GM-Qwen (4-step) for π-Flow, TwinFlow <ref type="bibr" target="#b7">[8]</ref> with its released samplers, and the released SMD model. PDD † is trained with the official recipe and evaluated every 250 updates; we report the best checkpoint, which is used at both 4 and 2 NFE.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Additional results</head><p>Table 8 compares π 2 -Flow with SMD at 4 NFE. SMD † is our reproduction with the official code "A cat soldier in a raincoat with a rifle…" "An ape wearing an astronaut helmet" "A beaver in attire in a library" "A reindeer anthro in galaxy clothes…" "Poster: 'Voice of Justice…'" "Graffiti: 'Stay Wild, Stay Free…'" "Cafe chalkboard: 'Today's Special…'" "Pixel art: 'Achievement unlocked…'" "An orange cat in ornate armor…" "A cat inside a rocket on a planet…" "A girl emperor in long starry robes" "A dog in a business suit smoking a cigar…" "Graffiti tag of 'Street Soul'…" "Farm logo: 'Willow Creek Farm'…" "Surfer photo: 'emily rogers'…" "Bakery label: 'Best in town!'" ¼ 2 -Flow (4 NFE) ¼ 2 -Flow (2 NFE) DMD2 TwinFlow SMD TwinFlow "A dog in a business suit smoking a cigar…" "An ape wearing an astronaut helmet" "Graffiti 'Pulse' at a subway entrance" "Masked figure amid ghostly creatures…" "A rabbit warrior with a white mask…" "Green tea ice cubes floating in milk…" "Boy and girl parting ways at sunset…" "A cozy small deck with a bistro set…"</p><formula xml:id="formula_10">¼ 2 -Flow SMD †</formula><p>TwinFlow "Ernie and Bert looking at the camera" "A beaver in attire next to books…" "A frog wizard with a cape and a wand" "A vessel shaped like giant broccoli…" "A race car with number 50 on stage…" "A wedding gift with a blush satin ribbon…" "Anime girl with long wavy brown hair…" "A lone tree above mist-covered lakes…"  4 NFE 2 NFE 0.5 s 2.5 s 4.5 s 0.5 s 2.5 s 4.5 s "A movie trailer featuring the adventures of the 30 year old space man wearing a red wool knitted motorcycle helmet, blue sky, salt desert, cinematic..." ¼ 2 -Flow (ours) rCM AnyFlow "An adorable happy otter confidently stands on a surfboard wearing a yellow lifejacket, riding along turquoise tropical waters near lush tropical..." ¼ 2 -Flow (ours) rCM AnyFlow "A man riding a horse through the Gobi Desert with a beautiful sunset behind him, movie quality." ¼ 2 -Flow (ours) rCM AnyFlow  </p><formula xml:id="formula_11">¼ 2 -Flow SMD † TwinFlow</formula></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 .</head><label>1</label><figDesc>Figure 1. State-dependent teacher reliability. (a) π-Flow predicts a policy π at xs, rolls it out to xt, and matches π(xt, t) to the teacher velocity v ϕ (xt, t). (b) The teacher is reliable inside its in-distribution (ID) region (dashed boundary) but unreliable out of distribution (OOD). A short jump keeps xt 1 in the ID region, whereas a long jump carries xt 2 into the OOD region. (c) π 2 -Flow first trains a 4-NFE model via a short-to-long jump curriculum in π-Flow (Stage 1), and then distills it into a 2-NFE student by imitating the 4-NFE model along its own trajectories (Stage 2), avoiding teacher queries in OOD regions.</figDesc><graphic coords="2,80.30,98.94,130.75,107.38" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 .</head><label>2</label><figDesc>Figure 2. Teacher reliability across jump lengths. The guided teacher completes generation from xt, reached by a single student jump from pure noise. For the initialized student (red), generation quality drops sharply as jump length increases and breaks down at long jumps (0.25, bottom right), whereas our curriculum student (blue) maintains quality without degradation (top right).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 .</head><label>3</label><figDesc>Figure 3. Stage 1 jump-length curriculum and ∆σ action weighting within a segment. (a) The maximum jump length from the segment start s expands proportionally to iter/total_iter. (b) Under the shifted noise schedule, the step size ∆σ k grows toward the clean end of the segment, assigning greater weight to long jumps.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><figDesc>2 (blue, top right), this keeps xt within the teacher's reliable region throughout the 4-NFE segment. When the step budget is reduced to 1-2 NFE (Stage 2), however, each step must span an even longer jump, where direct on-policy π-Flow still degrades (Section 5.3). Instead of querying the teacher after such long jumps, Stage 2 therefore distills the learned 4-NFE model into a 1-2 NFE student via progressive selfdistillation (Section 4.3).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 4 .</head><label>4</label><figDesc>Figure 4. Stage 2 trajectory distillation to 2 NFE. The frozen 4-NFE model from Stage 1 (orange) is rolled out from initial noise across four steps to produce an expert trajectory with target policy π T . The 2-NFE student evaluates two policies (π S1 , π S 2 , purple) at the initial noise and the midpoint and matches the target actions along the trajectory.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 5 .</head><label>5</label><figDesc>Figure5. Stage 2 training loss on Wan2.1-1.3B. With fresh prompt-noise pairs at every update, the loss plateaus early. On a fixed set of 64 pairs with full-batch updates, the training loss decreases steadily. Both runs use the same objective and optimizer.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 6 .Figure 7 .</head><label>67</label><figDesc>Figure 6. Qualitative comparison on Qwen-Image. π 2 -Flow at 4 and 2 NFE compared with 4-NFE baselines (1024 × 1024)."Mr. Bean's face" "Battle-worn warrior…" "Alita manga, pencil…" "'Stay Wild, Stay Free…'" "'Galaxy Defender…'"</figDesc><graphic coords="6,94.50,318.21,55.86,55.86" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>evalu- ate π 2 -</head><label>2</label><figDesc>Flow on Wan2.1-1.3B and 14B at 4 and 2 NFE. On Wan2.1-1.3B, π 2 -Flow achieves the highest VBench Total and Quality scores at both 4 and 2 NFE, surpassing all DMD-based and π-Flow-based baselines. On Wan2.1-14B, π 2 -Flow likewise achieves the highest VBench Quality score and dynamic degree at both 4 and 2 NFE, outperforming all π-Flow-based baselines and matching or approaching the DMD-based baselines in Total score (for detailed comparisons, see Appendix D.1).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>"Figure 8 .</head><label>8</label><figDesc>Figure 8. Qualitative comparison on Wan2.1-1.3B. π 2 -Flow at 4 and 2 NFE compared with 4-NFE baselines (t ∈ {0.5, 2.5, 4.5} s).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 9 .</head><label>9</label><figDesc>Figure 9. Sample diversity on Wan2.1-1.3B. Each frame is taken at t = 2.5 s from a video generated with a different seed (π 2 -Flow at 4 and 2 NFE vs. 4-NFE baselines).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>Figure 11 .Figure 12 .Figure 13 .</head><label>111213</label><figDesc>Figure 11. More qualitative comparisons on Qwen-Image (1/3). π 2 -Flow at 4 and 2 NFE compared with 4-NFE baselines (1024×1024). Prompts are shortened.</figDesc><graphic coords="15,107.19,305.77,52.51,52.51" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 14 .</head><label>14</label><figDesc>Figure 14. More qualitative comparisons on Qwen-Image at 1 NFE. π 2 -Flow compared with 1-NFE baselines (1024 × 1024). Prompts are shortened.</figDesc><graphic coords="17,107.19,593.79,52.51,52.51" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><head>""Figure 15 ."Figure 16 .""Figure 17 .Figure 18 .</head><label>15161718</label><figDesc>Figure 15. More qualitative comparisons on Wan2.1-1.3B (1/3). Frames are shown at t ∈ {0.5, 2.5, 4.5} s. Prompts are shortened for display.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_13"><head>"Figure 19 .</head><label>19</label><figDesc>Figure<ref type="bibr" target="#b18">19</ref>. More diversity comparisons on Wan2.1-1.3B (2/2). Each frame is taken at 2.5 s from a video with a different seed.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 2 .</head><label>2</label><figDesc>Text-to-video generation on Wan2.1 at 4 and 2 NFE. VBench scores and dynamic degree are five-seed means; the V-JEPA 2 and VideoMAE V2 columns measure diversity as the mean pairwise feature distance among five videos per prompt (higher is more diverse). Annotations and highlighting follow Table1; the teacher is not ranked.</figDesc><table><row><cell>VBench ↑</cell><cell>V-JEPA 2</cell><cell>VideoMAE V2</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 4 .</head><label>4</label><figDesc>Trajectory</figDesc><table><row><cell cols="2">Fixed set (ours) 84.56</cell><cell>0.0639</cell><cell>0.0104</cell></row><row><cell>Fresh pairs</cell><cell>83.51</cell><cell>0.0724</cell><cell>0.0125</cell></row></table><note><p>set in Stage 2. Evaluated on Wan2.1-1.3B at 2 NFE. Both rows train progressive π-Flow from the Stage 1 model using either fresh prompt-noise pairs or a fixed set of 64 pairs. Diversity is measured by V-JEPA 2 and VideoMAE V2 cosine distances. Trajectory set VBench ↑ V-JEPA 2 ↑ VideoMAE V2 ↑</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 5 .</head><label>5</label><figDesc>Contribution of each Stage 1 component.Evaluated onWan2.1-1.3B at 4 NFE. Removing both components gives π-Flow from the base model with uniform t sampling.</figDesc><table><row><cell>Variant</cell><cell>VBench ↑</cell></row><row><cell>Ours (Stage 1)</cell><cell>85.22</cell></row><row><cell>-KD</cell><cell>84.23</cell></row><row><cell>-curriculum and ∆σ</cell><cell>84.51</cell></row><row><cell>-both</cell><cell>83.00</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 6 .</head><label>6</label><figDesc>Training budget. All stages use a global batch size of 64, except Stages 1 and 2 on Wan2.1-14B (256).</figDesc><table><row><cell></cell><cell cols="2">Wan2.1-1.3B</cell><cell cols="2">Wan2.1-14B</cell></row><row><cell>Stage</cell><cell cols="4">Updates GPU-h Updates GPU-h</cell></row><row><cell>KD</cell><cell>256</cell><cell>15.5</cell><cell>256</cell><cell>64.7</cell></row><row><cell>Stage 1</cell><cell>256</cell><cell>12.1</cell><cell>256</cell><cell>237.2</cell></row><row><cell>Stage 2</cell><cell>512</cell><cell>34.6</cell><cell>512</cell><cell>652.2</cell></row><row><cell>Total</cell><cell>1024</cell><cell>62.2</cell><cell>1024</cell><cell>954.1</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 7 .</head><label>7</label><figDesc>Published and reproduced PDD at 4 NFE (VBench).‡ Reported in the PDD paper. † Our reproduction, as in Table2.</figDesc><table><row><cell cols="2">Wan2.1 Method</cell><cell cols="2">Total Quality Semantic</cell></row><row><cell>1.3B</cell><cell>π 2 -Flow (ours)</cell><cell>85.22 86.74</cell><cell>79.17</cell></row><row><cell></cell><cell>PDD  ‡</cell><cell>84.94 86.45</cell><cell>78.91</cell></row><row><cell></cell><cell>PDD  †</cell><cell>84.08 85.22</cell><cell>79.49</cell></row><row><cell>14B</cell><cell>π 2 -Flow (ours)</cell><cell>84.84 86.25</cell><cell>79.19</cell></row><row><cell></cell><cell cols="2">π 2 -Flow, Stage 1 batch 64 85.13 86.19</cell><cell>80.90</cell></row><row><cell></cell><cell>PDD  ‡</cell><cell>84.92 85.71</cell><cell>81.77</cell></row><row><cell></cell><cell>PDD  †</cell><cell>84.32 84.64</cell><cell>83.04</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>π 2 -Flow: Analyzing and Improving π-Flow</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Supplementary Material</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Implementation Details</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.1. Guided Teacher</head><p>The teacher velocity combines classifier-free guidance <ref type="bibr" target="#b15">[16]</ref> with skip-layer guidance <ref type="bibr" target="#b20">[21]</ref>. Let v(x, t, c) be the pretrained velocity for prompt c, and let ṽ(x, t, c neg ) be the velocity for the negative prompt c neg with transformer block ℓ partially skipped, replacing its output B ℓ (h) by (1 -u)B ℓ (h) + u h. The guided teacher is v ϕ (x, t) = ṽ(x, t, c neg ) + w [︁ v(x, t, c) -ṽ(x, t, c neg ) ]︁ .</p><p>We use w = 9 and u = 1.0, a hard skip, with ℓ = 10 for Wan2.1-1.3B and ℓ = 12 for Wan2.1-14B. Each teacher evaluation therefore costs two network evaluations; the student uses no guidance at inference.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2. Time Grid and Policy</head><p>The shifted schedule maps uniform scheduler timesteps r k = 1 -k/K to noise levels</p><formula xml:id="formula_12">σ k = λr k 1 + (λ -1)r k , r k = 1 -k/K,</formula><p>with λ = 6, so the grid is uniform in the scheduler coordinate r, and the step size ∆σ k = σ k -σ k+1 grows toward the clean end. The 4-NFE sources are at σ 0 , σ K/4 , σ K/2 , and σ 3K/4 = 2/3, and the 2-NFE sources are at σ 0 and σ K/2 (r = 1 and 0.5).</p><p>As in π-Flow <ref type="bibr" target="#b5">[6]</ref>, the DV policy depends only on τ and the grid velocities [v 0 , . . . , v K ] predicted at the source, so the rollout Φ θ t←s (x s ) is a closed-form weighted sum of these velocities. The velocities are produced by K +1 parallel copies of the final output projection of the base network, each initialized from the pretrained projection so that every grid point initially predicts the base velocity.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.3. Training</head><p>Common settings All networks run in BF16, while policy integration and the losses are computed in FP32. All optimizers are AdamW without weight decay, with a constant learning rate and a global batch size of 64 (256 in Stages 1 and 2 on Wan2.1-14B).</p><p>KD The student network, initialized from the base model, regresses the guided teacher velocity on 16,384 videos generated by the guided teacher, noised as x t = (1 -t)x 0 + tx 1 with stratified uniform sampling of the scheduler coordinate. We train for 256 updates with learning rate 10 -5 , β = (0.9, 0.95), and gradient clipping at 1, over which the KD training loss converges on both model sizes (Figure <ref type="figure" target="#fig_14">10</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Stage 1</head><p>The student starts from the KD checkpoint. Each update rolls out all four segments on-policy from noise, carrying the student's own state from source to source, with one query per segment. Prompts are the extended VidProM prompts <ref type="bibr" target="#b18">[19,</ref><ref type="bibr" target="#b36">38]</ref>. We train for 256 updates with learning rate 10 -5 , β = (0, 0.999), and gradient clipping at 100. On Wan2.1-14B, we use a batch size of 256 instead of 64 to preserve sample diversity (Section B).</p><p>To keep the variance of the jump-length curriculum low within each batch, we split the K/4 = 32 grid steps of each of the first three segments into B equal-width bins, where B is the global batch size. At update i of 256, the ⌈B i/256⌉ bins closest to the source are active, and each sample is assigned to an active bin and draws t uniformly within it. In each of these segments, the squared step sizes ∆σ 2  k are normalized to unit mean so that ∆σ weighting keeps the loss scale. In the final segment, t is sampled uniformly over the whole segment from the first update, with unit weights.  <ref type="formula">3</ref>)). On the first half of the grid (k &lt; K/2), the weights ∆σ 2 k are normalized to unit mean over k ∈ {0, . . . , K/2-1}, while the second half (k ≥ K/2) uses unit weights. The loss in Eq. ( <ref type="formula">3</ref>) is averaged over latent coordinates and samples. We train for 512 fullbatch updates with learning rate 2 × 10 -6 , β = (0, 0.999), and recipe, on which π 2 -Flow builds. π 2 -Flow improves on SMD † in OneIG, DPG-Bench, HPSv2.1, and PickScore while matching it in GenEval, and outperforms the released SMD checkpoint in every quality metric except GenEval. Table <ref type="table" target="#tab_7">9</ref> complements Table 1: sampling the 4-NFE Stage 1 model directly at 2 NFE without Stage 2 lowers every quality metric, and Stage 2 recovers the gap. For more qualitative comparisons, see Figures <ref type="figure">11</ref><ref type="figure" target="#fig_15">12</ref><ref type="figure">13</ref>, and Figure <ref type="figure">14</ref> for 1 NFE. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D. Additional Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.1. Comparison with Each Baseline</head><p>On Wan2.1-1.3B, π 2 -Flow improves on PDD † (84.08 at 4 NFE, 83.54 at 2 NFE) by 1.14 and 1.02, and on SMD at 4 NFE (84.52) by 0.70 (Table <ref type="table">2</ref>). On Wan2.1-14B at 4 NFE, π 2 -Flow reaches 84.84, above SMD (84.64) and PDD † (84.32), close to rCM (84.87), and below AnyFlow (85.30), with the highest Quality score (86.25) and dynamic degree (84.4) in this block. At 2 NFE on Wan2.1-14B, it reaches 84.39, above PDD † (83.59) and below AnyFlow (85.01) and rCM (84.67), with the highest Quality (85.54) and dynamic degree (83.0).</p><p>For diversity, PDD † is at the level of the teacher (V-JEPA 2 cosine distance 0.1068 vs. 0.0997 on Wan2.1-1.3B at 4 NFE). At 2 NFE, π 2 -Flow is more diverse than AnyFlow on Wan2.1-1.3B under both encoders. On Wan2.1-14B at 2 NFE, it is more diverse than rCM and AnyFlow under V-JEPA 2 and slightly less diverse under VideoMAE V2. Stage 2 lowers the V-JEPA 2 cosine distance of π 2 -Flow from 0.0772 to 0.0639 on 1.3B and from 0.0708 to 0.0613 on 14B.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.2. Held-out Loss of Stage 2</head><p>On 64 held-out prompt-noise pairs, the loss of the fixed-set run is lowest after 128 updates (29.05) and rises to 38.10 by update 512, whereas the fresh-pair run reaches 25.42 after 256 updates. Thus, rather than matching the average velocity field across all possible 4-NFE trajectorieswhere fresh-pair optimization plateaus early (Figure <ref type="figure">5</ref>)full-batch optimization on the fixed set closely fits a compact set of expert trajectories, which transfers to substantially higher 2-NFE visual quality on unseen evaluation prompts at a moderate cost in diversity (Table <ref type="table">4</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.3. Additional Ablations</head><p>Table <ref type="table" target="#tab_8">10</ref> shows that the curriculum and ∆σ weighting help only together: each alone scores below uniform t sampling.</p><p>Using off-policy sources lowers VBench with both schedules, so we train on-policy from update 1. Table <ref type="table">11</ref> shows that π-Flow trained directly for 2 NFE stays below progressive π-Flow across initializations and schedules. In Table <ref type="table" target="#tab_9">12</ref>, 64 distinct prompts, each with its own noise, outperform the other fixed-set compositions, and matching π S across all remaining time steps outperforms matching it only up to the midpoint. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D.4. More Qualitative Results</head></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_14"><head>Figure 10 .</head><label>10</label><figDesc>KD training loss during guided initialization. Distilling the strongly guided teacher (w = 9, u = 1.0) into the unguided base model takes roughly 256 updates to converge on both Wan2.1-1.3B and Wan2.1-14B.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_15"><head>Stage 2</head><label>2</label><figDesc>Both the 2-NFE student and the frozen 4-NFE model are initialized from the final Stage 1 checkpoint. Each of the 64 prompt-noise pairs (256 on Wan2.1-14B) is rolled out once with the 4-NFE model in four steps to record the midpoint state and the target velocities π T (σ k ) across all K = 128 grid steps (Eq. (</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_16"><head>Figures 11 -13 compare π 2 -</head><label>112</label><figDesc>Flow at 4 and 2 NFE with 4-NFE baselines on Qwen-Image, and Figure14shows 1-NFE comparisons. On Wan2.1-1.3B, Figures15-17compare each method at 4 and 2 NFE, and Figures18 and 19show four seeds per prompt.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 8 .</head><label>8</label><figDesc>π 2 -Flow on top of SMD on Qwen-Image at 4 NFE.Our evaluation of the official checkpoint. † Our reproduction with the official code and recipe, on which π 2 -Flow builds. HPS: HPSv2.1. Pick: PickScore.</figDesc><table><row><cell>Method</cell><cell>OneIG DPG GenEval HPS Pick Diversity</cell></row><row><cell cols="2">π 2 -Flow (ours) .527 88.69 .862 32.46 22.94 .135 SMD  *  .520 88.52 .869 31.42 22.81 .136</cell></row><row><cell>SMD  †</cell><cell>.515 88.58 .862 31.89 22.88 .121</cell></row></table><note><p>*</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 9 .</head><label>9</label><figDesc>Stage 2 ablation on Qwen-Image at 2 NFE. Stage 1 only: the 4-NFE model sampled at 2 NFE without Stage 2. HPS: HPSv2.1. Pick: PickScore. -Flow, Stage 1 only .482 87.17 .847 29.36 22.16 .146</figDesc><table><row><cell>Method</cell><cell>OneIG DPG GenEval HPS Pick Diversity</cell></row><row><cell>π 2 -Flow (ours)</cell><cell>.504 88.64 .867 31.74 22.90 .141</cell></row><row><cell>π 2</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 10 .</head><label>10</label><figDesc>Stage 1 query schedule, initialization, and sources.Evaluated on Wan2.1-1.3B at 4 NFE (VBench, five-seed means). Off-policy sources are obtained by noising data.</figDesc><table><row><cell>Query schedule</cell><cell cols="3">KD Base model KD, off-policy</cell></row><row><cell cols="2">Curriculum + ∆σ (ours) 85.22</cell><cell>84.23</cell><cell>83.91</cell></row><row><cell>Uniform t</cell><cell>84.51</cell><cell>83.00</cell><cell>84.20</cell></row><row><cell>∆σ only</cell><cell>82.08</cell><cell>-</cell><cell>-</cell></row><row><cell>Curriculum only</cell><cell>83.81</cell><cell>-</cell><cell>-</cell></row><row><cell cols="4">Table 11. π-Flow trained directly for 2 NFE. Evaluated on</cell></row><row><cell cols="4">Wan2.1-1.3B (VBench, five-seed means). From KD: 256 updates;</cell></row><row><cell cols="4">from Stage 1: 512 updates with the Stage 2 optimizer. Stage 2</cell></row><row><cell>reaches 84.56.</cell><cell></cell><cell></cell><cell></cell></row><row><cell>Init</cell><cell cols="3">Curriculum + ∆σ Uniform t</cell></row><row><cell>KD</cell><cell>82.40</cell><cell>82.74</cell><cell></cell></row><row><cell>Stage 1</cell><cell>82.89</cell><cell>83.17</cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 12 .</head><label>12</label><figDesc>Fixed-set design. Evaluated on Wan2.1-1.3B at 2 NFE (VBench, five-seed means). All rows use 64 trajectories from Stage 1 with full-batch updates.</figDesc><table><row><cell>Variant</cell><cell>VBench ↑</cell></row><row><cell>64 matched prompt-noise pairs (ours)</cell><cell>84.56</cell></row><row><cell>1 prompt × 64 noises</cell><cell>83.31</cell></row><row><cell>64 prompts × 1 noise</cell><cell>83.89</cell></row><row><cell>8 prompts × 8 noises</cell><cell>83.87</cell></row><row><cell>matching up to the midpoint only</cell><cell>84.34</cell></row></table></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">V-jepa 2: Selfsupervised video models enable understanding, prediction and planning</title>
+		<author>
+			<persName><forename type="first">Mido</forename><surname>Assran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adrien</forename><surname>Bardes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quentin</forename><surname>Garrido</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Russell</forename><surname>Howes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Muckley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ammar</forename><surname>Rizvi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Claire</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Koustuv</forename><surname>Sinha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Artem</forename><surname>Zholus</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2506.09985</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Optimizing few-step generation with adaptive matching distillation</title>
+		<author>
+			<persName><forename type="first">Lichen</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zikai</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shitong</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenliang</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuo</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuo</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bojun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeke</forename><surname>Xie</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2602.07345</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Stable video diffusion: Scaling latent video diffusion models to large datasets</title>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Blattmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Dockhorn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sumith</forename><surname>Kulal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Mendelevitch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maciej</forename><surname>Kilian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dominik</forename><surname>Lorenz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yam</forename><surname>Levi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zion</forename><surname>English</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vikram</forename><surname>Voleti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Letts</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2311.15127</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">How to build a consistency model: Learning flow maps via self-distillation</title>
+		<author>
+			<persName><forename type="first">Nicholas</forename><surname>Boffi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Albergo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Vanden-Eijnden</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2026">2026. 1, 2, 3</date>
+			<biblScope unit="volume">38</biblScope>
+			<biblScope unit="page" from="33346" to="33382" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Oneig-bench: Omni-dimensional nuanced evaluation for image generation</title>
+		<author>
+			<persName><forename type="first">Jingjing</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixiao</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Xing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuhan</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xianfang</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gang</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hai-Bao</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">38</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">pi-flow: Policy-based fewstep generation via imitation distillation</title>
+		<author>
+			<persName><forename type="first">Hansheng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leonidas</forename><surname>Guibas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gordon</forename><surname>Wetzstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sai</forename><surname>Bi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2005">2026. 1, 2, 3, 5</date>
+			<biblScope unit="volume">6</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Data-forcing distillation: Restoring diversity and fidelity in few-step video generation</title>
+		<author>
+			<persName><forename type="first">Siyi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shaowei</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixuan</forename><surname>Jia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zian</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huan</forename><surname>Ling</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qing</forename><surname>Qu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Gao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.18478</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Twinflow: Realizing one-step generation on large models with self-adversarial flows</title>
+		<author>
+			<persName><forename type="first">Zhenglin</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianguo</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Lin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<author>
+			<persName><forename type="first">Zixuan</forename><surname>Duan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xunzhi</forename><surname>Xiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yabo</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Changhan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haibin</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuelong</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2609.11265</idno>
+		<title level="m">Uncertainty dmd: Restoring diversity in few-step autoregressive video distillation</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">One step diffusion via shortcut models</title>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Frans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danijar</forename><surname>Hafner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pieter</forename><surname>Abbeel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">3</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Ddil: Diversity enhancing diffusion distillation with imitation learning</title>
+		<author>
+			<persName><forename type="first">Risheek</forename><surname>Garrepalli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shweta</forename><surname>Mahajan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Munawar</forename><surname>Hayat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fatih</forename><surname>Porikli</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2410.11971</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Mean flows for one-step generative modeling</title>
+		<author>
+			<persName><forename type="first">Zhengyang</forename><surname>Geng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingyang</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingjian</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zico</forename><surname>Kolter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">38</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Geneval: An object-focused framework for evaluating textto-image alignment</title>
+		<author>
+			<persName><forename type="first">Dhruba</forename><surname>Ghosh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hannaneh</forename><surname>Hajishirzi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ludwig</forename><surname>Schmidt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Anyflow: Any-step video diffusion model with on-policy flow map distillation</title>
+		<author>
+			<persName><forename type="first">Yuchao</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guian</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxin</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weijia</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Han</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><forename type="middle">Zheng</forename><surname>Shou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Computer Vision</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2007">2026. 1, 2, 5, 7</date>
+			<biblScope unit="page" from="163" to="181" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yoav</forename><surname>Hacohen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nisan</forename><surname>Chiprut</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benny</forename><surname>Brazowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Shalem</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dudu</forename><surname>Moshe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eitan</forename><surname>Richardson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eran</forename><surname>Levin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guy</forename><surname>Shiran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nir</forename><surname>Zabari</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ori</forename><surname>Gordon</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2501.00103</idno>
+		<title level="m">Ltx-video: Realtime video latent diffusion</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Ho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Salimans</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2207.12598</idno>
+		<title level="m">Classifier-free diffusion guidance</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Video diffusion models</title>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Ho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Salimans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexey</forename><surname>Gritsenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><surname>Chan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Norouzi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Fleet</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="8633" to="8646" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<title level="m" type="main">Ella: Equip diffusion models with llm for enhanced semantic alignment</title>
+		<author>
+			<persName><forename type="first">Xiwei</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixiao</forename><surname>Fang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pei</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gang</forename><surname>Yu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2403.05135</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Self forcing: Bridging the train-test gap in autoregressive video diffusion</title>
+		<author>
+			<persName><forename type="first">Xun</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhengqi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guande</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingyuan</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eli</forename><surname>Shechtman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2026">2026. 1, 2, 5, 12</date>
+			<biblScope unit="volume">38</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Vbench: Comprehensive benchmark suite for video generative models</title>
+		<author>
+			<persName><forename type="first">Ziqi</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yinan</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiashuo</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenyang</forename><surname>Si</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuming</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanhan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianxing</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingyang</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nattapol</forename><surname>Chanpaisit</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="21807" to="21818" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Spatiotemporal skip guidance for enhanced video diffusion sampling</title>
+		<author>
+			<persName><forename type="first">Junha</forename><surname>Hyung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kinam</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Susung</forename><surname>Hong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Min-Jung</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jaegul</forename><surname>Choo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Consistency trajectory models: Learning probability flow ode trajectory of diffusion</title>
+		<author>
+			<persName><forename type="first">Dongjun</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chieh-Hsin</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weihsiang</forename><surname>Liao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Naoki</forename><surname>Murata</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhta</forename><surname>Takida</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Toshimitsu</forename><surname>Uesaka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yutong</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuki</forename><surname>Mitsufuji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefano</forename><surname>Ermon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<monogr>
+		<title level="m" type="main">Pick-a-pic: An open dataset of user preferences for text-to-image generation. Advances in neural information processing systems</title>
+		<author>
+			<persName><forename type="first">Yuval</forename><surname>Kirstain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Polyak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Uriel</forename><surname>Singer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shahbuland</forename><surname>Matiana</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joe</forename><surname>Penna</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Omer</forename><surname>Levy</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<author>
+			<persName><forename type="first">Weijie</forename><surname>Kong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zijian</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rox</forename><surname>Min</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zuozhuo</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jin</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiangfeng</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xin</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianwei</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2412.03603</idno>
+		<title level="m">A systematic framework for large video generative models</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yaron</forename><surname>Lipman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ricky Tq</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heli</forename><surname>Ben-Hamu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2210.02747</idno>
+		<title level="m">Maximilian Nickel, and Matt Le. Flow matching for generative modeling</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<title level="m" type="main">Flow straight and fast: Learning to generate and transfer data with rectified flow</title>
+		<author>
+			<persName><forename type="first">Xingchao</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengyue</forename><surname>Gong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiang</forename><surname>Liu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2209.03003</idno>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Simplifying, stabilizing and scaling continuous-time consistency models</title>
+		<author>
+			<persName><forename type="first">Cheng</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Song</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">Latent consistency models: Synthesizing highresolution images with few-step inference</title>
+		<author>
+			<persName><forename type="first">Simian</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiqin</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Longbo</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hang</forename><surname>Zhao</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2310.04378</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">A reduction of imitation learning and structured prediction to noregret online learning</title>
+		<author>
+			<persName><forename type="first">Stéphane</forename><surname>Ross</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoffrey</forename><surname>Gordon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Drew</forename><surname>Bagnell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the fourteenth international conference on artificial intelligence and statistics</title>
+		<meeting>the fourteenth international conference on artificial intelligence and statistics</meeting>
+		<imprint>
+			<date type="published" when="2011">2011. 1, 2, 3</date>
+			<biblScope unit="page" from="627" to="635" />
+		</imprint>
+	</monogr>
+	<note>JMLR Workshop and Conference Proceedings</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Align your flow: Scaling continuous-time flow map distillation</title>
+		<author>
+			<persName><forename type="first">Amirmojtaba</forename><surname>Sabour</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanja</forename><surname>Fidler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karsten</forename><surname>Kreis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2026">2026. 1, 2, 3</date>
+			<biblScope unit="volume">38</biblScope>
+			<biblScope unit="page" from="146459" to="146512" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<title level="m" type="main">Progressive distillation for fast sampling of diffusion models</title>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Salimans</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Ho</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2202.00512</idno>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<title level="m" type="main">Parallel decoding distillation for fast image and video generation</title>
+		<author>
+			<persName><forename type="first">Neta</forename><surname>Shaul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chao</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Arash</forename><surname>Vahdat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julius</forename><surname>Berner</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2607.26004</idno>
+		<imprint>
+			<date type="published" when="2026">2026. 1, 2, 3, 5, 6, 7, 13</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Motionstream: Real-time video generation with interactive motion controls</title>
+		<author>
+			<persName><forename type="first">Joonghyuk</forename><surname>Shin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhengqi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun-Yan</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jaesik</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eli</forename><surname>Shechtman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xun</forename><surname>Huang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="7381" to="7406" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yang</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Prafulla</forename><surname>Dhariwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Sutskever</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">;</forename><surname>Team Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baole</forename><surname>Ai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chaojie</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chen-Wei</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Di</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feiwu</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haiming</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianxiao</forename><surname>Yang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2303.01469</idno>
+		<idno>arXiv:2503.20314</idno>
+		<title level="m">Open and advanced large-scale video generative models</title>
+		<imprint>
+			<date type="published" when="2005">2023. 1, 2 [35. 2025. 1, 2, 5</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+	<note>Consistency models</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<title level="m" type="main">Phased consistency models. Advances in neural information processing systems</title>
+		<author>
+			<persName><surname>Fu-Yun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhaoyang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><forename type="middle">W</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dazhong</forename><surname>Bergman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqiang</forename><surname>Lingelbach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weikang</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guanglu</forename><surname>Bian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Liu</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="83951" to="84009" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Videomae v2: Scaling video masked autoencoders with dual masking</title>
+		<author>
+			<persName><forename type="first">Limin</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bingkun</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyu</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhan</forename><surname>Tong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yinan</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yali</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Qiao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Vidprom: A million-scale real prompt-gallery dataset for text-to-video diffusion models</title>
+		<author>
+			<persName><forename type="first">Wenhao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Yang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page">12</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<monogr>
+		<author>
+			<persName><forename type="first">Chenfei</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiahao</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingren</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junyang</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaiyuan</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kun</forename><surname>Yan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sheng-Ming</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiao</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yilei</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2508.02324</idno>
+		<title level="m">Qwen-image technical report</title>
+		<imprint>
+			<date type="published" when="2025">2025. 1, 2, 5, 13</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<title level="m" type="main">Human preference score v2: A solid benchmark for evaluating human preferences of text-to-image synthesis</title>
+		<author>
+			<persName><forename type="first">Xiaoshi</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiming</forename><surname>Hao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqiang</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixiong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feng</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongsheng</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2306.09341</idno>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">5</biblScope>
+			<biblScope unit="page">13</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Improved distribution matching distillation for fast image synthesis</title>
+		<author>
+			<persName><forename type="first">Michaël</forename><surname>Tianwei Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taesung</forename><surname>Gharbi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eli</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fredo</forename><surname>Shechtman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><forename type="middle">T</forename><surname>Durand</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Freeman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2006">2024. 1, 2, 5, 6</date>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="47455" to="47487" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">One-step diffusion with distribution matching distillation</title>
+		<author>
+			<persName><forename type="first">Michaël</forename><surname>Tianwei Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Gharbi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eli</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fredo</forename><surname>Shechtman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><forename type="middle">T</forename><surname>Durand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taesung</forename><surname>Freeman</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Park</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2024 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">From slow bidirectional to fast autoregressive video diffusion models</title>
+		<author>
+			<persName><forename type="first">Qiang</forename><surname>Tianwei Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fredo</forename><surname>William T Freeman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eli</forename><surname>Durand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xun</forename><surname>Shechtman</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Huang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<author>
+			<persName><forename type="first">Jiawei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyu</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nanye</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Long</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongyu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qifeng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongdong</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2610.18472</idno>
+		<title level="m">Simplifying and improving on-policy distillation for few-step diffusion</title>
+		<imprint>
+			<date type="published" when="2007">2026. 1, 2, 3, 5, 6, 7</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<monogr>
+		<title level="m" type="main">Codmd: Copula-aware distribution matching distillation for fast video generation</title>
+		<author>
+			<persName><forename type="first">Wenhu</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kun</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Changyuan</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiyao</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuechen</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenbo</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiajun</forename><surname>Zha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingyi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kang</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaya</forename><surname>Jia</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.21982</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Unipc: A unified predictor-corrector framework for fast sampling of diffusion models</title>
+		<author>
+			<persName><forename type="first">Wenliang</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lujia</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongming</forename><surname>Rao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiwen</forename><surname>Lu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page">7</biblScope>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">Large scale diffusion distillation via score-regularized continuous-time consistency</title>
+		<author>
+			<persName><forename type="first">Kaiwen</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuji</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qianli</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huayu</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jintao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yogesh</forename><surname>Balaji</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianfei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming-Yu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qinsheng</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2007">2026. 1, 2, 5, 7</date>
+			<biblScope unit="page" from="2582" to="2603" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Terminal velocity matching</title>
+		<author>
+			<persName><forename type="first">Linqi</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mathias</forename><surname>Parger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ayaan</forename><surname>Haque</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaming</forename><surname>Song</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="87506" to="87530" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Score identity distillation: Exponentially fast distillation of pretrained diffusion models for one-step generation</title>
+		<author>
+			<persName><forename type="first">Mingyuan</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huangjie</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhendong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mingzhang</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hai</forename><surname>Huang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Forty-first International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<monogr>
+		<title level="m" type="main">Causal forcing: Autoregressive diffusion distillation done right for high-quality real-time interactive video generation</title>
+		<author>
+			<persName><forename type="first">Hongzhou</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Min</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guande</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hang</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chongxuan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2602.02214</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page">2</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

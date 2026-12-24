@@ -1,0 +1,834 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Low-Precision Quantization for Efficient Nearest Neighbor Search</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Anthony</forename><surname>Ko</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Iman</forename><surname>Keivanloo</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Vihan</forename><surname>Lakshman</surname></persName>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Eric</forename><surname>Schkufza</surname></persName>
+							<email>eschkufz@amazon.com</email>
+						</author>
+						<title level="a" type="main">Low-Precision Quantization for Efficient Nearest Neighbor Search</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">BE686450C6CF05670CB57AAF76D3BBC4</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:53+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Fast 𝑘-Nearest Neighbor search over real-valued vector spaces (Knn) is an important algorithmic task for information retrieval and recommendation systems. We present a method for using reduced precision to represent vectors through quantized integer values, enabling both a reduction in the memory overhead of indexing these vectors and faster distance computations at query time. While most traditional quantization techniques focus on minimizing the reconstruction error between a point and its uncompressed counterpart, we focus instead on preserving the behavior of the underlying distance metric. Furthermore, our quantization approach is applied at the implementation level and can be combined with existing Knn algorithms. Our experiments on both open source and proprietary datasets across multiple popular Knn frameworks validate that quantized distance metrics can reduce memory by 60% and improve query throughput by 30%, while incurring only a 2% reduction in recall.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">INTRODUCTION</head><p>Knn search has become increasingly prevalent in machine learning applications and large-scale data systems for information retrieval <ref type="bibr" target="#b13">[14]</ref> and recommendation systems targeting images <ref type="bibr" target="#b0">[1]</ref>, audio <ref type="bibr" target="#b18">[19]</ref>, video <ref type="bibr" target="#b28">[29]</ref>, and textual data <ref type="bibr" target="#b26">[27]</ref>. The classical form of the problem is the following: given a query vector 𝔮 ∈ R 𝑑 , a distance metric 𝜙, and a set of vectors I, where each 𝑥 ∈ I is also in R 𝑑 , find the set of 𝑘 vectors in I with the smallest distance to 𝔮.</p><p>Most methods for improving the performance of Knn focus on pruning the search space through the use of efficient data structures <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b17">18,</ref><ref type="bibr" target="#b19">20,</ref><ref type="bibr" target="#b27">28]</ref>. Some methods also use compressed vector representations that trade a minimal loss of accuracy for orders of magnitude of compression <ref type="bibr" target="#b10">[11]</ref>. This property allows these applications to scale to datasets which might not otherwise fit in physical memory. Common to all of these approaches, however, is that the computation of distances involves full-precision floating-point operations, often to the detriment of performance and memory overhead.</p><p>In practice, we observe that Knn corpora found in both industry <ref type="bibr" target="#b19">[20]</ref> and open source datasets <ref type="bibr" target="#b3">[4]</ref> are dramatically overprovisioned in terms of the range and precision that they can represent. For example, Figure <ref type="figure" target="#fig_0">1</ref> plots the distribution of feature values from a product embedding dataset used by a large e-commerce search engine. The data is highly-structured, with values observed exclusively in the range (-.125, .125). The distribution is consistent across dimensions, with the majority of values (50%) observed in the narrow band ±(.125, .08). This observation suggests a novel vector quantization method which focuses on feature-wise quantization. Given a corpus of vectors, we perform a data-driven analysis to determine the range of values that appear in practice and then quantize both the corpus and the distance function we intend to use into the lowestprecision integer domain that can capture the relative positions of the points in that set. As long as the quantization is distance preserving in the quantized space, the loss in recall is minimized. As a simple example, consider the following one-dimensional vectors (i.e. points) {1.23, 2.34, 3.09, 1.4𝑒7}. We can safely map these points into a smaller integer space of {1, 2, 3, 4} without considerable loss of recall in nearest-neighbors. The third point remains the nearest neighbor of the fourth, even after its value is altered by seven orders of magnitude.</p><p>This approach has two major consequences. First, by using a compact representation (say, int8), it is possible to reduce memory overhead and scale to larger datasets. This has direct implications on storage-specific design decisions and, hence, efficiency since an algorithm that stores vectors on disk will present significantly different performance properties than one which stores them in physical memory. Secondly, primitive computations involving integer data types can be more efficient than their floating-point counterparts. This implies that our approach can be combined with existing indexing-based KNN frameworks <ref type="bibr" target="#b17">[18,</ref><ref type="bibr" target="#b20">21]</ref> as a mechanism for replacing full-precision vectors with compact integer alternatives, and obtaining reductions in runtime overhead.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">RELATED WORK</head><p>A large body of work in the Knn literature focuses on non-quantizationbased approximate methods for performing inner product and nearest neighbor search. Locality sensitive hashing <ref type="bibr" target="#b1">[2,</ref><ref type="bibr" target="#b25">26]</ref>, tree-based methods <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b22">23]</ref>, and graph-based methods <ref type="bibr" target="#b11">[12,</ref><ref type="bibr" target="#b20">21]</ref> focus on achieving non-exhaustive search by partitioning the search space. Other work <ref type="bibr" target="#b12">[13]</ref> focuses on learning short binary codes which can be searched using Hamming distances.</p><p>The seminal work which describes the application of quantization to Knn is product quantization <ref type="bibr" target="#b15">[16]</ref>. In product quantization, the original vector space is decomposed into a Cartesian product of lower dimensional subspaces, and vector quantization is performed in each subspace independently. Vector quantization approximates a vector 𝑥 ∈ R 𝑑 by finding the closest quantizer in a codebook C</p><formula xml:id="formula_0">𝜙 𝑉 𝑄 (𝑥; C) = argmin 𝑐 ∈{C 𝑗 } ∥𝑥 -𝑐 ∥ 2</formula><p>where C ∈ R 𝑑×𝑚 is a vector quantization codebook with 𝑚 codewords, and the 𝑗-th column C 𝑗 represents the 𝑗-th quantizer. This approach can be extended to 𝐾 subspaces. Numerous improvements have been proposed to this approach with the aim of reducing subspace dependencies <ref type="bibr" target="#b8">[9,</ref><ref type="bibr" target="#b24">25]</ref>, including additive quantization <ref type="bibr" target="#b4">[5]</ref>, composite quantization <ref type="bibr" target="#b29">[30,</ref><ref type="bibr" target="#b30">31]</ref> and stacked quantization <ref type="bibr" target="#b21">[22]</ref>. Our approach is complementary to these approaches in the sense that one can either replace the original dataset with low-precision quantized vectors or use it after the codebook mapping step for calculating the distance computations at query time.</p><p>A closely related recent work is that of Guo et al. <ref type="bibr" target="#b9">[10]</ref>, who proposed an anisotropic vector quantization scheme called ScaNN which, using an insight similar to ours, modifies the product quantization objective function to minimize the relative distance between vectors as opposed to the reconstruction distance. We note that our work and ScaNN are complementary. We make the same observations, but pursue them differently. ScaNN reformulates existing quantization approaches in terms of a new, relative distancepreserving optimization criteria. In this work, we do not make modifications to the underlying algorithms; instead, we modify them at the implementation level by utilizing efficient integer computations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">LOW PRECISION VECTOR QUANTIZATION 3.1 Problem Formulation</head><p>We propose a quantization family (Q, 𝜙) which is a combination of quantization function Q : R 𝑑 → Z 𝑑 and distance function 𝜙 : Z 𝑑 × Z 𝑑 → Z. Following the notation in <ref type="bibr" target="#b5">[6]</ref> we first introduce the notion of a search problem. In this work, we focus on the maximum inner product (MIP) search problem, namely the task of retrieving the items having the largest inner product with a query vector 𝑞 ∈ R 𝑑 . With this definition in hand, we can formalize the concept of a quantization between search problems, which is a preprocessing step designed to improve search efficiency.</p><p>Definition 2. 𝑆 2 (I ′ , 𝔮 ′ , 𝑑 2 ) is a quantization of an original search problem 𝑆 1 (I, 𝔮, 𝑑 1 ) if there exist functions 𝑔 : I → I ′ and ℎ : 𝔮 → 𝔮 ′ such that 𝑆 2 is partial distance preserving meaning.</p><formula xml:id="formula_1">if 𝑑 1 (𝑎, 𝔮) &lt; 𝑑 1 (𝑏, 𝔮) then 𝑑 2 (𝑔(𝑎), ℎ(𝔮)) ≤ 𝑑 2 (𝑔(𝑏), ℎ(𝔮))</formula><p>Distance preservation implies that if the triangle inequality holds in the original distance space, it still holds in the quantized space. Thus, metrics which satisfy this property remain valid for quantized vectors. Using the standard definition of recall (the fraction of nearest neighbors retained by the quantized computation) we note that the loss of recall for these metrics arises solely from the equality relaxation. We discuss the practical consequences of this property further in our experimental evaluations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Methodology</head><p>For MIP, we propose a simple quantization function which ensures that relative distances for nearest neighbors are preserved and accepts some errors for instances which are further apart. For a given bit-width 𝐵, we use a clamped linear function with constants to quantize the 𝑖-th dimension of a vector 𝑥 as described below</p><formula xml:id="formula_2">Q (𝑥 𝑖 ) =            2 𝐵 • 𝑥 𝑖 -𝑘 𝑖 𝑆 𝑖 𝑒 -𝑆 𝑖 𝑏 if 𝑥 𝑖 ∈ [𝑆 𝑖 𝑏 , 𝑆 𝑖 𝑒 ] -2 𝐵-1 if 𝑥 𝑖 &lt; 𝑆 𝑖 𝑏 2 𝐵-1 if 𝑥 𝑖 &gt; 𝑆 𝑖 𝑒 (<label>1</label></formula><formula xml:id="formula_3">)</formula><p>where 𝑘 𝑖 , 𝑆 𝑖 𝑒 , 𝑆 𝑖 𝑏 are non-negative normalizing constants set per dimension. This non-negativity property ensures that distances are partially preserved as described in Definition 2. Our goal is to learn Q (𝑥 𝑖 ). Towards this end, we assume that the elements of a vector are independent of one another, and vectors are conditionally independent given an element. These are strong assumptions, but as we show in Section 5.1, are borne out in practice. This leads to the following expression for the likelihood of the data set 𝐼 .</p><formula xml:id="formula_4">𝜃 = arg max 𝜃 𝑥 ∈𝐼 𝑖 P(𝑥 𝑖 ; 𝜃 )</formula><p>Parameterizing P as N (𝜇, 𝜎) we estimate 𝜃 𝑖 for each dimension in 𝐼 . The values of (𝜇 𝑖 , 𝜎 𝑖 ) can then be used to set the constants in Equation 1. Given a budget of 2 𝐵 where 𝐵 is the number of bits per dimension, we set 𝑆 𝑖 𝑏 = 𝜇 𝑖 -𝜎 𝑖 , 𝑆 𝑖 𝑒 = 𝜇 𝑖 + 𝜎 𝑖 , and 𝑘 𝑖 = 𝜇 𝑖 . Extending this approach to datasets with high interdimensional variance or a significant numbers of outliers, would be straightforward if tedious, and require additional normalization constants for both scale and offset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">IMPLEMENTATION</head><p>This section describes our simplifying assumptions based on the highly structured nature of the datasets we consider. As noted in Section 1, these properties are commonplace in both the literature and industry.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Interdimensional Uniformity</head><p>As suggested by Figure <ref type="figure" target="#fig_0">1</ref>, interdimensional variance tends to decrease for datasets with a large number of dimensions. Furthermore, many datasets are normalized to the unit ball during preprocessing. Thus, for these low-variance datasets, we assume a constant mean 𝜇 and standard deviation 𝜎 across all dimensions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Intradimensional Uniformity</head><p>For datasets with significantly low intradimensional variance, we relax the definition of 𝑆 𝑖 𝑏 and 𝑆 𝑖 𝑒 to allow for higher precision. Specifically, for low-variance dimensions, even modestly sized values of 𝐵 are sufficient for covering the range of values which we observe in practice. Thus rather than clamp Q (𝑥 𝑖 ) to a single standard deviation, we use the absolute maximum value observed in a given dimension and rely on standard techniques to discard outliers. We focus our evaluation on the Hierarchical Navigable Small World (HNSW) algorithm <ref type="bibr" target="#b20">[21]</ref>, which has consistently measured as one of the top-performing methods on public benchmarks and remains a popular choice for industry applications. HNSW is a graph traversal algorithm that involves constructing a layered graph from the set of vector embeddings. To measure the scalability of our proposed techniques on a real-world dataset, we focus our evaluation on a collection of 60 million vector representations of products sampled from the catalog of a large e-commerce search engine, using the approach described in <ref type="bibr" target="#b23">[24]</ref> to learn the embeddings. We refer to this benchmark as PRODUCT60M. This benchmark also provides 1000 search queries represented by embeddings in the same semantic search space, which we used for recall measurements. In addition, to provide evidence of the generality of our approach, we also consider two additional popular Knn algorithms, namely FAISS <ref type="bibr" target="#b16">[17]</ref> and NGT <ref type="bibr" target="#b14">[15]</ref>, and two public benchmark datasets from Aumüller et al. <ref type="bibr" target="#b2">[3]</ref>. In all of our experiments, we fix 𝑘, the number of nearest neighbors to retrieve, to 100. We analyzed each of these algorithms with and without compressing the embedding vectors and report results relating to (1) memory footprint, (2) indexing time, (3) throughput, and (4) recall. All experiments were run on a single AWS r5n.24xlarge instance with Xeon(R) Platinum CPU 2.50GHz. For measuring indexing time, we used all available CPU cores. For measuring throughput, we used a single thread.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">EVALUATION 5.1 Algorithms and Datasets</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Experimental Design</head><p>We used an open source implementation of HNSW known as HN-SWLib<ref type="foot" target="#foot_0">foot_0</ref> . HNSWlib supports only float32 for both indexing and the computation of inner product distance. In order to use int8 for this analysis, we extended the implementation to support both indexing and similarity search on dense embedding vectors represented by int8 arrays. HNSW uses three hyper parameters referred to as EFC, M, and EFS. These parameters have an effect on memory, build time, recall, and throughput. The EFC parameter sets the number of closest elements to the query that are stored within each layer of the HNSW graph during construction time, implying that a higher EFC leads to a more accurate search index but at the cost of a longer build time; the M parameter determines the maximum number of outgoing edges in the graph and heavily influences the memory footprint of the search index; finally, the EFS parameter is analogous to EFC except that it controls the number of neighbors dynamically stored at search time. In this study, we considered a range of values for each hyper parameter when we measured performance. We used two M values, 32 and 48, values from 300 to 700 in increments of 100 for EFC, and 300 to 800 in increments of 50 for EFS.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Evaluation Metrics</head><p>We divide our metrics into two distinct categories: search performance and search quality. For performance, we focused on throughput, the number of queries the algorithm can process per unit of time, and index build time. We measure throughput by evaluating a test query, recording its execution time with no other processes running, and then returning the reciprocal value as a measure of queries per second (QPS). Following the standard in the literature, our primary metric for measuring search quality is recall, defined as</p><formula xml:id="formula_5">|𝑆 𝐸 ∩𝑆 𝐴 | |𝑆 𝐸 |</formula><p>where 𝑆 𝐸 is the set of results returned by an exact Knn search and 𝑆 𝐴 is the items retrieved by our approximation algorithm.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.4">Build time and Memory</head><p>We built two groups of HNSW indexes for each of the hyper parameter combinations reported above. The first group was built using the original floating point embedding vectors. The second group was built by compressing those vectors using the method described in Section 4. Table <ref type="table" target="#tab_0">1</ref> summarizes our observations on build time and memory footprint for the two groups, and shows a noticeable improvement for the compressed indexes. Specifically, the int8 indices required approximately half the memory and build time of the float32 indices. We note that the transition from float32 to int8 did not produce a linear decrease in memory. This is due to the overhead of HNSW's indexing graph data structure which consists entirely of native pointers. The results were computed for several parameter settings which have a non-trivial effect on throughput. The int8 indexes produce higher throughput than the float32 indices. This phenomenon is likely due to the reduced overhead of native int8 operations versus native float32 operations. We observed that there is a negative non-linear association between the search parameter EFS and QPS. This is expected, as higher EFS values correspond to longer search times.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.5">Throughput</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.6">Recall</head><p>As noted in Section 3, the primary source of recall loss for distance metrics which obey the triangle inequality is equality relaxation. Figure <ref type="figure" target="#fig_2">2</ref> reports the relationship between HNSW parameters and recall. The original float32 indices achieve a higher overall recall than the compressed int8 indices, but only by around 2%. Furthermore, as the value of the search parameter EFS increases, so too does recall. This observation suggests that our quantization scheme achieves its goal of preserving relative distances for nearest neighbors at the cost of accepting some aliasing errors for points which are further apart. We also see similar small losses in recall when we evaluated on additional algorithms and datasets, as shown in Tables <ref type="table" target="#tab_1">2</ref> and <ref type="table">3</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.7">Extended Evaluation</head><p>Our primary evaluation used HNSWlib along with the PROD-UCT60M dataset due to the observation that HNSW offered the best recall-QPS tradeoff. However, to provide some evidence for the generality of our approach and its expected performance on other domains and algorithms, we consider two other KNN algorithms and public datasets, specifically the FAISS <ref type="bibr" target="#b16">[17]</ref> exact search implementation and Neighborhood Graph and Tree (NGT) <ref type="bibr" target="#b14">[15]</ref>.</p><p>In addition to the search dataset described in Section 4 we used two public data sets from the KNN benchmark <ref type="bibr" target="#b2">[3]</ref>. The SIFT and Glove100 datasets have dimensions of 128 and 100 respectively, and Table 3: (float32) versus compressed (int8) data sets using Neighborhood Graph and Tree (NGT).</p><p>consist of approximately 1 million vectors each. Each data set has its own 1000 vector test set along with 100 true neighbors for each test vector. Table <ref type="table" target="#tab_1">2</ref> reports the performance of FAISS both before and after quantization. Table <ref type="table">3</ref> reports the same for NGT. In both cases we were able to achieve comparable improvements in runtime and memory consumption at a slightly larger, though still modest, decrease in recall of 2 -6%.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">FUTURE WORK AND CONCLUSION</head><p>We propose a low precision quantization technique based on the observation that most real-world vector datasets are concentrated in a narrow range that does not require full float32 precision. We applied this technique to the HNSW Knn algorithm and obtained a 60% reduction in memory overhead and a 30% increase in throughput at only a 2% reduction in recall. We also provided evidence of the generality of our method by obtaining similar performance improvements on the FAISS exact search and NGT frameworks. For future work, we hope to further demonstrate the generality of our technique by evaluating on additional Knn algorithms and realworld benchmark datasets and extend our evaluation to additional distance metrics.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure1: Distribution of values in a dataset of 100 million product embeddings derived from a large e-commerce catalog. We observe that the values comprising these embeddings cluster in a very narrow band.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Definition 1 .</head><label>1</label><figDesc>A search problem 𝑆 (I, Q, 𝑑) consists of a set of 𝑛 items I = {𝑥 1 , 𝑥 2 , . . . , 𝑥 𝑛 } , a set of queries Q and a search function 𝑑 : I × Q → {1, 2, . . . , 𝑛} such that the search function 𝑑 retrieves the index of an item in I for a given query 𝔮 ∈ Q.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: QPS and Recall versus EFS. Quantization results in higher overall QPS at only a slight decrease in recall.</figDesc><graphic coords="4,53.80,83.69,564.48,125.06" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 2</head><label>2</label><figDesc>Figure 2 plots QPS as a function of the HNSW search parameter, EFS.The results were computed for several parameter settings which have a non-trivial effect on throughput. The int8 indexes produce higher throughput than the float32 indices. This phenomenon is likely due to the reduced overhead of native int8 operations versus native float32 operations. We observed that there is a negative non-linear association between the search parameter EFS and QPS. This is expected, as higher EFS values correspond to longer search times.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Build time and memory for HNSWlib indices with different parameters, applied to a 60MM dataset. Quantization reduces memory overhead and improves build time.</figDesc><table><row><cell>Config (EFC, M)</cell><cell cols="2">Build Time</cell><cell cols="2">Memory (GB)</cell></row><row><cell></cell><cell>fp32</cell><cell>int8</cell><cell>fp32</cell><cell>int8</cell></row><row><cell>300, 32</cell><cell>1h 22 min</cell><cell>44 min</cell><cell cols="2">83.45 37.36</cell></row><row><cell>300, 48</cell><cell>1h 20 min</cell><cell>50 min</cell><cell cols="2">91.11 45.03</cell></row><row><cell>400, 32</cell><cell>1h 38 min</cell><cell>59 min</cell><cell cols="2">83.45 37.36</cell></row><row><cell>400, 48</cell><cell cols="4">1h 51 min 1h 6 min 91.11 45.03B</cell></row><row><cell>600, 32</cell><cell cols="4">2h 32 min 1h 20 min 83.45 37.36</cell></row><row><cell>600, 48</cell><cell cols="4">2h 55 min 1h 40 min 91.11 45.03</cell></row><row><cell>700, 32</cell><cell cols="4">3h 0 min 1h 42 min 83.45 37.36</cell></row><row><cell>700, 48</cell><cell cols="4">3h 22 min 1h 58 min 91.11 45.03</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>(float32) versus compressed (int8) datasets using FAISS exhaustive nearest neighbor search.</figDesc><table><row><cell>Dataset</cell><cell cols="3">Distance type Recall@100</cell></row><row><cell></cell><cell></cell><cell cols="2">fp32 int8</cell></row><row><cell>SIFT</cell><cell>L2</cell><cell cols="2">0.999 0.974</cell></row><row><cell>Glove100</cell><cell>Angular</cell><cell>1.0</cell><cell>0.943</cell></row><row><cell>PRODUCT60M</cell><cell>IP</cell><cell>1.0</cell><cell>0.983</cell></row><row><cell>Dataset</cell><cell cols="3">Distance type Recall@100</cell></row><row><cell></cell><cell></cell><cell cols="2">fp32 int8</cell></row><row><cell>SIFT</cell><cell>L2</cell><cell cols="2">0.999 0.974</cell></row><row><cell>Glove100</cell><cell>Angular</cell><cell cols="2">0.991 0.943</cell></row><row><cell>PRODUCT60M</cell><cell>IP</cell><cell cols="2">0.972 0.949</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>https://github.com/nmslib/hnswlib</p></note>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">KNN Based Image Classification Relying on Local Feature Similarity</title>
+		<author>
+			<persName><forename type="first">Giuseppe</forename><surname>Amato</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabrizio</forename><surname>Falchi</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/1862344.1862360</idno>
+		<ptr target="https://doi.org/10.1145/1862344.1862360" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Third International Conference on SImilarity Search and APplications</title>
+		<meeting>the Third International Conference on SImilarity Search and APplications<address><addrLine>Istanbul, Turkey; New York, NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="101" to="108" />
+		</imprint>
+	</monogr>
+	<note>SISAP &apos;10)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Practical and optimal LSH for angular distance</title>
+		<author>
+			<persName><forename type="first">Alexandr</forename><surname>Andoni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piotr</forename><surname>Indyk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thijs</forename><surname>Laarhoven</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Razenshteyn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ludwig</forename><surname>Schmidt</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="1225" to="1233" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">ANN-Benchmarks: A Benchmarking Tool for Approximate Nearest Neighbor Algorithms</title>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Aumüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Erik</forename><surname>Bernhardsson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><forename type="middle">John</forename><surname>Faithfull</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1807.05614</idno>
+		<ptr target="http://arxiv.org/abs/1807.05614" />
+		<imprint>
+			<date type="published" when="2018">2018. 2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">ANN-Benchmarks: A benchmarking tool for approximate nearest neighbor algorithms</title>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Aumüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Erik</forename><surname>Bernhardsson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><forename type="middle">John</forename><surname>Faithfull</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.is.2019.02.006</idno>
+		<ptr target="https://doi.org/10.1016/j.is.2019.02.006" />
+	</analytic>
+	<monogr>
+		<title level="j">Inf. Syst</title>
+		<imprint>
+			<biblScope unit="volume">87</biblScope>
+			<date type="published" when="2020">2020. 2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Additive quantization for extreme vector compression</title>
+		<author>
+			<persName><forename type="first">Artem</forename><surname>Babenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Victor</forename><surname>Lempitsky</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="931" to="938" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Speeding up the xbox recommender system using a euclidean transformation for inner-product spaces</title>
+		<author>
+			<persName><forename type="first">Yoram</forename><surname>Bachrach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yehuda</forename><surname>Finkelstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ran</forename><surname>Gilad-Bachrach</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liran</forename><surname>Katzir</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Koenigstein</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nir</forename><surname>Nice</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ulrich</forename><surname>Paquet</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 8th ACM Conference on Recommender systems</title>
+		<meeting>the 8th ACM Conference on Recommender systems</meeting>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="257" to="264" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Random projection trees and low dimensional manifolds</title>
+		<author>
+			<persName><forename type="first">Sanjoy</forename><surname>Dasgupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoav</forename><surname>Freund</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the fortieth annual ACM symposium on Theory of computing</title>
+		<meeting>the fortieth annual ACM symposium on Theory of computing</meeting>
+		<imprint>
+			<date type="published" when="2008">2008</date>
+			<biblScope unit="page" from="537" to="546" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Fast k nearest neighbor search using GPU</title>
+		<author>
+			<persName><forename type="first">Vincent</forename><surname>Garcia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Debreuve</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michel</forename><surname>Barlaud</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Computer Society Conference on Computer Vision and Pattern Recognition Workshops</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2008">2008. 2008</date>
+			<biblScope unit="page" from="1" to="6" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Optimized product quantization for approximate nearest neighbor search</title>
+		<author>
+			<persName><forename type="first">Tiezheng</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qifa</forename><surname>Ke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="2946" to="2953" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Accelerating large-scale inference with anisotropic vector quantization</title>
+		<author>
+			<persName><forename type="first">Ruiqi</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Philip</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Erik</forename><surname>Lindgren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quan</forename><surname>Geng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Simcha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Chern</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjiv</forename><surname>Kumar</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="3887" to="3896" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huizi</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><forename type="middle">J</forename><surname>Dally</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1510.00149</idno>
+		<title level="m">Deep compression: Compressing deep neural networks with pruning, trained quantization and huffman coding</title>
+		<imprint>
+			<date type="published" when="2015">2015. 2015</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Fanng: Fast approximate nearest neighbour graphs</title>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>Harwood</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Drummond</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="5713" to="5722" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">K-means hashing: An affinitypreserving quantization method for learning binary compact codes</title>
+		<author>
+			<persName><forename type="first">Kaiming</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fang</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE conference on computer vision and pattern recognition</title>
+		<meeting>the IEEE conference on computer vision and pattern recognition</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="2938" to="2945" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Learning Deep Structured Semantic Models for Web Search using Clickthrough Data</title>
+		<author>
+			<persName><forename type="first">Po-Sen</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaodong</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianfeng</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Deng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Acero</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Larry</forename><surname>Heck</surname></persName>
+		</author>
+		<ptr target="https://www.microsoft.com/en-us/research/publication/learning-deep-structured-semantic-models-for-web-search-using-clickthrough-data/" />
+	</analytic>
+	<monogr>
+		<title level="m">ACM International Conference on Information and Knowledge Management (CIKM)</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Optimization of Indexing Based on k-Nearest Neighbor Graph for Proximity Search in High-dimensional Data</title>
+		<author>
+			<persName><forename type="first">Masajiro</forename><surname>Iwasaki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daisuke</forename><surname>Miyazaki</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1810.07355</idno>
+		<ptr target="http://arxiv.org/abs/1810.07355" />
+		<imprint>
+			<date type="published" when="2018">2018. 2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Product quantization for nearest neighbor search</title>
+		<author>
+			<persName><forename type="first">Herve</forename><surname>Jegou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthijs</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cordelia</forename><surname>Schmid</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="117" to="128" />
+			<date type="published" when="2010">2010. 2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthijs</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hervé</forename><surname>Jégou</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1702.08734</idno>
+		<title level="m">Billion-scale similarity search with GPUs</title>
+		<imprint>
+			<date type="published" when="2017">2017. 2017</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Billion-scale similarity search with GPUs</title>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthijs</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hervé</forename><surname>Jégou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Big Data</title>
+		<imprint>
+			<date type="published" when="2019">2019. 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Real-time UAV sound detection and analysis system</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ahn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Ko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><forename type="middle">C</forename><surname>Gallagher</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Sensors Applications Symposium (SAS)</title>
+		<imprint>
+			<biblScope unit="page" from="1" to="5" />
+			<date type="published" when="2017">2017. 2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">FEXIPRO: fast and exact inner product retrieval in recommender systems</title>
+		<author>
+			<persName><forename type="first">Hui</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nam</forename><surname>Tsz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Man</forename><forename type="middle">Lung</forename><surname>Chan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikos</forename><surname>Yiu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Mamoulis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2017 ACM International Conference on Management of Data</title>
+		<meeting>the 2017 ACM International Conference on Management of Data</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="835" to="850" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title level="m" type="main">Efficient and robust approximate nearest neighbor search using hierarchical navigable small world graphs</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Yury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dmitry</forename><forename type="middle">A</forename><surname>Malkov</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Yashunin</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018. 2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<author>
+			<persName><forename type="first">Julieta</forename><surname>Martinez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><forename type="middle">J</forename><surname>Holger H Hoos</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Little</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1411.2173</idno>
+		<title level="m">Stacked quantizers for compositional vector compression</title>
+		<imprint>
+			<date type="published" when="2014">2014. 2014</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Scalable nearest neighbor algorithms for high dimensional data</title>
+		<author>
+			<persName><forename type="first">Marius</forename><surname>Muja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">G</forename><surname>Lowe</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE transactions on pattern analysis and machine intelligence</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="2227" to="2240" />
+			<date type="published" when="2014">2014. 2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Semantic product search</title>
+		<author>
+			<persName><forename type="first">Priyanka</forename><surname>Nigam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiwei</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vijai</forename><surname>Mohan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vihan</forename><surname>Lakshman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weitian</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ankit</forename><surname>Shingavi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Choon</forename><surname>Hui Teo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bing</forename><surname>Yin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining</title>
+		<meeting>the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="2876" to="2885" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Cartesian k-means</title>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Norouzi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">J</forename><surname>Fleet</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="page" from="3017" to="3024" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Asymmetric LSH (ALSH) for sublinear time maximum inner product search (MIPS)</title>
+		<author>
+			<persName><forename type="first">Anshumali</forename><surname>Shrivastava</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ping</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="page" from="2321" to="2329" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Full Text Search Engine as Scalable k-Nearest Neighbor Recommendation System</title>
+		<author>
+			<persName><forename type="first">Ján</forename><surname>Suchal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pavol</forename><surname>Návrat</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Artificial Intelligence in Theory and Practice III</title>
+		<editor>
+			<persName><forename type="first">Max</forename><surname>Bramer</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Berlin Heidelberg; Berlin, Heidelberg</addrLine></address></meeting>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2010">2010</date>
+			<biblScope unit="page" from="165" to="173" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Exact and approximate maximum inner product search with lemp</title>
+		<author>
+			<persName><forename type="first">Christina</forename><surname>Teflioudi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rainer</forename><surname>Gemulla</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Transactions on Database Systems (TODS)</title>
+		<imprint>
+			<biblScope unit="volume">42</biblScope>
+			<biblScope unit="page" from="1" to="49" />
+			<date type="published" when="2016">2016. 2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Weight Based KNN Recommender System</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Liao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2013 5th International Conference on Intelligent Human-Machine Systems and Cybernetics</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="449" to="452" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Composite Quantization for Approximate Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Ting</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chao</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingdong</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICML</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<biblScope unit="volume">2</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Sparse composite quantization</title>
+		<author>
+			<persName><forename type="first">Ting</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guo-Jun</forename><surname>Qi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinhui</forename><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingdong</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition</title>
+		<meeting>the IEEE Conference on Computer Vision and Pattern Recognition</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="4548" to="4556" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,1158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Parallel Nearest Neighbors in Low Dimensions with Batch Updates</title>
+				<funder ref="#_8Gj6JfH #_dy9mmHA #_abGkws3">
+					<orgName type="full">National Science Foundation</orgName>
+					<orgName type="abbreviated">NSF</orgName>
+				</funder>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2021-11-07">7 Nov 2021</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Guy</forename><forename type="middle">E</forename><surname>Blelloch</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Carnegie Mellon University. † Carnegie Mellon University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Magdalen</forename><surname>Dobson</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Carnegie Mellon University. † Carnegie Mellon University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Parallel Nearest Neighbors in Low Dimensions with Batch Updates</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2021-11-07">7 Nov 2021</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">F121F7BDB15A528E4A85F8870D06AC0F</idno>
+					<idno type="arXiv">arXiv:2111.04182v1[cs.DS]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:51+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>We present a set of parallel algorithms for computing exact k-nearest neighbors in low dimensions. Many k-nearest neighbor algorithms use either a kd-tree or the Morton ordering of the point set; our algorithms combine these approaches using a data structure we call the zd-tree. We show that this combination is both theoretically efficient under common assumptions, and fast in practice. For point sets of size n with bounded expansion constant and bounded ratio, the zd-tree can be built in O(n) work with O(n ) span for constant &lt; 1, and searching for the k-nearest neighbors of a point takes expected O(k log k) time. We benchmark our k-nearest neighbor algorithms against existing parallel k-nearest neighbor algorithms, showing that our implementations are generally faster than the state of the art as well as achieving 75x speedup on 144 hyperthreads. Furthermore, the zd-tree supports parallel batch-dynamic insertions and deletions; to our knowledge, it is the first k-nearest neighbor data structure to support such updates. On point sets with bounded expansion constant and bounded ratio, a batch-dynamic update of size k requires O(k log n/k) work with O(k + polylog(n)) span.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Computing nearest neighbors is one of the most fundamental problems in computer science, with applications in diverse areas ranging from graphics <ref type="bibr" target="#b18">[19,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b32">33,</ref><ref type="bibr" target="#b33">34]</ref> to AI <ref type="bibr" target="#b30">[31]</ref> to as far afield as particle physics <ref type="bibr" target="#b35">[36]</ref>. Research on nearest neighbors can be roughly divided into two areas: one area focuses on computing approximate nearest neighbors in high dimensions, primarily with clustering as an application. The second focuses on exact (or closer to exact) nearest neighbors in lower dimensions, with tasks such as surface reconstruction <ref type="bibr" target="#b2">[3,</ref><ref type="bibr" target="#b23">24]</ref> as a prominent application. This work focuses on the latter category.</p><p>The most common method of computing nearest neighbors in low dimensions is via a kd-tree <ref type="bibr" target="#b8">[9]</ref>, a tree which keeps the entire bounding box of the point set at its root, and whose children represent progressively smaller enclosed bounding boxes. Kd-trees have many applications in point-based graphics, and have been the data structure of choice for many graphics practitioners <ref type="bibr" target="#b32">[33]</ref>, even though other methods have better worstcase guarantees. One of the best kd-tree implementations is Arya et al's <ref type="bibr" target="#b7">[8]</ref>, which has been used widely by researchers <ref type="bibr" target="#b18">[19,</ref><ref type="bibr" target="#b31">32,</ref><ref type="bibr" target="#b33">34]</ref>. Another commonly used library of kd-trees is that of the Computational Geometry Algorithms Library (CGAL) <ref type="bibr" target="#b39">[40]</ref>. Recent work on kd-trees has focused on better theoretical guarantees <ref type="bibr" target="#b34">[35]</ref>, and with better performance in high dimensions <ref type="bibr" target="#b17">[18]</ref>.</p><p>Another approach for computing nearest neighbors uses space-filling curves known as the Morton ordering, z-ordering, or Lebesgue ordering (henceforth Morton ordering). Recursing by splitting the Morton ordering roughly splits space, making it possible to effectively search for nearest neighbors. Two nearest neighbor algorithms that make use of Morton ordering are Chan's minimalist nearest neighbor algorithm <ref type="bibr" target="#b15">[16]</ref>, and Connor and Kumar's k-nearest neighbor graph algorithm <ref type="bibr" target="#b21">[22]</ref>. Other approaches to computing nearest neighbors include well-separated decompositions <ref type="bibr" target="#b14">[15]</ref>, and Delaunay triangulation <ref type="bibr" target="#b10">[11]</ref>.</p><p>Some important considerations when choosing a knearest neighbors algorithm are how it performs (theoretically as well as practically), does it run efficiently in parallel (since todays machines only have multiple processors), what kind of point sets it handles, and whether it supports dynamic updates (since in many applications point sets change over time <ref type="bibr" target="#b38">[39]</ref>). Vaidya <ref type="bibr" target="#b40">[41]</ref> and Callahan and Kosaraju <ref type="bibr" target="#b14">[15]</ref> give strong bounds for general point sets computing all nearest neighbors in O(n log n) time using variants of kd-trees. Chan improved this to O(n) time if the the ratio of the largest distance to the smallest is polynomially bounded <ref type="bibr" target="#b16">[17]</ref>. However these results are limited to static point sets and have not yet shown to be practical. Connor and Kumar give bounds under the assumption of bounded expansion constants <ref type="bibr" target="#b21">[22]</ref> for a practical algorithm they implement. There has also been significant interest in parallel algorithms for the problem. This includes implementations based on MapReduce <ref type="bibr" target="#b1">[2]</ref>, for GPUs <ref type="bibr" target="#b25">[26]</ref>, the STANN library <ref type="bibr" target="#b21">[22]</ref>, and an implementation in CGAL <ref type="bibr" target="#b3">[4]</ref>. Although in principle kd-trees should be able to support dynamic updates we know of no libraries that efficiently support them, and few interesting theoretical bounds for the problem in low dimensions. When considering paral-lelism and updates together one should be interested in batches of updates that can be processed in parallel.</p><p>In this paper, we present a technique that combines the ideas of kd-trees and Morton ordering to achieve efficient algorithms for k-nearest neighbors in bounded dimension. Some guiding intuition for such a combination is that Morton-based algorithms tend to have quick preprocessing (since only a sort is required) and slower queries; on the other hand, tree-based algorithms can have slower building times but their additional structure leads to faster queries. Thus, combining these approaches may allow us to achieve the advantages of both. In particular we present a k-nearest neighbor algorithm that hybridizes the kd-tree and Morton order approaches by using a kd-tree whose splitting rule is based on the Morton ordering; we call this tree the zdtree. We also present what is to our knowledge the first parallel batch-dynamic update algorithm for a k-nearest neighbor data structure. We prove the following theoretical results in the context of a point sets with bounded expansion constant and bounded ratio, two reasonable and broadly used assumptions when computing nearest neighbors <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b5">6,</ref><ref type="bibr" target="#b7">8,</ref><ref type="bibr" target="#b9">10,</ref><ref type="bibr" target="#b16">17,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b24">25,</ref><ref type="bibr" target="#b28">29,</ref><ref type="bibr" target="#b29">30,</ref><ref type="bibr" target="#b36">37]</ref>.</p><p>The first result concerns the work and span required to build the zd-tree: Theorem 2.1. For a point set P of size n with bounded ratio, the zd-tree can be built using O(n) work with O(n ) span, and the resulting tree height O(log n).</p><p>The second result bounds the work for a k-nearest neighbor query on the zd-tree.</p><p>Theorem 2.2. For a zd-tree representing a point set P of size n with bounded expansion, finding the k-nearest neighbors of a point p ∈ P requires expected O(k log k) work.</p><p>These two theorems together imply a linear-work algorithm for finding the k-nearest neighbors among a set of points (i.e. the k-nearest neighbor graph). They also imply that for a point q ∈ P , finding the nearest neighbors requires O(log n + k log k) work.</p><p>The third result bounds the work and span for batches of updates.</p><p>Theorem 2.3. Let T be a pruned zd-tree representing point set P , and let Q be a point set of size k, such that |P | + |Q| = n. Then if P ∪ Q and Q both have bounded expansion and bounded ratio in the same hypercube X, Q can be inserted into T in O(k log(n/k)) work and O(k + polylog(n)) span.</p><p>In additional to the theoretical contributions, we implement both our nearest neighbor searching algorithm and the batch-dynamic updates described above, and we measure our nearest neighbor searching algorithm against a large number of competitors. Our algorithms are optimized for parallelism: in addition to presenting a thread-safe data structure so that queries can be conducted in parallel, we use parallelism when recursively building or updating our kd-tree. A snapshot of our practical results can be found in Figure <ref type="figure" target="#fig_0">1</ref>, which compares the work needed to preprocess and query a point set across our implementation and competitors.</p><p>Our experimental results show the following:</p><p>1. Our k-nearest neighbor algorithms achieve high parallelism. Using our basic algorithm to query all nearest neighbors of a 3D dataset with 10 million points achieves 75-fold speedup on a 72-core Dell R930 with 144 hyper-threads.</p><p>2. Our algorithms are fast. Our algorithm's speed is robust across all the measures which we testedadversarial datasets, varying k, varying the size of the dataset, and varying the number of threads. In most cases, it beats its competitors by close to an order of magnitude.</p><p>3. Our batch-dynamic updates drastically decrease the cost per insertion. An insertion of one point into a tree of 5, 000, 000 points takes about 10 -5 seconds, while an insertion of 100, 000 points takes 10 -7 seconds per pointelement.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.1">Preliminaries.</head><p>For the special case where we are given a point set P and wish to calculate the k-nearest neighbors of all points in P , we refer to the result as the k-nearest neighbor graph of P . A query of a point not in P is a dynamic query, and a query of a point in the tree is sometimes referred to as as a non-dynamic query. Similarly, adding a point to or deleting a point from the tree is referred to as a dynamic update, which is batch-dynamic if the updates are processed in batches rather than one at a time.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Kd-trees.</head><p>Many nearest neighbor algorithms use a kd-tree as the data structure to query for nearest neighbors. Given a set of points P in a d-dimensional bounding box, a kd-tree splits the data into two smaller bounding boxes at every level of the tree. Designing a kd-tree requires making a choice of splitting rule-that is, how the bounding box will be divided. One common splitting rule is to divide the bounding box of points along its largest dimension; another is to divide the space such that equal numbers of points are on each side. A variant of the kd-tree is the {quad,oct}-tree, where each internal node of the tree has 2 d equal sized children in d-dimensional space.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Morton ordering.</head><p>A common tool used in designing k-nearest neighbor algorithms is the Morton ordering. For a set of points whose coordinates are d-vectors of integers (x 1 , x 2 , . . . , x d ), the Morton ordering is calculated by taking each integer coordinate in binary form, interleaving the coordinates to create one integer per point, then sorting using the interleave integers. Nearest neighbor algorithms take advantage of the following property of the Morton ordering: given any two points p and q and the rectangle defined by those points as the corners, then all points in the rectangle must fall between p and q in the Morton ordering. This allows pruning regions of the ordering.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Bounded expansion constant.</head><p>Several previous works for nearest neighbors in metric spaces have assumed a bounded expansion constant <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b5">6,</ref><ref type="bibr" target="#b9">10,</ref><ref type="bibr" target="#b21">22,</ref><ref type="bibr" target="#b24">25,</ref><ref type="bibr" target="#b28">29,</ref><ref type="bibr" target="#b29">30,</ref><ref type="bibr" target="#b36">37]</ref>, which roughly requires that the density of points in the metric space does not change rapidly. In the context of Euclidean space we use the following definition. Given a point p i and a positive real r, let box(p i , r) denote the box centered at p i with radius r (that is, half the side length).</p><p>Definition 1. Given a point set P contained in a bounded Euclidean space X, P has expansion constant γ if for all x ∈ X and all positive real r, if |box(x, r)| = k for any k &gt; 1 then</p><formula xml:id="formula_0">|box(x, 2r)| ≤ γk.</formula><p>The expansion constant is referred to as bounded if γ = O(1).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Bounded Ratio.</head><p>Another property that will be needed to prove some of our theorems is that of the point set having bounded ratio. This is a commonly used property in problems such as nearest neighbors and closest pair <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b16">17]</ref>.</p><p>Definition 2. Given a point set P of size n, let d max denote the maximum distance between any two points in the set, and let d min denote the minimum distance between any two points in the set. Then P has bounded ratio if</p><formula xml:id="formula_1">d max d min = poly(n).</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Model of computation.</head><p>Our results for the parallel algorithms are given for the binary-fork-join model <ref type="bibr" target="#b11">[12]</ref>. In this model, a process can fork two child processes, which work in parallel and when both complete, the parent process continues. Costs are measured in terms of the work (total number of instructions across all processes) and span or depth (longest dependence path among processes). Any algorithm in the binary forking model with W work and S span can be implemented on a CRCW PRAM with P processors in O(W/P + S) time with high probability <ref type="bibr" target="#b6">[7,</ref><ref type="bibr" target="#b13">14]</ref>, so the results here are also valid on the PRAM, maintaining work efficiency.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1.2">Related Work.</head><p>Arya and Mount's k-nearest neighbor implementation <ref type="bibr" target="#b7">[8]</ref> is commonly referred to as the state-of-the-art sequential k-nearest neighbor algorithm for low dimensions. Their implementation uses a kd-tree known as a balanced box decomposition (BBD) tree, whose splitting rule attempts to get the best of both commonly used splitting rules-that is, splitting a bounding box into approximately equal areas which also have approximately equal numbers of points. They show that using a BBD tree, an approximate k-nearest neighbor query takes O( k log n) work. The BBD tree theoretically supports insertions, but their given implementation does not. In <ref type="bibr" target="#b21">[22]</ref>, Connor and Kumar parallelize Arya and Mount's allnearest neighbors implementation and show that theirs produces faster results, so we compare against Connor and Kumar's instead of theirs.</p><p>One nearest neighbor algorithm which uses the Morton ordering instead of a kd-tree is Chan's "minimalist" nearest neighbors algorithm <ref type="bibr" target="#b15">[16]</ref>, which has a theoretical guarantee of O(n log n) expected preprocessing time and O( 1 log n) expected time per query for approximate nearest neighbors. The algorithm is notable for both its simple proof and strikingly minimalist implementation, whose sequential version requires fewer than 100 lines of code in C++. Chan's algorithm first randomly shifts the coordinate of each point, then sorts the points using the Morton ordering. The algorithm then uses an implicit tree, recursively dividing the sorted points and visiting every implicit vertex which is within some radius of the query point. An adversarial case for this algorithm is when some query point q is in the right half of the sorted data and its nearest neighbor p is in the left half, causing the algorithm to search a large number of vertices. The random shift helps avoid this case in expectation.</p><p>The k-nearest neighbor implementation that most closely matched ours-in that it is tailored for parallelism and for exact nearest neighbor searching in low dimensions-is that of Connor and Kumar in <ref type="bibr" target="#b21">[22]</ref>, where STANN stands for Simple Threaded Approximate Nearest Neighbor. Their algorithm makes several improvements on Chan's algorithm, especially for the case of computing the k-nearest neighbor graph. Their main improvement is to search from the leaf of the implicit tree rather than the root, which allows for the possibility of searching only O(k) implicit nodes instead of at least O(log n) (and this would be a best case scenario where the tree is perfectly balanced). Indeed, they find that if the input point set has bounded expansion constant, their data structure uses O(n log n) work and their nearest neighbor queries use expected O(k log k) work. Their algorithm only works for static point sets and as our experiments show is not as fast as ours.</p><p>Another well-known tree used for computing nearest neighbors is Callahan and Kosaraju's well-separated pair decomposition <ref type="bibr" target="#b14">[15]</ref>. For n points, they can build their tree (similar to a kd-tree) in O(n log n) work and polylogarithmic span (in parallel). Based on the tree, they can build the decomposition and find nearest neighbors in O(n) work and polylogarithmic span. The approach is only described for the static case. Another approach is to use the Delaunay triangulation of the set of points <ref type="bibr" target="#b10">[11]</ref>. Although this seems to work reasonably well in two dimensions, in three and higher dimensions it can be very expensive. Beyond bounded expansion constant, another common geometric assumption used for finding nearest neighbors or the closest pair is a bound on the ratio of the furthest pair and the closest pair in a dataset <ref type="bibr" target="#b7">[8,</ref><ref type="bibr" target="#b16">17,</ref><ref type="bibr" target="#b19">20,</ref><ref type="bibr" target="#b20">21,</ref><ref type="bibr" target="#b22">23]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Algorithm Design and Bounds</head><p>Here we describe our algorithms for constructing a data structure for k-nearest neighbors, querying the structure, and batch updating it.</p><p>Data structure. The data structure we use for nearest neighbor searching is a kd-tree whose splitting rule uses the Morton ordering; this is what we refer to as the zd-tree. Since the Morton ordering is just the interleaving of the bits of each coordinate, the tree is built by letting the root represent the entire bounding box, and splitting the points into child nodes at level i based on whether the bit at place i is 0 or 1. In three dimensions, our tree is almost equivalent to an oct-tree in which every three levels of our tree corresponds to one level of the oct-tree; however, the leaves can be at different levels. Each internal node of the tree stores the two opposing corners defining its bounding box, its two children, and its parent. Each leaf node stores its two opposing corners, its parent, and the set of points it contains. We bound the number of points in a leaf by a constant, and a leaf can be empty. Note that every point covered by the root bounding box is included in exactly one leaf node.</p><p>Construction. Before the zd-tree can be built, we preprocess the input. Firstly, motivated by Chan <ref type="bibr" target="#b15">[16]</ref>, and necessary for our bounds (the proof of Theorem 2.2), we select a random shift for each coordinate, and shift all the coordinates by this amount. This shift is kept throughout. We then sort the points by the Morton order. This can use Chan's comparison function, which leads to an O(n log n) work sort, but as we describe in Section 2.1 can be reduced to a linear time radix sort with span O(n ) <ref type="bibr" target="#b27">[28]</ref> when assuming a bounded expansion constant. In this case the number of bits needed for the Morton order can bounded by O(log n).</p><p>After shifting and sorting we apply a divide-andconquer algorithm (Algorithm 1) to build the zd-tree. The algorithm recurses at each level of the tree on the two sides of the cut for the given bit of the Morton ordering. Importantly, finding the cut in the routine splitUsingBit only requires a binary search since the points are sorted by Morton order. This implies that when the tree is sufficiently shallow (guaranteed by bounded ratio) the work to build the tree is only linear, and the parallel depth is low. Even if completely imbalanced the work would be O(n log n).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Downward search algorithm.</head><p>Our downward search algorithm is detailed in Algorithm 2. The algorithm maintains a current set of k nearest neighbors, which starts empty and is improved over time by inserting closer points. In our pseudocode, we use N to represent the nearest neighbor candidate set. The downward search works as follows: let r be the distance from p to the furthest element in N if N contains at least k elements, or infinity otherwise. Now search vertex v only if the bounding box for v intersects a ball of radius r around p. This is determined by the withinBox function. If the node is a leaf, iterate through the points it contains and update the set of nearest neighbors if necessary. If it is not a leaf, recurse on its children, searching first the child whose center is closest to the query point p.</p><p>Our root-based algorithm simply starts at the root of the zd-tree with an empty N and applies searchDown, but we also use searchDown in our upward algorithm.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Upward search algorithm.</head><p>Our upward search algorithm is detailed in Algorithm 3. It always starts at the leaf in the tree containing the point p and works its way up the tree. The idea is that in general, only a small part of the tree needs to be examined. It uses the downward search as a subroutine. As in the downward search, it maintains a priority queue N , initially empty, of the current estimate of the nearest k neighbors, which is improved over time helping to prune further search. The algorithm starts at the leaf by adding any points in the leaf to N . Then, as with the downard version, let r be the distance between p and k-th nearest neighbor in N , or infinity if there are not k neighbors in N yet. Now search the parent of the current node if and only if the ball of radius r around p extends outside the bounding box of the current node. Otherwise we know there are no points not included in the current node that could be closer than those in N . This can use the same withinBox as used in the downward algorithm, but with a negative r. When searching the parent we search the parent's other child using the downward algorithm.</p><p>Finding the leaf in which a point p belongs, which is needed, depends on whether we are generating a k nearest neighbor graph or using the the structure for dynamic searches for points not in the set. In the first case we know the leaf since each point is in a leaf. Therefore to generate a k-nearest neighbor graph we need just build the tree and then run searchUp on each point in each leaf. We refer to this as the leaf-based version of our algorithm. In the second case we have to search down the tree from the root to find the location of the leaf. This can use the bits of the Morton ordering to decide left or right. We refer to this as the bit-based version, and the downward search from the root as the root-based version.</p><p>Batch-dynamic updates. The tree data structure naturally lends itself to the possibility of dynamic insertions and deletions. Insertion of a new point q into a zd-tree T is conceptually simple: locate the leaf of T which q should be inserted into; then either add q to the sequence of points contained in the leaf, or if q would cause the number of points in the leaf to exceed some cutoff, split the leaf into two children. This concept can be refined to a parallel batch-dynamic algorithm, which takes a set of points and recurses in parallel down the right and left children of the root. One small subtlety is that to avoid cases where an insertion might require a rebuild of the entire tree, we require a bounding box that all data will be contained in to be specified before building the initial tree.</p><p>As with building the tree from scratch, a batchdynamic insert starts by using the random shift to offset the points and sorting the points to be added based on their Morton ordering. We then apply the recursive algorithm shown in Algorithm 4. Deletions use an almost identical algorithm.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Theoretical Results.</head><p>In this section, we give theoretical results on the performance of our algorithms when assuming bounded expansion constant. The results in the rest of the section assume that the point set P has bounded expansion constant γ ≥ 2 as well as bounded ratio, and they assume that the dimension d = O(1). We also require that every coordinate of every point is unique. This is a fair assumption to make in the context of nearest neighbors, since every point set that does not have this property can be transformed into one that does and where each point retains the same nearest neighbors. The presented proofs in this section assume that X is a bounding cube, but the full version of the paper contains the proofs of the same results where X is any convex region. Wherever not otherwise specified, we use B to denote the bounding box of the randomly shifted point set; note that the side lengths of B can be at most twice the side lengths of the smallest bounding box containing X.</p><p>Our first theorem concerns the height and build time of a zd-tree on a point set with bounded ratio.</p><p>Theorem 2.1. For a point set P of size n with bounded ratio, the zd-tree can be built using O(n) work with O(n ) span, and the resulting tree height O(log n).</p><p>Proof. For the tree depth and work bound, we need to show that the longest path in the tree has length O(log n). The bounding cube of X has side length within a constant factor of d max , and it must be divided until the two points whose distance between them is d min are in separate cubes. Since d max /d min = poly(n), d max  must be halved O(log n) times to reach d min . Thus the tree has O(log n) depth. For the sorting claim, we wish to show that a parallel radix sort can be used. For the radix sort to require O(n) work, we need to guarantee that only O(log n) bits are required to sort the dataset. This follows directly from the fact that the tree has depth O(log n). Now, we work towards the theorem on the expected time required to query the k-nearest neighbors of a point p. Like the result from Connor and Kumar in <ref type="bibr" target="#b21">[22]</ref>, the O(k log k) bound only applies when searching for the nearest neighbors of a point already in the tree; for a dynamic query, finding the leaf to start from requires O(log n) time. The following proofs assume without loss of generality that a leaf of the zd-tree contains no more than k points. Furthermore, we assume that the tree is a true quad-tree, meaning that each internal node has 2 d children; thus we use the term "quad-tree box" to refer to the box belonging to a tree node. This will slightly simplify the analysis, and it can only be worse than the performance of the actual algorithm.</p><p>Theorem 2.2. For a zd-tree representing a point set P of size n with bounded expansion, finding the k-nearest neighbors of a point p ∈ P requires expected O(k log k) work.</p><p>The proof of the theorem separates the work into two parts: the work of searching through the points in a leaf of the zd-tree, and the work of traversing the zd-tree to get to those leaves. The first lemma concerns the former.</p><p>Lemma 2.1. When searching for the k-nearest neighbors of a point p, O(k) candidate points will be considered, resulting in O(k log k) work to evaluate all the candidate points.</p><p>Proof. The multiplicative factor of log k comes from the fact that a priority queue is used to store nearest neighbors, so an O(log k) cost is incurred each time the priority queue is updated.</p><p>Consider the leaf L of the tree that would contain p. The initial approximation is found by recursing up to L's ancestor until the ancestor has more than k descendants, then adding those descendants to the priority queue. The ancestor's bounding box B must contain O(k) points by the fact of bounded expansion constant, since one of its children contains fewer than k points.</p><p>Now, let r be the side length of B. Our algorithm will search a leaf only if the box belonging to that leaf overlaps with box(p, r). Those neighbors are contained within radius r of the quad-tree box containing our initial guess.</p><p>The search algorithm evaluates every point at radius r from p as a candidate point. If the radius r of B is expanded twice, all the candidate points will be contained in the resultant box; call this box of candidates Q. If k = O(k) points are in B, the expansion condition guarantees that at most γ 2 k = O(k) points are in Q. However, the search algorithm does not directly search each point in Q; rather, it searches every leaf whose bounding box overlaps with Q. This means that if a leaf L's bounding box were to fall partially inside Q and partially outside, all the points in L would be counted. Since B is a quad-tree box, this could only occur if the leaf L were to have a bounding box with radius larger than r. Since the radius is larger than r and d = O(1), there can only be a constant number of such leaves. Since Algorithm 2: searchDown(T, p, N ) needed subroutines: distance(p, N, k) returns infinity if N has fewer than k points and otherwise returns the distance from p to the furthest point in N ; k = 1 if not specified. insert(N, p, k) adds p to the set N keeping only the k closest points to p. withinBox(T, p, r) returns true if p is within a distance r of the bounding box for T .</p><p>Input: A pointer to a tree node T , the query point p, and a current set of up to k nearest neighbors N . Output: The k-nearest neighbors of p. 1 r ← distance(p, N, k) ; 2 if withinBox(T, p, r) then each leaf has at most k points, the original bound still holds. Now, we move on to considering the expected work required to traverse the zd-tree to access the leaves. The probability calculation given here can also be found in <ref type="bibr" target="#b21">[22]</ref>.</p><p>Lemma 2.2. When traversing the zd-tree, the expected number of tree edges traversed to find all the nearest neighbors is O(k).</p><p>Proof. The worst case for the cost of the search algorithm is when the search space described in Lemma 2.1 is only contained in the bounding box containing all of P , as illustrated in Figure <ref type="figure" target="#fig_3">2(a)</ref>. First, we show that the length of the traversal is bounded by the longest path between two leaves in the search space; all other searches can be charged to the O(k) points that are searched. We will Algorithm 3: searchUp(C, p) withinBox(T, p, r) with negative r returns true if p is in within the bounding box of T and at least r from the boundary.</p><p>Input: A leaf C of the kd-tree and a point p within the bounding box of C. 1 N = ∅ 2 Q ← set of points contained in C ; 3 for q ∈ Q do 4 if q = p then 5 if d(q, p) &lt; distance(p, N, k) then 6 insert(N, p, k); 7 r ← distance(p, N, k); 8 P ← C.Parent() ; 9 while not withinBox(C, p, -r) and P = do  All that remains is compute the expectation of the length of the longest path in the zd-tree. Without loss of generality, assume that the search space is a box with side length 2 h . Then the probability that the search space is contained within a box of side length 2 h+j is</p><formula xml:id="formula_2">2 j -1 2 j</formula><p>, since the box must have its upper left corner in one of 2 j -1 grid squares along each dimension. Thus, due to the random shift, the probability that the search space is NOT contained within a box of side length 2 h+j is 1 -1 -1 2 j</p><p>d . From the perspective of traversing the zd-tree, this is the event that the path between two leaves in the search space is length j. Thus its expectation can be upper bounded by the following summation, which charges a cost of one for each box the search space is not contained in:</p><formula xml:id="formula_3">∞ j=1 1 -1 - 1 2 j d = O(<label>1</label></formula><formula xml:id="formula_4">)</formula><p>and the result follows.</p><p>Lemmas 2.1 and 2.2 together compose the proof of Theorem 2.2.</p><p>Now we move on to batch-dynamic updates. In a weight-balanced tree, the argument for the desired O(k log(n/k)) bound would be as follows: when a batch of points is inserted into the tree, the work required to insert them into log k levels can be no more than the work that would be required to build them into their own tree. Thus insertion into the first O(log k) levels of the tree uses O(k) work, and the work bound on an insertion is O(k(log n -log k)) = O(log(n/k)).</p><p>Hence the goal of Theorem 2.3 is to show that in addition to the traditional notion of balance, the zdtree also obeys some notion of weight balance-that is, that each split of a point set must produce two halves where each contains a constant fraction of the points. Unfortunately, this is not strictly true, since a set of points with bounded expansion may, for example, have only one element with a 1 at the largest bit if that element is very close to the rest of the elements. However, we will be able to show a slightly weaker notion than weight balance: that enough nodes in the tree are weightbalanced that the same work bound still applies.</p><p>One more piece of terminology is needed before the theorem statement. When building the zd-tree by successively splitting the bounding box of the input, a split may have no points in X on one side. During the tree building phase, we face a choice regarding empty cuts: when the algorithm makes an empty cut, we could either fork off two child nodes where one is a leaf containing no points, or we could simply not fork off an empty node, and divide the other node using the next bit. Since it is strictly cheaper, we choose the latter. Thus the following analysis will not deal with empty cuts; in particular, Lemmas 2.4 and 2.5 do not consider empty cuts in their analysis, since empty cuts do not affect the length of paths in the tree.</p><p>Theorem 2.3. Let T be a pruned zd-tree representing point set P , and let Q be a point set of size k, such that |P | + |Q| = n. Then if P ∪ Q and Q both have bounded expansion and bounded ratio in the same hypercube X, Q can be inserted into T in O(k log(n/k)) work and</p><formula xml:id="formula_5">O(k + polylog(n)) span.</formula><p>When X in its bounding box B is being recursively divided using Algorithm 1, it will be useful to separate the divisions or cuts into several categories. A cut along dimension d divides some sub-cube S of B in two with cutting plane ℓ. The cut is either empty, meaning that ℓ does not touch any points in X; or it is exterior, meaning it touches the boundary of X; or it is interior, meaning that within S, ℓ does not touch any points on the boundary of X. See Figure <ref type="figure" target="#fig_3">2(c</ref>) for an illustration.</p><p>The first step towards Theorem 2.3 is to show that interior cuts are weight balanced.</p><p>Lemma 2.3. One out of every d interior cuts must be weight balanced; that is, it must split its bounding box into sets of size αn and (α -1)n for constant α ∈ (0, 1).</p><p>Proof. Consider a point p ∈ P . As the zd-tree is built, the point set P is split into smaller pieces along each dimension. Call a split unbalanced if it splits P into pieces of size n 1 , n 2 such that one of n 1 , n 2 &lt; 1 2(1+γ) n. Refer to a split as "involving" p if it splits a box containing p. We will show that after d -1 unbalanced splits involving p, the next split must be balanced.</p><p>Assume for contradiction that there are d consecutive unbalanced splits involving p. Let B be the quadtree box containing p after those splits, and let the length of B's longest side be 2 j . By the assumption that d consecutive unbalanced splits have already happened, there must be some side of B where the most recent split on that side was of a region with maximum side length 2 j+1 ; call the hyperrectangle resulting from that split Q. Let q ∈ B be the unique closest point to Q, as shown in Figure <ref type="figure" target="#fig_3">2</ref> While interior cuts are easily shown to be balanced, the same argument does not hold for a sequence of exterior cuts, since Lemma 2.3 relies on being able to choose a certain point x as the center of a box, and this point might not be included in X if some of the d unbalanced cuts were exterior. Since an arbitrarily long sequence of nodes formed from exterior cuts might not be weight-balanced, we take a different approach: showing that even if we have to pay the maximum possible cost for each unbalanced path, the number of points on such an unbalanced path is small enough that the overall bound is unchanged.</p><p>The first step towards this goal is to quantify, for a given point p ∈ P , how many exterior cuts involving p must be made before the first interior cut involving p.</p><p>Lemma 2.4. Normalize the length of B to n. Then for every point p ∈ P , let f (p) denote the minimum distance from p to the boundary of X, perpendicular to some side of the bounding box B. Then O log n f (p) cuts will be made before the next cut containing p is interior.</p><p>Proof. A cut involving p is guaranteed to be interior when the quad-tree box containing p has radius less than f (p). Since the radius of the quad-tree box is halved every d cuts and side length of B is n, the aforementioned condition is met after d • log(n/f (p)) cuts. Lemma 2.4 gives us a way to bound the number of exterior cuts along the path to p. The next step is to bound the number of points that can be a given distance or closer to the boundary of one of the faces. Lemma 2.5. Normalize the side of B to n. Let S be a subset of B formed by cutting B parallel to one of its faces at distance r away from the face. Then at most a</p><formula xml:id="formula_6">γ 2 γ 2 +1 log n/r</formula><p>fraction of the total points in B are contained in S.</p><p>Proof. One way of upper bounding the number of points in S is as follows: S can be formed by dividing the bounding box in half along one dimension log(n/r) times. On each division, at most how many points can be in the resultant rectangle? Consider the first cut which divides the bounding cube in half; the goal is to maximize the number of points in one half without violating the expansion constant. The "sparse" half can be separated into 2 d-1 hypercubes of radius n/2, each of which is expanded twice before the whole space X is encompassed. Note that it is optimal for all the "sparse" sub-cubes to contain the same amount of points since each must be able to expand a box around its center. The following equation solves for the largest fraction f of the total points that can be in any one sub-cube without violating the expansion constant.</p><formula xml:id="formula_7">γ 2 1 -f 2 d-1 -1 ≥ x + (2 d-1 -2) 1 -f 2 d-1 -1 =⇒ f ≤ γ 2 -2 d-1 + 2 γ 2 + 1 .</formula><p>The following cuts need to be upper bounded in a slightly different way, since they are cutting a hyperrectangle with d -1 sides of length n and one side of length s. Thus the area can be decomposed into 2n/s boxes of side length s/2. Half the boxes will receive the maximum number of points possible; both halves will evenly distribute their points across the boxes. Each "sparse" hypercube of side length s/2 must be expanded twice before it contains a cube C of side length s that is completely contained within the region. For that cube C, the same equations as before can be written to bound the number of points in the dense half of C to a</p><formula xml:id="formula_8">γ 2 -2 d-1 2 γ 2 +1</formula><p>fraction of the total points in C. The total number of points in C is upper bounded by</p><formula xml:id="formula_9">γ 2 -2 d-1 2 γ 2 +1 k</formula><p>where k is the total number of cuts that have occurred, assuming that the maximum possible fraction is on one side each time. The overall bound follows. Now, we can put all these pieces together to prove the theorem.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Proof. [Proof of Theorem 2.3]</head><p>The sorting cost bound follows directly from Theorem 2.1.</p><p>For the update bound, we know that over all weightbalanced paths in the tree, the cost of insertion the k points down those paths is O(k log(n/k)). Thus our task is to account for the paths in the tree that are not weight-balanced. In the worst case, for every non-weightbalanced path of length ℓ, we incur an O(ℓ) cost for each point that traverses it. We will show that the number of points in Q that are distributed among the unbalanced parts of the tree is small enough that the overall bound is unchanged. Consider one face S of X. For a point p at a given length r away from the boundary of x perpendicular to S, the path traveled from the root to p can encounter O(log(n/r)) unbalanced nodes. Consider all points at a distance r or closer to S. Lemma 2.5 shows that there are at most k •</p><formula xml:id="formula_10">γ 2 γ 2 +1 log(n/r)</formula><p>such points. The cost incurred for each depth is also log(n/r). Thus, the maximum cost for all the points at depth</p><formula xml:id="formula_11">f (n) or smaller is k γ 2 γ 2 +1 log(n/r)</formula><p>log(n/r). Renaming log(n/r) as the variable x and integrating over values of x from 0 to n/2 gives:</p><formula xml:id="formula_12">k n/2 0 γ 2 γ 2 + 1 x x dx &lt; k ∞ 0 γ 2 γ 2 + 1 x x dx = O(k).</formula><p>Since the number of faces is constant, the overall bound follows. This shows that even in the worst case where every exterior cut is unbalanced and the maximum number of points are distributed in nodes formed from exterior cuts, the extra work incurred does not change the overall bound.</p><p>We conclude the section with a note on the tradeoff between work and span. The versions of the theorems given in this section have a span that is greater than polylogarithmic due to the radix sort. If the algorithms used a comparison sort, they could run in polylogarithmic span at the cost of needing O(n log n) work for the sort.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Implementation Details</head><p>In this section we give more details on the practical implementation of both our algorithms and the other algorithms we use to benchmark our code.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Our Algorithms.</head><p>We implemented our algorithms in C++ using the parallel primitives from Par-layLib <ref type="bibr" target="#b12">[13]</ref>. Our search implementation closely matches the algorithms shown in Section 2, so here we focus mostly on implementation details and other optimizations.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Numerical details.</head><p>We work with doubleprecision floats, which we round to 64-bit integers for building the tree and computing the Morton ordering.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Miscellaneous optimizations.</head><p>We mention a few optimizations that made significant differences in our runtime. Whenever possible, we used squared distances instead of Euclidian distances in our computations, which made our code about 10% faster. To store the current k-nearest neighbors when traversing the tree we use a vector for small k and the C++ STL priority queue for larger k. The overhead of the vector was significantly less for small k, but the linear instead of logarithmic cost dominates for k &gt; 40 or so. A third optimization was to sort the sequence of queries using their Morton ordering so that nearby queries in this order access nearby nodes in the tree, thus reducing cache misses. The savings from reducing cache misses more than compensates for the cost of the sort, in some cases decreasing runtime by a factor of two. This is useful even when querying in parallel since the parallel scheduler processes chunks of the iteration space on the same core.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Other Implementations.</head><p>For the purpose of comparison we use three existing implementations of nearest neighbor search: CGAL <ref type="bibr" target="#b3">[4]</ref>, STANN <ref type="bibr" target="#b21">[22]</ref>, and Chan <ref type="bibr" target="#b15">[16]</ref>. Here we describe some performance issues with their code, and some modifications we made to improve the performance of their code to ensure a fair comparison. An extended version of this discussion can be found in the full version of this paper.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chan.</head><p>Chan's code was fully sequential so we needed to parallelize it. Conceptually this is relatively straightforward since the algorithm just requires using a parallel sort instead of a sequential one, and then running the queries in parallel. Chan's code only searches from the root of his implicit tree. We note that the root-based implementation of our code is significantly faster than Chan's.</p><p>STANN. STANN includes both a k-nearest neighbor graph (KNNG) function and a k-nearest neighbor (KNN) function. The first finds the k nearest neighbors among a set of points, and the second supports a function to build a tree and a separate function to query a point for its k nearest neighbors. They supply a parallel version of KNNG, that was parallelized with OpenMP, and only a sequential version of KNN. Their algorithm did not scale well beyond 16 threads, since it left some components sequential. We therefore updated their code to use the parallel primitives and built-in functions from ParlayLib <ref type="bibr" target="#b12">[13]</ref>; this drastically improved their performance.</p><p>CGAL. CGAL implements a parallel version of their k-nearest neighbor code using the threading building blocks (TBB) <ref type="bibr" target="#b26">[27]</ref>. We use their code directly with no modifications. We note that their code does not scale well past 16 or so threads. Furthermore, although the code appears to be thread safe, there seems to be contention when there are many threads, thereby slowing them all down. Due to the particularly bad performance beyond 36 threads (which all are on one chip), we only report numbers up to 36 threads. Furthermore, since we observed wildly varying times with higher k, we only included times for k &lt; 10 in our experiments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Experiments</head><p>In this section, we provide experimental results which show that 1) our algorithms perform well under many types of scaling and across different architectures, and 2) our algorithms outperform every implementation we test against. Machines. We ran most all of our experiments on a 72-core Dell R930 with 4x Intel(®) Xeon(®) E7-8867 v4 (18 cores, 2.4GHz and 45MB L3 cache), and 1Tbyte memory. With hyperthreading the total number of threads is 144. To check whether the results were robust across machines, we also ran one set of experiments on a 4-socket AMD machine with 32 physical cores in total, each running at 2.4 GHz, with 2-way hyperthreading, a 6MB L3 cache per socket, and 200 GB of main memory.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Experimental Setup.</head><formula xml:id="formula_13">D i n C u b e 2 D k u z m i n 3 D o n S p h e r</formula><p>Test data. After testing our algorithms on some real-world image data, we discovered, similarly to Connor and Kumar <ref type="bibr" target="#b21">[22]</ref>, that uniformly random points perform very similarly to real-world datasets. To facilitate testing at various sizes we therefore use a few distributions of random points in 2 and 3 dimensions, on sizes up to 100 million points. The point sets we used are listed in Figure <ref type="figure" target="#fig_8">3</ref>. The 2D and 3DinCube datasets are points picked uniformly at random in a square and cube, respectively. The points in the 3DonSphere dataset are selected on the 2D surface of a sphere in 3 space. This is meant to represent various graphics applications where the point sets are on a 2D surface embedded in 3D. The 3Dplummer distribution uses the Plummer model <ref type="bibr" target="#b0">[1]</ref>, which is based on the study of galaxies, and highly dense in at the center, becoming very sparse on the outside. The 2Dkuzmin distribution is a similarly skewed distribution in two dimensions.</p><p>As can be seen from the various statistics, the Plummer and Kuzmin distributions are significantly more skewed than the others. Indeed. these distributions do not have bounded expansion constant. The performance is slower due to the fact that a few small points are extremely far away from most of the points, which are in a dense cluster at the center. This causes the tree to be unbalanced and the searches for the nearest neighbors of these far points to be expensive. However the overall time is hardly affected by the skewed distribution for our leaf and bit-based implementations (Figure <ref type="figure" target="#fig_8">3</ref>) showing the algorithms are robust under quite skewed distributions. As expected, the depth of the trees for the uniform distributions in a cube are just the logarithm of the number of points.</p><p>Algorithms tested. We ran three classes of experiments: (1) generating a k-nearest neighbor graph on a set of n points, (2) building a k-nearest neighbor query structure on n points followed by dynamic queries on a different set of n points, and (3) batch insertions for a total of n points (after the insertion). The results from (2) can be found in the full version of our paper; they are not significantly different from building the k-nearest neighbor graph.</p><p>Altogether we tested 9 variants of the algorithms: our parallelized version of Chan's algorithm, the CGAL algorithm, four variants of STANN (KNN, KNNG, parlayKNN and parlayKNNG), and three variants of our algorithm (leaf-based, root-based, and bit-based). The parlayKNN and parlayKNNG are our modified versions of Connor and Kumar's algorithms. Since our modified versions are always significantly faster, we only report numbers for our versions.</p><p>For all implementations, we sort by Morton order before querying. This is to ensure that all algorithms are getting the same benefit of locality in the tree when querying. The experiments on batch insertion only use our algorithm since the others do not support dynamic updates.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Leaf vs. Root Based.</head><p>In Figure <ref type="figure" target="#fig_8">3</ref>, we show the performance of our three search algorithms for finding the k-nearest neighbor graph on varying datasets and k = 1. Figure <ref type="figure" target="#fig_8">3</ref> shows the same result using a different measurement: the average and maximum number of nodes visited during a query. One takeaway from the figures is that even though the leaf-based method takes O(n) work, and the bit-based method takes O(n log n) work, the prior is only slightly faster. This is because the constant in the O(k log k) term for a search from the leaf is much larger than the constant in the O(log n) search from the root. Another takeaway is that for the Kuzmin and Plummer distributions, when starting from the leaf using the root-based algorithm (Algorithm 2) makes an enormous difference.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">k-Nearest</head><p>Neighbor Graphs. The results of our experiments for generating the k-nearest neighbor graph can be found in Figure <ref type="figure" target="#fig_11">4</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Varying dataset size.</head><p>(Figure <ref type="figure" target="#fig_11">4</ref>(a) and (b).) We measured the total time per point (that is, to build the tree and perform the query) by dividing the total time to build and search by the number of points. As discussed 10</p><p>6 Size of Dataset Time per point (seconds) Leaf-based Root-based Chan ParlayKNNG CGAL (36 threads) (a) Time required to calculate nearest neighbors as the size of the dataset increases. Calculated by dividing the total time by the number of points queried. 10 2 10 3 10 4 10 5 10 6 10 7 10 8 10 -8 10 -7 10 -6 Size of Dataset Time per point (seconds) Leaf-based Root-based Chan ParlayKNNG CGAL (36 threads) (b) The same as (a) but with a 2D dataset drawn randomly from a square instead of a 3D dataset.   in Section 3, we took measures to limit the number of cache misses where possible. Work efficiency. (Figure <ref type="figure" target="#fig_11">4(c)</ref> and <ref type="figure">(d</ref>).) Experiments showed that our algorithms performed significantly less work than our competitors as the number of threads increased to 144. To show that we maintain work efficiency on different architectures, we also ran the same experiments on a 32-core AMD machine.</p><p>Varying k. (Figure <ref type="figure" target="#fig_11">4</ref>(e).) Our results on varying numbers of neighbors show that our algorithms remain fast and scalable.</p><p>Tree building. (Figure <ref type="figure" target="#fig_11">4</ref>(f).) To illustrate that the tree-building step itself is efficient (except in the case of CGAL as explained in Section 3.2), we show time required to build the data structure for the 3DinCube and 3Dplummer distributions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Dynamic Updates.</head><p>We test the efficiency of our batch-dynamic updates by measuring the time required per update as the number of updates in the batch increases. Figure <ref type="figure" target="#fig_12">5</ref> shows the time taken per point as the size of the batch increases, with both insertions and deletions shown. The figure shows a drastic change in time, spanning almost four orders of magnitude from 10 -4 seconds for a single update to 10 -8 seconds per update for a batch of 5 million. The first period of decrease as the batch size increases to 10 4 or 10 5 can be explained by parallelism-this is the point at which the parallel sort and the parallel recursion down the tree begin to save significant time. The fact that time continues to decrease even after the size grows large enough to see the full effects of parallelism can be attributed to the work efficiency of the batch-dynamic updates, as shown in Theorem 2.3. <ref type="formula">10 0 10 1 10 2 10 3 10 4 10 5 10 6 10 7 10 8   10</ref> </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.5">Code availability.</head><p>Our implementation is part of the publicly available Problem-Based Benchmark Suite <ref type="bibr" target="#b37">[38]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Conclusion</head><p>In this work, we presented the zd-tree, a data structure for k-nearest neighbors that combines the ideas of kdtrees and Morton ordering and supports batch-dynamic updates. We showed that the zd-tree is both theoretically efficient and fast in practice, performing well even on data sets which do not have bounded ratio or bounded expansion. One future experimental direction is to experiment with datasets with higher dimensions, or with using our algorithms as a sub-step in calculating nearest neighbors in high dimensions. Another direction worth exploring is to use the zd-tree or a similar data structure for other problems in low-dimensional geometry, such as closest pair or n-body interactions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Other Nearest Neighbor Implementations</head><p>For the purpose of comparison we use three existing implementations of nearest neighbor search: CGAL <ref type="bibr" target="#b3">[4]</ref>, STANN <ref type="bibr" target="#b21">[22]</ref>, and Chan <ref type="bibr" target="#b15">[16]</ref>. Here we describe some performance issues with their code, and some modifications we made to improve the performance of their code.</p><p>Furthermore, we give a brief explanation for why we do not benchmark Delaunay triangulation based methods, since those are sometimes used for computing nearest neighbors in low dimensions. Firstly, the existing implementations for finding Delaunay triangulations were very slow: on 10 million points, the ParlayLib built-in function takes a few seconds, compared to less than .05 seconds to build the kd-tree. Secondly, the literature we found on Delaunay triangulations focused on the 2D case <ref type="bibr" target="#b10">[11]</ref>, while our experiments focused on the 3D case.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Chan.</head><p>Chan's code was fully sequential so we needed to parallelize it. Conceptually this is relatively straightforward since the algorithm just requires using a parallel sort instead of a sequential one, and then running the queries in parallel. Indeed the first step of using a parallel sort was easy and we just replaced the C++ STL sort with the ParlayLib sort. The second step was required some work since the code was not thread safe. However, once modified and using the parallel loop from ParlayLib the code achieves very good speedupabout 75-fold speedup on 72 cores with 144 threads (see Section 4 for the full details).</p><p>Chan's algorithm only describes how to search from the root, and correspondingly his code only searches from the root. There seems to be no inherent reason that it would not be possible to start at the leaves when generating a nearest neighbor graph, but we did not implement such a variant. We note that even the root-based implementation of our code is significantly faster than Chan's. Chan's code uses arrays to store the points and therefore does not support dynamic updates. In his paper he mentions that his algorithm could support dynamic updates by storing the points in a balanced binary search tree in Morton order. This would require completely rewriting their code. Experiments with Chan's code only deal with the k = 1 case since his algorithms did not provide support for higher k.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>STANN.</head><p>STANN includes both a k-nearest neighbor graph (KNNG) function and a k-nearest neighbor (KNN) function. The first finds the k nearest neighbors among a set of points, and the second supports a function to build a tree and a separate function to query a point for its k-nearest neighbors. They supply a parallel version of KNNG, that was parallelized with OpenMP, and only a sequential version of KNN. On our initial tests we were able to get performance on the parallel KNNG that closely match what they report. However, their algorithm did not scale well beyond 16 threads (their numbers agree with this). The main issues is that the algorithm left some components sequential, including the Morton order sort, and initializing various standard template library (STL) vectors. For a larger number of cores this became the bottleneck. We therefore updated their code to use ParlayLib using a parallel sort and replacing uses of STL vectors with ParlayLib sequences, which are initialized in parallel. We also made a couple other optimizations, including changing the size of the base case of the recursive query from 4 to 10, and using vectors instead of a priority queues to store the nearest neighbors for a point when k is small. These changes made a significant improvement in performance, especially at a larger number of cores, as indicated in Figure ??.</p><p>The STANN KNN code was fully sequential. We therefore parallelized this as well, which required much the same changes as we made to the parallel code (using a parallel sort, making all loops parallel, and using parlay sequences instead of STL vectors). We also run the queries in parallel, which required some minor changes to make their code thread safe. As with Chan's algorithm, STANN stores the points in an array (STL vector) and therefore does not support dynamic updates.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>CGAL. CGAL implements a parallel version of their</head><p>k-nearest neighbor code using the threading building blocks (TBB) <ref type="bibr" target="#b26">[27]</ref>. We use their code directly with no modifications. We note that as with the original version of STANN KNNG, their code does not scale well past 16 or so threads. We looked into this and there are several reasons. Perhaps most fundamentally, although in their recursive routine for building the kd-tree they invoke the two recursive calls in parallel, they do the splitting within each node completely sequentially. At the root of the tree this means they do linear work completely sequentially. Indeed from a theoretical point of view their algorithm does a total of O(n log n) work (assuming uniform input) and has O(n) span, meaning it only has O(log n) parallelism. Fixing this problem would require a major rewrite of their code.</p><p>A second issue is that they allocate their tree nodes by pushing onto the back of a TBB concurrent vector. Although this is thread safe, it requires a lock and becomes a bottleneck on a large number of threads. A similar issue appears to be true in the query. In particular although the code appears to be thread safe giving correct answers when run in parallel, there seems to be contention when there are many threads slowing them all down. This is often caused by some form of memory allocation, as with the build tree, but in this case we were not able to track down the source of the problem. Due to the particularly bad performance beyond 36 threads (which all are on one chip), we only report numbers up to 36 threads. Furthermore, since we observed wildly varying times with higher k, we only included times for k &lt; 10 in our experiments.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Dynamic Queries</head><p>In this appendix, we provide data and commentary on our experimental results for non-dynamic queries. The results are presented graphically in Figure <ref type="figure" target="#fig_11">4</ref>.</p><p>Varying k, work efficiency. (Figure <ref type="figure" target="#fig_12">5(a)</ref> and <ref type="figure">(b).</ref>)</p><p>All the algorithms we tested had similar performance for work efficiency and scalability of the number of nearest neighbors as they did in the k-nearest neighbor graph building case.</p><p>Scaling size of dataset. (Figure <ref type="figure" target="#fig_12">5(c</ref>).) Our algorithms are particularly robust compared to others when scaling the size of the dataset. One thing to notice in the relevant panel (c) of Figure <ref type="figure" target="#fig_14">6</ref> is that with the exception of CGAL, all algorithms experience a local minima when the size of the dataset reaches 10 5 . While Chan, ParlayKNN, and CGAL's performances begin to slowly increase after this point, our algorithms' do not. The dataset of size 10 5 is approximately where we expect cache misses to start affecting the performance; as explained in Section 3, pre-sorting the data for dynamic queries helps alleviate this problem.</p><p>Other datasets. Since the bit-based and root-based algorithms performed very similarly on the random distribution for dynamic queries, we refer to Figure <ref type="figure" target="#fig_11">4</ref>(f) for evidence that the bit-based algorithm outperforms the root-based for some distributions.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Full Proof of Theorem 2.3</head><p>Here we extend the results in the main body where X is a general convex space rather than a bounding cube. This is only a concern for Theorem 2.3; Theorems 2.1 and 2.2 did not actually use the assumption on X.</p><p>Theorem 2.3 works by giving an upper bound on the number of points in an update that can be inserted into an unbalanced path of length ℓ. To generalize it to arbitrary convex spaces, we need to show that the upper bound a) still holds when the bounding box B of X is not a hypercube and b) when X is not a hypercube or hyperrectangle. The following lemma concerns the former property.</p><p>Lemma C.1. The number of points in X which can be part of an unbalanced path of length ℓ in T is maximized when the bounding box B of X is a hypercube.</p><p>Proof. This follows from noting that the proof of Theorem 2.1 treated a split of X as a split of an oct-or quad-tree-that is, each split is a d-dimensional split of a bounding cube into 2 d boxes. Thus, if the longest length in the bounding hyperrectangle B of X is normalized to n and another side of B has length r &lt;&lt; n, there will only be log r nonempty cuts of X perpendicular to that side. Thus the length of an unbalanced path in T will always be dominated by the length of the longest edge, and B being a bounding rectangle can only result in fewer points in an update traversing an unbalanced chain than if B were a hypercube.</p><p>The second piece needed to apply Theorem 2.3 to general convex spaces X is to verify that the number of points near the boundary of X is still upper bounded when X is not a hyperrectangle.</p><p>Lemma C.2. Let X be convex with bounded expansion. Consider a subset of X with volume V such that volume V is a fraction f of X's volume. Then V contains at most</p><formula xml:id="formula_14">γ 2 γ 2 +1 log 1/f n points.</formula><p>Proof. O(log 1/f ) divisions of X in half are needed to produce a shape of volume V . To maximize the number of points in V , we need to minimize the number of points that can be in the "sparse" half of each cut. The number of points in the sparse half is dictated by how many individual boxes can be packed into the sparse area and then expanded twice to reach the boundary of the dense area. Thus, the number of points in the dense area is maximized when there is only one such box, i.e. when d = 1. This implies that we can upper bound the number of points in V by its upper bound when d = 1, i.e. a γ 2 γ 2 +1 log 1/f fraction of the total points. This bound will be sufficient to finish the proof of Theorem 2.3.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Now we are ready to prove the extended version of Theorem 2.3.</head><p>Proof. [Proof of Theorem 2.3] Fix a bounding box B. Now, for all convex shapes with bounding box B and more sides than a hyperrectangle, the surface-area-to-volume ratio decreases from that of a hyperrectangle. Thus, for a given distance to the boundary of X, the volume in X that can be at that distance or closer is only smaller when X has more sides than a hyperrectangle. Since Lemma C.2 tells us that the upper bound given in Lemma 2.5 applies no matter how the volume is arranged, the number of points in an update that can travel down an unbalanced path is no more than it would be if X were a hyperrectangle. Thus, we can take the number of points (and their corresponding cost) in an update to a hyperrectangle as an upper bound for this case.</p><p>However, triangles, tetrahedra, and their higherdimensional counterparts have a higher surface-area-tovolume ratio than the hyperrectangle. Since the dimension is constant and the bounding box B is assumed to be the smallest possible, the surface-area-to-volume ratio of the tetrahedron is only a constant factor larger than that of the hypercube, and thus the result still holds.  </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: A figure showing the work (threads × time) performed by various nearest neighbor algorithms as the number of threads increases. The k-nearest neighbor graph was computed on 10 million points from a random dataset within a 3D cube. Ideally the line for a particular algorithm would be both low (small total work) and straight (indicating more threads does not change the total work).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Algorithm 1 : 4 i 5 do in parallel 6 L 7 R</head><label>14567</label><figDesc>buildTree(P, b) Input: A set of randomly shifted points sorted according to their Morton ordering and an integer b representing the bit we are working on, starting with the highest bit. Output: The leaf or internal node that contains P 's bounding box 1 if b == 0 or size(P ) &lt; sizeCutoff then 2 return createLeaf(P ) 3 else = splitUsingBit(P, b) ; = buildTree(P [1 : i], b -1) ; = buildTree(P [i : n], b -1) ; 8 return createInternalNode(L, R) ;</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><figDesc>(a) A graphic illustrating a box situated inside the largest possible quad-tree box as referenced in Lemma 2.2. (b) A figure illustrating the setup in Lemma 2.3. Here, the empty boxes represent empty splits, the light blue boxes represent unbalanced splits, and the dark blue box represents the box containing p.An illustration of the three types of cuts referenced in Lemma 2.4: interior in red, exterior in black, and empty in blue.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Figures aiding with the proofs in Section 2.1.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>3 if T = Leaf then 4 Q 9 else 10 R 11 L 12 ℓ 13 r 14 if ℓ &lt; r then 15 N 18 N</head><label>34910111213141518</label><figDesc>← set of points contained in T ; 5 for q ∈ Q do 6 if q = p then 7 if distance(q, p) &lt; distance(p, N, k) then 8 insert(N, p, k); ← T .Right() ; ← T .Left() ; ← distance(p, L.center()); ← distance(p, R.center()) ; ' = searchDown(L, p, N ); 16 return searchDown(R, p, N ); 17 else ' = searchDown(R, p, N ); 19 return searchDown(L, p, N );</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>10 if 13 N</head><label>1013</label><figDesc>P.Left() = C then 11 N = searchDown(P.Right(), p, N ); 12 else = searchDown(P.Left(), p, N );</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>14 C = P ; 15 r 4 else 5 Split 7 b = T →bit ; 8 i</head><label>14154578</label><figDesc>← distance(p, N, k); 16 P ← C.Parent() ; 17 return N Algorithm 4: batchInsert(T, P ) Input: A pointer to a node T of the kd-tree and a set of points P contained in its bounding box and sorted according to their Morton order 1 if T = Leaf then 2 if size(P ) + size(T ) ¡ leafCutoff then 3 Insert p ∈ P into T ; T into multiple leaf nodes ; 6 else = splitUsingBit(P, b) ; 9 do in parallel 10 batchInsert(T → Right, P [1 : i]) ; 11 batchInsert(T → Left, P [i : n]) ; use the box B to refer to the search space. The largest cut of B divides B into 2 d quad-tree boxes. Each of these boxes must be contained within a quad-tree box Q i of at most twice the side length of B. Thus, traversing every leaf in Q i incurs cost at most O(k); since d is constant, the claim follows.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>1 2</head><label>1</label><figDesc>(b). Then, consider any x ∈ Q such that B q = box(x, 2 j ) contains q and no other point in B, and overlaps only B and Q. Due to its proximity to B, box(x, 2 j+1 ) must completely contain B. By our assumption, B q contains fewer than 1 2(γ+1) n + 1 points, since it contains one point from B and otherwise only points from Q, which has at most 1 2(γ+1)n + 1 points by our assumption. The box B contains at least 1since d ≥ 2, the expansion constant is violated and we reach a contradiction.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: A bar chart showing the performance of our three k-nearest neighbor algorithms on different datasets. All datasets are 10 million points, and times reported are for k = 1.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><figDesc>Total work (threads × time) required to build a tree of 10 million points, then build the nearest neighbor graph of the point set. Shown as the number of threads vary.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>7 k</head><label>7</label><figDesc>The same measurements as (c), but on the 32-core AMD machine.(number of nearest neighbors) Time per neighbor (seconds)Leaf-based Root-based ParlayKNNG CGAL (36 threads)(e) Time required to calculate a neighbor as the number of neighbors k increases. Calculated by dividing the total time by k times the number of queries. The bars represent the total time each algorithm takes to build the data structure, for points drawn randomly from a 3D cube, and points drawn from a Plummer distribution.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Statistics related to non-dynamic queries. Unless otherwise stated, the size of the dataset is 10 million, the number of nearest neighbors k = 1, experiments were performed on 144 threads on a 72-core Dell R930, and data points are drawn randomly from a 3D cube.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Time required per point as the number of points in the batch increases. Updates performed on a dataset of 10 million random points inside a 2D cube.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_13"><head>7 k</head><label>7</label><figDesc>(number of nearest neighbors) Time per neighbor (seconds) Bit-based Root-based ParlayKNN CGAL (36 threads) (a) Time required to calculate a neighbor as k increases. Calculated by dividing the total time by k times the number of queries. Total work (threads × time) required to build a tree of 10 million points, then dynamically query the same number of points, on varying numbers of threads.Time required to calculate nearest neighbors as the size of the dataset increases. Calculated by dividing the total time by the number of points queried.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_14"><head>Figure 6 :</head><label>6</label><figDesc>Figure6: Statistics related to dynamic queries. Unless otherwise stated, the size of the dataset is 10 million, 10 million dynamic queries were performed, the number of nearest neighbors k = 1, experiments were performed on 144 threads on a 72-core Dell R930, and data points are drawn randomly from a 3D cube.</figDesc></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>Copyright © 2022 by SIAM Unauthorized reproduction of this article is prohibited</p></note>
+		</body>
+		<back>
+
+			<div type="acknowledgement">
+<div><head>Acknowledgments</head><p>We thank the anonymous referees for their comments and suggestions. This research was supported by <rs type="funder">NSF</rs> grants <rs type="grantNumber">CCF-1901381</rs>, <rs type="grantNumber">CCF-1910030</rs>, and <rs type="grantNumber">CCF-1919223</rs>, and the <rs type="funder">NSF</rs> GRFP.</p></div>
+			</div>
+			<listOrg type="funding">
+				<org type="funding" xml:id="_8Gj6JfH">
+					<idno type="grant-number">CCF-1901381</idno>
+				</org>
+				<org type="funding" xml:id="_dy9mmHA">
+					<idno type="grant-number">CCF-1910030</idno>
+				</org>
+				<org type="funding" xml:id="_abGkws3">
+					<idno type="grant-number">CCF-1919223</idno>
+				</org>
+			</listOrg>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Numerical methods for the study of star cluster dynamics</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">J</forename><surname>Aarseth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Henon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wielen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Astronomy and Astrophysics</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="183" to="187" />
+			<date type="published" when="1974">1974</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Parallel Algorithms for Constructing Range and Nearest-Neighbor Searching Data Structures</title>
+		<author>
+			<persName><forename type="first">Pankaj</forename><forename type="middle">K</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Fox</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kyle</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Munagala</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kamesh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhinandan</forename><surname>Nath</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 35th ACM SIGMOD-SIGACT-SIGAI Symposium on Principles of Database Systems</title>
+		<meeting>the 35th ACM SIGMOD-SIGACT-SIGAI Symposium on Principles of Database Systems<address><addrLine>San Francisco, CA, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2016-06-26">2016. 2016. June 26 -July 01, 2016</date>
+		</imprint>
+	</monogr>
+	<note>Pages 429-440 of</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Point Set Surfaces. Pages 21-28 of: 12th IEEE Visualization Conference</title>
+		<author>
+			<persName><forename type="first">Marc</forename><surname>Alexa</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Behr</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Johannes</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Cohen-Or</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Daniel</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Fleishman</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Shachar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Levin</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Silva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Cláudio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings. IEEE Computer Society</title>
+		<imprint>
+			<date type="published" when="2001-10-24">2001. 2001. October 24-26, 2001</date>
+			<publisher>IEEE</publisher>
+			<pubPlace>Vis; San Diego, CA, USA</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">CGAL: the computational geometry algorithms library</title>
+		<author>
+			<persName><forename type="first">Pierre</forename><surname>Alliez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Fabri</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Special Interest Group on Computer Graphics and Interactive Techniques Conference, SIGGRAPH &apos;16</title>
+		<meeting><address><addrLine>Anaheim, CA, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2016-07-24">2016. July 24-28, 2016</date>
+			<biblScope unit="volume">8</biblScope>
+			<biblScope unit="page" from="1" to="8" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Low-Quality Dimension Reduction and High-Dimensional Approximate Nearest Neighbor</title>
+		<author>
+			<persName><forename type="first">Evangelos</forename><surname>Anagnostopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Emiris</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Ioannis</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Psarros</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ioannis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">st International Symposium on Computational Geometry</title>
+		<meeting><address><addrLine>SoCG; Eindhoven, The Netherlands. LIPIcs</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2015-06-22">2015. 2015. June 22-25, 2015</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page">31</biblScope>
+		</imprint>
+	</monogr>
+	<note>Pages 436-450 of</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Randomized Embeddings with Slack and High-Dimensional Approximate Nearest Neighbor</title>
+		<author>
+			<persName><forename type="first">Evangelos</forename><surname>Anagnostopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Emiris</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Ioannis</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Psarros</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ioannis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Trans. Algorithms</title>
+		<imprint>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page">21</biblScope>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">S</forename><surname>Arora</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">D</forename><surname>Blumofe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><forename type="middle">G</forename><surname>Plaxton</surname></persName>
+		</author>
+		<title level="m">Thread Scheduling for Multiprogrammed Multiprocessors. Theory of Computing Systems (TOCS)</title>
+		<imprint>
+			<date type="published" when="2001">2001</date>
+			<biblScope unit="volume">34</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">An Optimal Algorithm for Approximate Nearest Neighbor Searching</title>
+		<author>
+			<persName><surname>Arya</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Sunil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">M</forename><surname>Mount</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nathan</forename><forename type="middle">S</forename><surname>Netanyahu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruth</forename><surname>Silverman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Angela</forename><forename type="middle">Y</forename><surname>Wu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Fifth Annual ACM-SIAM Symposium on Discrete Algorithms</title>
+		<meeting>the Fifth Annual ACM-SIAM Symposium on Discrete Algorithms<address><addrLine>Arlington, Virginia, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM/SIAM</publisher>
+			<date type="published" when="1994-01">1994. January 1994</date>
+			<biblScope unit="page" from="23" to="25" />
+		</imprint>
+	</monogr>
+	<note>Pages 573-582 of</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Multidimensional binary search trees used for associative searching</title>
+		<author>
+			<persName><forename type="first">Jon</forename><surname>Bentley</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Louis</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Commun. ACM</title>
+		<imprint>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="issue">9</biblScope>
+			<date type="published" when="1975">1975</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Cover trees for nearest neighbor</title>
+		<author>
+			<persName><forename type="first">Alina</forename><surname>Beygelzimer</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kakade</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Sham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Langford</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Machine Learning, Proceedings of the Twenty-Third International Conference (ICML 2006)</title>
+		<title level="s">ACM International Conference Proceeding Series</title>
+		<editor>
+			<persName><forename type="first">William</forename><forename type="middle">W</forename><surname>Cohen</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Andrew</forename><forename type="middle">W</forename><surname>Moore</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Pittsburgh, Pennsylvania, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2006-06-25">2006. June 25-29, 2006</date>
+			<biblScope unit="volume">148</biblScope>
+			<biblScope unit="page" from="97" to="104" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Simple and Fast Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Marcel</forename><surname>Birn</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Holtgrewe</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Manuel</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Sanders</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Peter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Johannes</forename><surname>Singler</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Twelfth Workshop on Algorithm Engineering and Experiments, ALENEX 2010</title>
+		<meeting>the Twelfth Workshop on Algorithm Engineering and Experiments, ALENEX 2010<address><addrLine>Austin, Texas, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>SIAM</publisher>
+			<date type="published" when="2010-01-16">2010. January 16. 2010</date>
+		</imprint>
+	</monogr>
+	<note>Pages 43-54 of</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Optimal Parallel Algorithms in the Binary-Forking Model</title>
+		<author>
+			<persName><forename type="first">Guy</forename><forename type="middle">E</forename><surname>Blelloch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeremy</forename><forename type="middle">T</forename><surname>Fineman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yan</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihan</forename><surname>Sun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACM Symposium on Parallelism in Algorithms and Architectures (SPAA)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Laxman. 2020b. ParlayLib -A Toolkit for Parallel Algorithms on Shared-Memory Multicore Machines</title>
+		<author>
+			<persName><forename type="first">Guy</forename><forename type="middle">E</forename><surname>Blelloch</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Anderson</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Daniel</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Dhulipala</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACM Symposium on Parallelism in Algorithms and Architectures (SPAA)</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Scheduling multithreaded computations by work stealing</title>
+		<author>
+			<persName><forename type="first">Robert</forename><forename type="middle">D</forename><surname>Blumofe</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Leiserson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Charles</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">J. ACM</title>
+		<imprint>
+			<biblScope unit="volume">46</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="720" to="748" />
+			<date type="published" when="1999">1999</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">A decomposition of multidimensional point sets with applications to k-nearest-neighbors and n-body potential fields</title>
+		<author>
+			<persName><forename type="first">Paul</forename><forename type="middle">B</forename><surname>Callahan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Kosaraju</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">J. ACM</title>
+		<imprint>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page">42</biblScope>
+			<date type="published" when="1995">1995</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">A minimalist&apos;s implementation of an approximate nearest neighbor algorithm in fixed dimensions</title>
+		<author>
+			<persName><forename type="first">Timothy</forename><surname>Chan</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Well-separated pair decomposition in linear time?</title>
+		<author>
+			<persName><forename type="first">Timothy</forename><forename type="middle">M</forename><surname>Chan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Inf. Process. Lett</title>
+		<imprint>
+			<biblScope unit="volume">107</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<biblScope unit="page" from="138" to="141" />
+			<date type="published" when="2008">2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Fast neighbor search by using revised k -d tree</title>
+		<author>
+			<persName><forename type="first">Yewang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lida</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Tang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Yi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jai</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Puneet</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Bouguila</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Nizar</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wang</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Hua-Zhen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ji-Xiang</forename><surname>Du</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Inf. Sci</title>
+		<imprint>
+			<biblScope unit="volume">472</biblScope>
+			<biblScope unit="page" from="145" to="162" />
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Finite Elements on Point Based Surfaces. Pages 201-211 of: 1st Symposium on Point Based Graphics</title>
+		<author>
+			<persName><forename type="first">Ulrich</forename><surname>Clarenz</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Rumpf</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Martin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandru</forename><surname>Telea</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Eurographics Association</title>
+		<meeting><address><addrLine>Zurich, Switzerland</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2004-06-02">2004. 2004. June 2-4, 2004</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">An Algorithm for Approximate Closest-Point Queries</title>
+		<author>
+			<persName><forename type="first">Kenneth</forename><forename type="middle">L</forename><surname>Clarkson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Pages 160-164 of: Proceedings of the Tenth Annual Symposium on Computational Geometry</title>
+		<meeting><address><addrLine>Stony Brook, New York, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="1994-06-06">1994. June 6-8, 1994</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Nearest Neighbor Queries in Metric Spaces</title>
+		<author>
+			<persName><forename type="first">Kenneth</forename><forename type="middle">L</forename><surname>Clarkson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Discret. Comput. Geom</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="63" to="93" />
+			<date type="published" when="1999">1999</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Fast Construction of k-Nearest Neighbor Graphs for Point Clouds</title>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Connor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piyush</forename><surname>Kumar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Trans. Vis. Comput. Graph</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">4</biblScope>
+			<biblScope unit="page" from="599" to="608" />
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Nice Point Sets Can Have Nasty Delaunay Triangulations</title>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Erickson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Discret. Comput. Geom</title>
+		<imprint>
+			<biblScope unit="volume">30</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="109" to="132" />
+			<date type="published" when="2003">2003</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Robust moving least-squares fitting with sharp features</title>
+		<author>
+			<persName><forename type="first">Shachar</forename><surname>Fleishman</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Cohen-Or</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Daniel</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Silva</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Cláudio</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Trans. Graph</title>
+		<imprint>
+			<biblScope unit="volume">24</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="544" to="552" />
+			<date type="published" when="2005">2005</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Bounded expansion in web graphs</title>
+		<author>
+			<persName><forename type="first">Silvia</forename><surname>Gago</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dirk</forename><surname>Schlatter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Commentationes Mathematicae Universitatis Carolinae</title>
+		<imprint>
+			<biblScope unit="volume">50</biblScope>
+			<biblScope unit="issue">2</biblScope>
+			<biblScope unit="page" from="181" to="190" />
+			<date type="published" when="2009">2009</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Massively parallel KD-tree construction and nearest neighbor search algorithms</title>
+		<author>
+			<persName><forename type="first">Linjia</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Nooshabadi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Saeid</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ahmadi</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Majid</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE International Symposium on Circuits and Systems, ISCAS 2015</title>
+		<meeting><address><addrLine>Lisbon, Portugal</addrLine></address></meeting>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2015-05-24">2015. 2015. May 24-27, 2015</date>
+		</imprint>
+	</monogr>
+	<note>Pages 2752-2755 of</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<ptr target="https://www.threadingbuildingblocks.org" />
+		<title level="m">Intel Threading Building Blocks</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">An Introduction to Parallel Algorithms</title>
+		<author>
+			<persName><forename type="first">Joseph</forename><surname>Jájá</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1992">1992</date>
+			<publisher>Addison Wesley Longman Publishing Co., Inc</publisher>
+			<pubPlace>USA</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Finding nearest neighbors in growth-restricted metrics</title>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">R</forename><surname>Karger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Ruhl</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings on 34th Annual ACM Symposium on Theory of Computing</title>
+		<meeting>on 34th Annual ACM Symposium on Theory of Computing<address><addrLine>Montréal, Québec, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2002-05-19">2002. May 19-21, 2002</date>
+		</imprint>
+	</monogr>
+	<note>Pages 741-750 of</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Enumeration of first-order queries on classes of structures with bounded expansion</title>
+		<author>
+			<persName><forename type="first">Wojciech</forename><surname>Kazana</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Segoufin</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Luc</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 32nd ACM SIGMOD-SIGACT-SIGART Symposium on Prin-ciples of Database Systems, PODS 2013</title>
+		<meeting>the 32nd ACM SIGMOD-SIGACT-SIGART Symposium on Prin-ciples of Database Systems, PODS 2013<address><addrLine>New York, NY, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2013-06-22">2013. June 22 -27, 2013</date>
+			<biblScope unit="page" from="297" to="308" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Fast reciprocal nearest neighbors clustering</title>
+		<author>
+			<persName><forename type="first">Roberto</forename><surname>López-Sastre</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Javier</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Oñoro-Rubio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gil-Jiménez</forename><surname>Daniel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pedro</forename><surname>Maldonado-Bascón</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saturnino</forename></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Signal Process</title>
+		<imprint>
+			<biblScope unit="volume">92</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="270" to="275" />
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Estimating surface normals in noisy point cloud data</title>
+		<author>
+			<persName><forename type="first">Niloy</forename><forename type="middle">J</forename><surname>Mitra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">An</forename><surname>Nguyen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Thanh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leonidas</forename><forename type="middle">J</forename><surname>Guibas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Int. J. Comput. Geom. Appl</title>
+		<imprint>
+			<biblScope unit="volume">14</biblScope>
+			<biblScope unit="issue">4-5</biblScope>
+			<biblScope unit="page" from="261" to="276" />
+			<date type="published" when="2004">2004</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<author>
+			<persName><forename type="first">Renato</forename><surname>Pajarola</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Stream-Processing Points. Pages 239-246 of: 16th IEEE Visualization Conference, IEEE Vis 2005</title>
+		<meeting><address><addrLine>Minneapolis, MN, USA</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2005-10-23">2005. October 23-28, 2005</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Shape modeling with point-sampled geometry</title>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Pauly</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Keiser</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Richard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Leif</forename><surname>Kobbelt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Markus</forename><forename type="middle">H</forename><surname>Gross</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM Trans. Graph</title>
+		<imprint>
+			<biblScope unit="volume">22</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<biblScope unit="page" from="641" to="650" />
+			<date type="published" when="2003">2003</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Revisiting kd-tree for Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Parikshit</forename><surname>Ram</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kaushik</forename><surname>Sinha</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Pages 1378-1388 of: Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining</title>
+		<meeting><address><addrLine>Anchorage, AK, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2019-08-04">2019. 2019. August 4-8, 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title level="m" type="main">Jet clustering in particle physics, via a dynamic nearest neighbour graph implemented with CGAL</title>
+		<author>
+			<persName><forename type="first">Gavin</forename><surname>Salam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matteo</forename><surname>Cacciari</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2006">2006</date>
+			<biblScope unit="page">4</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Constant Delay Enumeration for FO Queries over Databases with Local Bounded Expansion</title>
+		<author>
+			<persName><forename type="first">Luc</forename><surname>Segoufin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Vigny</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">16 of: 20th International Conference on Database Theory</title>
+		<meeting><address><addrLine>Venice, Italy</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2017-03-21">2017. 2017. March 21-24, 2017</date>
+			<biblScope unit="volume">20</biblScope>
+			<biblScope unit="page" from="1" to="20" />
+		</imprint>
+	</monogr>
+	<note>Pages LIPIcs</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Brief announcement: the problem based benchmark suite</title>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Shun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guy</forename><forename type="middle">E</forename><surname>Blelloch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeremy</forename><forename type="middle">T</forename><surname>Fineman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><forename type="middle">B</forename><surname>Gibbons</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kyrola</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Aapo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harsha</forename><surname>Simhadri</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Vardhan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Tangwongsan</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kanat</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Pages 68-70 of: 24th ACM Symposium on Parallelism in Algorithms and Architectures, SPAA &apos;12</title>
+		<meeting><address><addrLine>Pittsburgh, PA, USA</addrLine></address></meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2012-06-25">2012. June 25-27, 2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<monogr>
+		<title level="m" type="main">FreshDiskANN: A Fast and Accurate Graph-Based ANN Index for Streaming Similarity Search</title>
+		<author>
+			<persName><forename type="first">Aditi</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Suhas</forename><surname>Subramanya</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Jayaram</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Krishnaswamy</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ravishankar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harsha</forename><surname>Simhadri</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Vardhan</surname></persName>
+		</author>
+		<idno>CoRR, abs/2105.09613</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<monogr>
+		<author>
+			<persName><forename type="first">Hans</forename><surname>Tangelder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Fabri</surname></persName>
+		</author>
+		<title level="m">CGAL User and Reference Manual, 5.2 edn. CGAL Editorial Board</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note>dD Spatial Searching</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">An optimal algorithm for the All-Nearest-Neighbors Problem</title>
+		<author>
+			<persName><forename type="first">Pravin</forename><forename type="middle">M</forename><surname>Vaidya</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Pages 117-122 of: 27th Annual Symposium on Foundations of Computer Science</title>
+		<meeting><address><addrLine>Toronto, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>IEEE Computer Society</publisher>
+			<date type="published" when="1986-10">1986. October 1986</date>
+			<biblScope unit="page" from="27" to="29" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

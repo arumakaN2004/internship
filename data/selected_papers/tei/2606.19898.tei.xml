@@ -1,0 +1,1221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Query-aware Routing for Filtered Approximate Nearest Neighbors Search</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-06-18">18 Jun 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Qianqian</forename><surname>Xiong</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Australian National University Canberra</orgName>
+								<address>
+									<country key="AU">Australia</country>
+								</address>
+							</affiliation>
+							<affiliation key="aff2">
+								<address>
+									<settlement>Washington</settlement>
+									<region>DC</region>
+									<country key="US">USA</country>
+								</address>
+							</affiliation>
+						</author>
+						<author role="corresp">
+							<persName><forename type="first">Mengxuan</forename><surname>Zhang</surname></persName>
+							<email>mengxuan.zhang@anu.edu.au</email>
+							<affiliation key="aff1">
+								<orgName type="institution">Australian National University Canberra</orgName>
+								<address>
+									<country key="AU">Australia</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Query-aware Routing for Filtered Approximate Nearest Neighbors Search</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-06-18">18 Jun 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">C71524D15F2DCE6D153DB5DF456874D8</idno>
+					<idno type="arXiv">arXiv:2606.19898v1[cs.DB]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T17:02+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>CCS Concepts</term>
+					<term>Information Systems → Efficient Data Processing Filtered ANN</term>
+					<term>Approximate nearest neighbor search</term>
+					<term>High-dimensional data</term>
+					<term>ML-based router</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Filtered ANN search, which combines vector similarity with attribute predicates, is a core primitive in modern vector databases and retrieval-augmented generation. We benchmark all major categorical filtered ANN methods across multiple datasets under three predicates and find that no single method dominates. Moreover, even within a single dataset and predicate type, the best method for a query can vary. Therefore, we propose a query-aware routing framework. A lightweight ML model predicts each candidate method's recall on the query, and the router consults an offline benchmark table that maps every method and parameter setting to its measured recall and QPS, then selects the method with the best recall-QPS trade-off. Our ablation study narrows 22 candidate features to a minimal set of three and we adopt regression rather than classification as the prediction target to sharpen accuracy. Our model is trained on six real-world datasets and applied to five unseen validation datasets. The final result shows that our router achieves state-of-the-art recall and QPS balance across all five validation datasets compared to existing filtered ANN baselines, while incurring negligible latency overhead.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>The development of deep learning and large pre-trained models has made it standard to encode unstructured data such as text, image, audio and video as high-dimensional dense vectors. Approximate Nearest Neighbor (ANN) search over such vector dataset has become a foundational component of recommendation systems, semantic retrieval, and Retrieval-Augmented Generation (RAG) <ref type="bibr" target="#b14">[15,</ref><ref type="bibr" target="#b20">21]</ref>. Given a query 𝑞 on a vector dataset 𝐷, ANN search retrieves the top-𝑘 most similar vectors to 𝑞 from 𝐷. In real-world deployments, however, queries rarely involve only vector similarity. They typically carry additional attribute constraints, for instance, an ecommerce shopper searching for "red dress" requires both color and category to match; document retrieval could limit results by both time range and topic; Malt (Europe's largest freelancer marketplace) searches nearest neighbors with geo-spatial filtering. This class of attribute-filtered approximate nearest neighbor search, known as * Mengxuan Zhang is the corresponding author filtered ANN, has become a core capability of modern vector database systems such as Pinecone <ref type="bibr" target="#b16">[17]</ref>, Milvus <ref type="bibr" target="#b22">[23]</ref>, Weaviate <ref type="bibr" target="#b25">[26]</ref>, and hybrid analytical engines <ref type="bibr" target="#b26">[27,</ref><ref type="bibr" target="#b31">32]</ref>. Filtered ANN queries are classified into two categories, depending on the filtered attribute type, namely range filtered ANN filters by a numerical interval such as a timestamp or price band <ref type="bibr" target="#b5">[6,</ref><ref type="bibr" target="#b29">30,</ref><ref type="bibr" target="#b34">35]</ref> and categorical filtered ANN filters by a finite set of labels such as colors, categories, or tags. In this paper, we focus on the latter, whose solutions fall into two broad camps. The first camp consists of generic adaptations on top of standard ANN indexes: Pre-filter <ref type="bibr" target="#b18">[19]</ref> method filters candidates by label first and then selects the top-𝑘 results over the filtered set, which guarantees recall but degenerates to linear scan when the filtered set is large; Post-filter <ref type="bibr" target="#b18">[19]</ref> method first retrieves a large candidate pool with the top-𝑘 ′ (𝑘 ′ &gt; 𝑘) results by leveraging an ANN index and then filters them by verifying their labels, which is simple to deploy. But it requires 𝑘 ′ &gt;&gt; 𝑘 to obtain 𝑘 valid results under high label selectivity (i.e., only a small fraction of vectors satisfy the predicate), which results in slow query processing. The second camp consists of specialized indexes that use label information directly during index construction: UNG <ref type="bibr" target="#b3">[4]</ref> indexes label-set containment relationships and supports cross-subgraph navigation; ACORN <ref type="bibr" target="#b15">[16]</ref> augments HNSW <ref type="bibr" target="#b14">[15]</ref> with expansion edges to preserve same-label reachability; FilteredVamana <ref type="bibr" target="#b7">[8]</ref> integrates label-aware pruning into the Vamana graph <ref type="bibr" target="#b20">[21]</ref>; SIEVE <ref type="bibr" target="#b11">[12]</ref> pre-builds a workload-specialized collection of sub-indexes and picks the most suitable one per query. CAPS <ref type="bibr" target="#b8">[9]</ref> builds a two-level index with coarse 𝑘-means clusters refined by label-based subclusters; and NHQ <ref type="bibr" target="#b23">[24]</ref> builds a navigating proximity graph whose edge weights fuse vector distance with label Hamming distance.</p><p>Observation. Based on the predicate type, filtered ANN queries can be categorized into three types: Containment (also known as AND), which requires results to satisfy all query labels; Overlap (also known as OR), which requires results to satisfy at least one label; and Equality, which requires the label set to match exactly. Through the preliminary experimental study, we observe that each method excels in its target setting, but no single method dominates across all combinations of datasets and predicate types (Observation 1). Figure <ref type="figure" target="#fig_0">1</ref> contrasts representative filtered ANN methods on the YFCC dataset <ref type="bibr" target="#b21">[22]</ref> under two predicate types, i.e., OR and Equality. UNG and SIEVE exhibit opposite trends: UNG dominates Equality at recall = 1.0 but collapses on OR to recall ≈ 0.58, while SIEVE leads OR at recall &gt; 0.9 but stalls on Equality at recall ≈ 0.5. Moreover, even within the same dataset and predicate type, the best method varies from query to query (Observation 2). For instance, we observe that some queries reach 100% recall with UNG while Post-filter manages only 10%, whereas others show the opposite pattern for AND queries on YFCC dataset. Therefore, given a filtered ANN query, it is essential to take the dataset, predicate type, and query into consideration to select the best-performing methods.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Motivation.</head><p>Based on the above two observations, how about selecting the best-performing filtered ANN method each time a query comes, such that we can achieve the best query performance? Motivated by Observation 1, we first attempted Rule-based Router (in Section 3), i.e., assign one method based on both the datasetlevel features and predicate type. However, it was found that such a router can hardly route queries to their best-fit method, causing substantial recall loss. This happens because the query itself also determines the best-performed method according to Observation 2. We therefore propose to dive further by making routing decisions at the per-query level. Specifically, in the offline pre-processing stage, an ML model is trained to evaluate candidate methods for each query. And a lookup table is built by benchmarking each method across multiple parameter settings on every combination of dataset and predicate type, and record the corresponding query performance. Then, in the query processing stage, the router first builds a feature for one query and leverages the lookup table to select one combination of method and its parameter setting to achieve the best query performance.</p><p>Challenges. Nevertheless, it is non-trivial to design a router with both high-quality and fast decision making in selecting the best-performed method.</p><p>The first challenge lies in the Feature selection. The key question is: how can we choose features that enable the ML model to accurately predict each candidate method's recall on a given query? To solve this question, we first explored over 20 per-query and datasetlevel statistics, covering factors known to affect ANN search difficulty: geometric complexity (e.g., LID, relative contrast) <ref type="bibr" target="#b0">[1]</ref>, label structure (e.g., cardinality, entropy), label density, and label-vector coupling (e.g., distribution factor) <ref type="bibr" target="#b13">[14,</ref><ref type="bibr" target="#b18">19]</ref>. However, using more than 20 features risks redundancy. Since additional features beyond the final chosen set add little predictive gain on the training set, while inflating the risk of overfitting training-specific patterns that fail to transfer to the validation set. Therefore, we use a nested feature ablation (Section 6) to narrow these to a 3-feature minimal set: selectivity (per-query), LID (dataset-level geometric difficulty), and predicate type.</p><p>The second challenge is how to design the model architecture. The most intuitive choice is a classification model that directly outputs the best method for each query. However, the classification loss only sees whether the predicted method is correct, ignoring the actual recall gap, i.e., it does not distinguish the cost of being slightly off from being far off. We therefore switch to per-method regression with Mean Squared Error loss, which captures the magnitude of error, by assigning one independent MLP for each candidate method to predict the method's query performance. Moreover, the router's latency is also critical since it directly affects the user-perceived query latency. That means, to achieve fast inference, the MLPs must remain lightweight (i.e., shallow with no extra vector computation) so as to produce negligible overhead to the per-query latency. Beyond accuracy, predicting recall alone is insufficient since different applications have different recall-QPS trade-offs. To handle this, the router uses an application-specified recall threshold 𝑇 : at query time, it predicts each candidate method's recall, keeps only methods whose predicted recall meets 𝑇 , and picks the parameter setting with the highest QPS from the offline lookup table. Since the model does not depend on 𝑇 , a single trained model serves a flexible 𝑇 .</p><p>Contribution. This paper makes the following contributions:</p><p>• We establish the empirical motivation of this work through an extensive experimental study over ten filtered ANN algorithms across six datasets, three predicate types, and thousands of parameter settings.</p><p>• We identify a minimal feature set that matches the performance of larger feature sets while reducing variance and overfitting risk.</p><p>• We propose a lightweight regression-based routing architecture with high recall.</p><p>• We demonstrate that our proposed router generalizes robustly to unseen datasets, achieving near-optimal recall with negligible routing overhead.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Preliminaries</head><p>We now formally define the filtered ANN problem and review its key evaluation metrics.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Filtered ANN Problem Definition</head><p>Let the dataset 𝑉 = {(𝑣 𝑖 , 𝐿 𝑖 )} 𝑛 𝑖=1 contain 𝑛 vectors with attribute labels, where 𝑣 𝑖 ∈ R 𝑑 and 𝐿 𝑖 ⊆ 𝑈 is a discrete subset of a label universe 𝑈 . A filtered ANN query is a triple 𝑞 = (𝑥 𝑞 , 𝐿 𝑞 , 𝑃) comprising a query vector 𝑥 𝑞 ∈ R 𝑑 , a query label set 𝐿 𝑞 ⊆ 𝑈 , and a Boolean predicate 𝑃 : 2 𝑈 × 2 𝑈 → {true, false}. Three predicate types are commonly used:</p><p>• Equality: 𝑃 (𝐿 𝑖 , 𝐿 𝑞 ) = (𝐿 𝑖 = 𝐿 𝑞 ), requiring identical label sets.</p><p>• Containment (AND): 𝑃 (𝐿 𝑖 , 𝐿 𝑞 ) = (𝐿 𝑞 ⊆ 𝐿 𝑖 ), requiring the candidate to carry every query label.</p><p>• Overlap (OR): 𝑃 (𝐿 𝑖 , 𝐿 𝑞 ) = (𝐿 𝑞 ∩ 𝐿 𝑖 ≠ ∅), requiring at least one shared label.</p><p>An entry (𝑣 𝑖 , 𝐿 𝑖 ) is considered a valid candidate if and only if 𝑃 (𝐿 𝑖 , 𝐿 𝑞 ) = true; otherwise, it is excluded. Given 𝑞 and an integer 𝑘, the goal is to retrieve 𝑘 vectors with the smallest Euclidean distance to 𝑥 𝑞 from the valid candidates. ANN algorithms trade a small amount of accuracy for query speed and return an approximate top-𝑘 set 𝑅(𝑞) as:</p><formula xml:id="formula_0">𝑅(𝑞) = 𝑘 arg min (𝑣 𝑖 ,𝐿 𝑖 ) ∈𝑉 , 𝑃 (𝐿 𝑖 ,𝐿𝑞 )=true ∥𝑣 𝑖 -𝑥 𝑞 ∥<label>(1)</label></formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Evaluation Metrics</head><p>We adopt the two metrics standard in the ANN literature <ref type="bibr" target="#b1">[2]</ref>:</p><formula xml:id="formula_1">recall@𝑘 (𝑞) = |𝑅(𝑞) ∩ TopK(𝑞)| min(𝑘, |TopK(𝑞)|) , QPS = |𝑄 | 𝑞 ∈𝑄 𝑡 (𝑞) .<label>(2</label></formula><p>) recall@𝑘 measures the fraction of true top-𝑘 retrieved by the algorithm; when fewer than 𝑘 candidates satisfy 𝑃, the denominator falls back to |TopK(𝑞)| to avoid under-counting. QPS characterizes throughput as the test set size |𝑄 | divided by the total processing time, where 𝑡 (𝑞) is the end-to-end latency of a single query.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Rule-based Router</head><p>In this section, we introduce a rule-based router, motivated by a key observation from our empirical study: no single filtered ANN method dominates across all combinations of datasets and predicate types. Figure <ref type="figure" target="#fig_1">2</ref> shows the recall-QPS comparison of all benchmarked methods, where the best method shifts from one combination to another. A natural idea is to select a method with a small set of rules based on the dataset and predicate type. We instantiate this idea as a hand-crafted decision tree, which we call RuleRouter.</p><p>For the dataset-level features, we use two characteristics of dataset <ref type="bibr" target="#b0">[1]</ref> to demonstrate it:</p><p>• Local Intrinsic Dimensionality (LID) <ref type="bibr" target="#b0">[1]</ref> is a distance distribution based measure of local geometric complexity. For a query 𝑞 with its 𝑘 nearest-neighbor distances</p><formula xml:id="formula_2">𝑟 1 ≤ 𝑟 2 ≤ • • • ≤ 𝑟 𝑘 , the maximum-likelihood per-query estimator is LID(𝑞) = -<label>1</label></formula><formula xml:id="formula_3">𝑘 𝑘 ∑︁ 𝑖=1 ln 𝑟 𝑖 𝑟 𝑘 -1 ,<label>(3)</label></formula><p>and the dataset-level local intrinsic dimensionality 𝐿𝐼𝐷 𝑚𝑒𝑎𝑛 is the average of LID(𝑞) over a fixed sample 𝑄 sample of queries:</p><formula xml:id="formula_4">LID mean = 1 |𝑄 sample | ∑︁ 𝑞 ∈𝑄 sample LID(𝑞). (<label>4</label></formula><formula xml:id="formula_5">)</formula><p>Intuitively, high LID(𝑞) indicates that many candidates lie at similar distances around 𝑞, making nearest-neighbor discrimination harder. So LID mean summarises this difficulty at dataset level.</p><p>• Label cardinality. For a dataset 𝑉 with label universe 𝑈 = 𝑖 𝐿 𝑖 , the label cardinality is card(𝑉</p><formula xml:id="formula_6">) = |𝑈 |.<label>(5)</label></formula><p>It is a coarse indicator of label-distribution sparsity: small card(𝑉 ) means most queries share label sets with vectors in dataset, while large card(𝑉 ) means each label is sparsely populated. Therefore, we use both dataset-level features and predicate type as the decision features for RuleRouter: predicate type, LID mean , and label cardinality.</p><p>Then, we benchmark all methods on all combinations of training datasets and predicate types, with the best performed method in each combination shown in Table <ref type="table" target="#tab_0">1</ref>. As analyzed based on three decision features: (i) When the predicate type is Equality, UNG wins on every dataset. Since UNG's navigating graph clusters vectors with identical label sets, this is exactly what an exact-match predicate exploits. (ii) When predicate type is AND, the winner splits by end if 15: end if Since RuleRouter operates based on the decision features related to dataset and predicate type, all queries within one combination of dataset and predicate type are routed to the same method. However, as revealed in Observation 2, for queries in the same combination of dataset and predicate type, their best performance methods are different. That means, the RuleRoute ignores the query-aware feature. For example, on yfcc dataset with predicate type of AND, some queries achieve 100% recall using UNG while Post-filter yields only 10% recall, and other queries show the opposite pattern. This difference stems from query-aware features, such as the number of labels carried by query and per-label frequency statistics.</p><p>To improve the routing quality, we enrich the feature set by including the query-aware features, and training an Machine Learning model (ML model) to select the best performed method. However, this design faces two core challenges. The first is feature selection, as the candidate feature space grows once we union query-aware and dataset-level features. What's worse, too many features would potentially result in overfitting with only six training datasets. The second challenge is model architecture, as the router needs to select the best performed method per query, it could be time-consuming. So there will be extremely high requirement on the balance of the model's inference speed and recall.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">ML Router</head><p>To help understand our query-aware ML Routing system better, we first formalize the per-query routing setup. Let M = {𝑚 1 , 𝑚 2 , . . .} be a set of candidate filtered ANN methods. Each method 𝑚 ∈ M exposes one or more tunable parameter settings, which we denote by ps ∈ S, where ps is the parameter setting of one method (e.g., 𝐿 search for UNG) and S is the union of all methods' parameter spaces. We use an offline benchmark table 𝐵 indexed by dataset ds, predicate type pt, method 𝑚, and parameter setting ps: 𝐵 [ds, pt, 𝑚, ps] = recall ds,pt,𝑚,ps , QPS ds,pt,𝑚,ps</p><p>Table 𝐵 records the average performance of each method under each specific parameter setting, by testing the query performance under all combinations of predicate type and dataset. A router R takes a query 𝑞, the dataset ds, and a specified recall threshold 𝑇 , predicts the query performance of each method 𝑚, and then selects the best-performing method satisfying 𝑇 along with its parameter setting, i.e., R (𝑞, ds,𝑇 ) → (𝑚, ps).</p><p>After that, the system will process the filtered ANN query by using method 𝑚 with parameter setting ps to retrieve the top-𝑘 results. We assume 𝐵 is obtained via offline benchmarking, which is standard practice for stable datasets (document collections, knowledge bases) and is routinely employed in industrial-scale ANN systems <ref type="bibr" target="#b16">[17,</ref><ref type="bibr" target="#b22">23]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Overview</head><p>Our query-aware ML router instantiates R as a two-stage pipeline as demonstrated in Figure <ref type="figure" target="#fig_2">3</ref>. The pipeline contains two main stages. For the offline stage, we train a model for each of the five candidate methods and build a lookup table 𝐵 on the validation datasets. For the online stage, a query and its dataset are input. We first extract their features, which are fed to five trained models. Then we can get predicted recall for each candidate method, filter them by the predefined threshold 𝑇 , search over the table 𝐵, and finally get a combination of method and parameter setting with maximum QPS.</p><p>Next, we will focus on feature selection and model design.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Feature Selection</head><p>We start with 22 candidate features in three groups:</p><p>(1) 6 query-aware features, i.e., number of labels in query, selectivity, minimum per-label frequency, maximum per-label frequency, mean per-label frequency, and label co-occurrence. Specifically,</p><p>• selectivity is the fraction of base vectors satisfying the predicate and defined as sel(𝑞) = |{(𝑣 𝑖 , 𝐿 𝑖 ) ∈ 𝑉 : 𝑃 (𝐿 𝑖 , 𝐿 𝑞 ) = true}|/𝑛; • label co-occurrence is the fraction of base vectors whose label set contains all of 𝑞's labels and denoted as |{𝑣 ∈ 𝑉 : 𝐿 𝑞 ⊆ 𝐿 𝑣 }|/𝑛.</p><p>• the three per-label frequency statistics are the minimum, maximum, and mean of 𝑓 (𝑙 𝑖 ) = |{𝑣 ∈ 𝑉 : 𝑙 𝑖 ∈ 𝐿 𝑣 }|/𝑛 taken over the labels 𝑙 𝑖 ∈ 𝐿 𝑞 ; (2) 15 dataset-level feature, i.e., dataset size, dimensionality, LID mean, LID median, LID standard deviation, relativecontrast [10] median, relative-contrast 5-95% trimmed mean, relative-contrast 95th percentile, label cardinality, label entropy, number of unique label combinations, average labels per vector, distribution factor (mean sliced Wasserstein distance <ref type="bibr" target="#b2">[3]</ref>), correlation ratio, and normalized correlation ratio.</p><p>• the three LID statistics are the mean, median, and standard deviation of LID(𝑞) over a fixed sample of base vectors; • the three relative-contrast statistics are the median, 5-95% trimmed mean, and 95th percentile of RC(𝑞) over the sample queries where RC(𝑞) = dist(𝑞, 𝑘-th NN)/dist(𝑞, 1st NN);</p><formula xml:id="formula_8">• Label entropy is -𝑙 ∈𝑈 𝑝 (𝑙) log 𝑝 (𝑙) with 𝑝 (𝑙) = |{𝑣 : 𝑙 ∈ 𝐿 𝑣 }|/𝑛; • number of unique label combinations is |{𝐿 𝑣 : 𝑣 ∈ 𝑉 }|; • average labels per vector is 1 𝑛 𝑣 ∈𝑉 |𝐿 𝑣 |;</formula><p>• distribution factor is the mean sliced Wasserstein distance between each label's vector subset and the global base distribution; • correlation ratio is the size-weighted mean of per-label LID divided by the global LID; • normalized correlation ratio rescales the correlation ratio by its expected value under a random subset of the same size, removing small-sample LID bias. (3) 1 feature for predicate type.</p><p>The first 21 features are numeric and the last one is categorical. Since using all features risks overfitting, we perform feature selection. We rank the numeric features by RandomForest feature importance on the training set, then construct nested subsets of different sizes in the order of importance, and train the ML model under five random seeds for each size to average out initialization noise. The full setup, results, and analysis appear in Section 6.2.</p><p>Based on our experimental results (Section 6.2), we finally select three features: selectivity, LID mean , predicate type. They will be combined into one feature vector as the input of the ML model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Model Design</head><p>An ML model can usually be divided into classification and regression. We choose regression (which predicts each method's recall) over classification (which directly predicts the best method) because numeric recall output of different methods carries strictly more information than a single discrete label. It will keep the decision stable when several methods sit at similar recall levels. This choice can be validated in Section 6.2. We chose the Multi-layer Perception regression model (MLP-Reg) as our final choice.</p><p>For each candidate method 𝑚 ∈ M, we independently train a MLP regressor 𝑓 𝑚 . Its input is the feature vector x(𝑞, ds), and its output is the predicted recall@10 that 𝑚 would attain on query 𝑞. This design is flexible. As each candidate method uses its independent MLP regressor, it only requires training the corresponding new 𝑓 𝑚 without retraining the existing ones when a new candidate method is added to the router. Each 𝑓 𝑚 is a 2-layer MLP with hidden layer sizes (64, 32), ReLU activation, MSE loss, and Adam optimization. This depth is selected by the layer ablation study in Section 6.2 as a balance of filtered ANN search's recall and inference latency.</p><p>The final ML routing algorithm can be obtained by combining the regression models with the offline benchmark table 𝐵, as shown in Algorithm 2. Lines 1-4 extract features and predict per-method recall. Line 5 filters methods by the deployment threshold 𝑇 , yielding the passing set P. If P is non-empty (lines 6-11), the algorithm picks the (method, parameter setting) pair with the maximum QPS within P: for each surviving method it first selects from 𝐵 the parameter setting whose mean recall on the current (dataset, predicate type) combination is at least 𝑇 and whose QPS is maximum; then it picks the method with the overall best QPS. If P is empty (lines 13-15, fallback), the algorithm picks the method with the highest predicted recall and pairs it with the max-recall parameter setting available, getting as close to the precision target as possible. Algorithm 2 Per-Query ML Routing Require: query 𝑞, dataset context ds, deployment threshold 𝑇 Ensure: (method 𝑚 * , parameter setting ps * ) 1: x ← ExtractFeatures(𝑞, ds) // Section 4.2 2: for each 𝑚 ∈ M do 3: r𝑚 ← 𝑓 𝑚 (x) // five MLP forwards 4: end for 5: P ← {𝑚 ∈ M : r𝑚 ≥ 𝑇 } // 𝑇 -threshold filter 6: if P ≠ ∅ then 7:</p><p>for each 𝑚 ∈ P do</p><p>8: ps 𝑚 ← arg max ps QPS(𝐵 [ds, pt, 𝑚, ps]) s.t. recall(𝐵 [ds, pt, 𝑚, ps]) ≥ 𝑇 9: end for 10: 𝑚 * ← arg max 𝑚∈ P QPS(𝐵 [ds, pt, 𝑚, ps 𝑚 ]) 11: ps * ← ps 𝑚 * 12: else 13: 𝑚 * ← arg max 𝑚 r𝑚 // fallback 14: ps * ← arg max ps QPS(𝐵 [ds, pt, 𝑚 * , ps]) s.t. recall ≥ 𝑇 (or the max-recall setting if none satisfies) 15: end if 16: return (𝑚 * , ps * )</p><p>The threshold 𝑇 acts as a flexible and deployment-oriented knob: the same trained model can serve different values of 𝑇 (typically 0.5 to 0.99). A larger 𝑇 favors high recall at lower QPS; a smaller 𝑇 favors high QPS at lower recall; sweeping 𝑇 traces out a full recall-QPS Pareto curve from a single training run (see Section 6.3 and Figure <ref type="figure">5</ref>). The fallback branch occurs only under extreme thresholds, such as 𝑇 = 0.99.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Related Work</head><p>This paper is related to three research topics: filtered ANN methods (Section 5.1), adaptive query planning and method selection (Section 5.2), and related benchmarks (Section 5.3).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Filtered ANN Search</head><p>Existing filtered ANN (FANNS) methods can be categorized into two types based on the filtered attribute type: categorical filter ANN and range filtered ANN methods.</p><p>Categorical Filtered ANN methods can be further divided into three types based on the execution strategy <ref type="bibr" target="#b18">[19]</ref>. Filter-then-search methods first apply the attribute constraint to obtain a candidate subset, then perform ANN search on this subset. Representative methods include Pre-filter, which performs a brute-force search on the filtered subset, and UNG <ref type="bibr" target="#b3">[4]</ref>, which builds per-attribute sub-graph indexes connected by a label-navigating graph for crosspartition traversal. These methods perform well under high selectivity but degrade toward linear scan as selectivity drops. Searchthen-filter methods first perform ANN search on a global index, then apply the attribute constraint to the retrieved candidates. Representative methods include Post-filter HNSW <ref type="bibr" target="#b14">[15]</ref> and Postfilter IVFPQ <ref type="bibr" target="#b10">[11]</ref>. While they directly reuse mature ANN index structures, under strong selectivity few of the initial top-𝑘 ′ candidates satisfy the constraint; maintaining recall therefore requires substantial candidate-set expansion at significant efficiency cost. Hybrid-search methods embed attribute constraints directly into ANN index construction or search. HQANN <ref type="bibr" target="#b27">[28]</ref> introduces lightweight attribute-aware filtering on HNSW; Filtered-DiskANN and Stitched-DiskANN <ref type="bibr" target="#b7">[8]</ref> apply label-aware neighbor selection on the Vamana graph; ACORN-1 and ACORN-𝛾 <ref type="bibr" target="#b15">[16]</ref> extend HNSW with attribute-aware pruning and multi-hop neighbor expansion; SIEVE <ref type="bibr" target="#b11">[12]</ref> leverages historical query workloads to offline-construct a heterogeneous collection of sub-indices targeting common filter patterns; CAPS <ref type="bibr" target="#b8">[9]</ref> and NHQ <ref type="bibr" target="#b23">[24]</ref> target fixed-length-label scenarios, with CAPS partitioning the attribute space via K-means and AFT, and NHQ fusing vector and attribute distances into a unified weighted distance. Although these methods generally achieve more balanced performance across filter scenarios, each retains a structural preference for particular filter types (containment, overlap, equality) and data distributions.</p><p>Range filtered ANN methods filters over numerical attributes such as timestamps and prices. Representative methods include iRangeGraph <ref type="bibr" target="#b29">[30]</ref> (range-dedicated graphs assembled from subgraphs), SeRF <ref type="bibr" target="#b34">[35]</ref> (segment-graph augmentation of HNSW), ARK-Graph <ref type="bibr" target="#b33">[34]</ref> (all-range 𝑘-NN graph), UNIFY <ref type="bibr" target="#b12">[13]</ref> (unified index spanning the full range axis), WindowFilters <ref type="bibr" target="#b5">[6]</ref> (window-based precomputed indices), RangePQ <ref type="bibr" target="#b30">[31]</ref> (efficient dynamic indexing for range queries), and TimestampANN <ref type="bibr" target="#b24">[25]</ref> (timestamp-specialized variant). As noted in the FANNS benchmark <ref type="bibr" target="#b18">[19]</ref>, these methods are largely incompatible with the categorical-label algorithms discussed above and fall outside the scope of this paper.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Adaptive Query Planning and Method Selection</head><p>Our routing work instantiates the algorithm selection problem <ref type="bibr" target="#b17">[18]</ref> in the FANNS domain. This paradigm has mature portfolio-based solutions in adjacent fields such as SAT solving <ref type="bibr" target="#b28">[29]</ref>, where the optimal solver is predicted from problem-instance features rather than chosen as a single universal method. Similar ideas have only recently begun to extend to vector retrieval. The most closely related work is the learning-based query planner of Gan and Wang <ref type="bibr" target="#b6">[7]</ref>, which trains a per-dataset two-layer MLP classifier to select between Pre-filter and Post-filter on a per-query basis, using lightweight features (selectivity, dimensionality, dataset distribution). This work reports up to 4× speedup over single-strategy baselines. However, its strategy space is restricted to these two basic methods, excluding hybrid-search approaches such as UNG, ACORN, and SIEVE. Moreover, as the planner is trained on each dataset, no empirical evidence of cross-dataset generalization is reported.</p><p>A complementary line of work comes from unfiltered vector similarity search (VSS). Iceberg <ref type="bibr" target="#b4">[5]</ref> addresses method selection for general VSS from a task-centric view, proposing the Information Loss Funnel model and deriving an interpretable decision tree over easy-to-compute meta-features such as the Davies-Bouldin index (DBI) for clustering tightness, vector-norm coefficient of variation (CV), relative angle (RA), and relative contrast (RC), to guide selection among methods such as HNSW, NSG, and RaBitQ. While Iceberg does not address attribute filtering, its methodology of constructing an interpretable decision tree from dataset meta-features is structurally analogous to ours, validating meta-feature routing as a viable direction in the broader VSS area.</p><p>Our work differs from the above in three notable ways: (1) broader method coverage -the candidate pool spans all three FANNS execution paradigms (filter-then-search, search-then-filter, hybridsearch) rather than only Pre-vs. Post-filter; (2) both rule-based and learned routers are provided -the former is derived directly from structural analysis via a three-feature decision tree (query scenario, label cardinality, LID), while the latter approximates the Oracle upper bound via per-method regression modeling; (3) systematic evaluation of generalization -we evaluate on five mid-scale outof-sample validation datasets (500K-800K vectors, including Yahoo and DBpedia real-text data), directly testing routing transferability beyond the training distribution.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.3">Benchmarks for Filtered ANN</head><p>The most directly related benchmark is the unified FANNS benchmark of Shi et al. <ref type="bibr" target="#b18">[19]</ref>, which systematically evaluates 10 FANNS algorithms (NHQ, Filtered-DiskANN, Stitched-DiskANN, ACORN-1, ACORN-𝛾, CAPS, UNG, Pre-filter Brute-Force, Post-filter HNSW, Post-filter IVFPQ) on 6 real-world datasets (including YFCC and YouTube) under five filter modes (containment, overlap, equality, fixed-equality, combined). It categorizes methods into the filterthen-search, search-then-filter, and hybrid-search paradigms, and emphasizes parameter fairness in evaluation. Our empirical foundation builds directly on this benchmark: on top of its method and dataset pool, we introduce dataset difficulty features (LID, RC, distribution factor) as routing signals, and independently construct five mid-scale validation datasets (including Yahoo and DBpedia real-text data) to assess routing generalization beyond the training set. General ANN benchmarks such as ANN-Benchmarks <ref type="bibr" target="#b1">[2]</ref> and Big-ANN-Benchmarks <ref type="bibr" target="#b19">[20]</ref> are mature in the unfiltered setting, but their evaluation protocols do not cover attribute-filtered scenarios. Iceberg <ref type="bibr" target="#b4">[5]</ref> extends end-to-end task-centric evaluation in the general VSS setting but likewise does not address filter constraints. Our work complements this ecosystem by transitioning from benchmarking toward method selection grounded in structural observation in the FANNS setting.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Experiments</head><p>All experiments run on a Linux node equipped with an AMD EPYC 9654 processor (96 cores, 192 threads, 594 GB RAM). For each experiment, 16 CPU cores are allocated with 128 GB of memory; multithreaded runs use 16 threads.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1">Experimental Setup</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1.1">Methods.</head><p>Two batches of method are used in different stages of the experimental study:</p><p>• The first batch is ten filtered ANN methods used in our initial benchmark, which are used to implement extensive experimental study and derive our motivation to propose novel router. They are Pre-filter <ref type="bibr" target="#b18">[19]</ref>, Post-filter <ref type="bibr" target="#b18">[19]</ref>, UNG <ref type="bibr" target="#b3">[4]</ref>, SIEVE <ref type="bibr" target="#b11">[12]</ref>, ACORN-𝛾, ACORN-1 <ref type="bibr" target="#b15">[16]</ref>, NHQ <ref type="bibr" target="#b23">[24]</ref>, CAPS <ref type="bibr" target="#b8">[9]</ref>, FilteredVamana and StichedVamana <ref type="bibr" target="#b7">[8]</ref>, which cover almost all existing categorical filtered ANN methods. Our systematic experimental results for these methods are shown in Figure <ref type="figure" target="#fig_1">2</ref>.</p><p>• The second batch is the baseline methods, which will be compared with our proposed methods. We select five methods (UNG, Post-filter, SIEVE, ACORN-𝛾, and FilteredVamana) from the first batch, as they have optimal performance on at least one combination of dataset and predicate type, as shown in Figure <ref type="figure" target="#fig_1">2</ref>. The remaining methods in the empirial study are excluded from the candidate set out of different reasons: Pre-filter has recall = 1, however its QPS is far lower than the other methods; ACORN-1 is the 𝛾 = 1 special case of ACORN-𝛾, and ACORN-1 either performs comparably to ACORN-𝛾 or is dominated by it; CAPS and NHQ restrict labels to fixed-length formats and cannot handle the variablelength label structures present in real world depolyment. We further observed that StitchedVamana exhibits stability issues across many parameter parameter settings: some parameter settings crash with segmentation faults, while others produce corrupted indices that yield zreo recall. We also include our RuleRouter (introduced in section 3) as one baseline method, which is a hand-crafted router that select the best performed method based on dataset-level features and predicate type. Moreover, Gan <ref type="bibr" target="#b6">[7]</ref> proposes a learned binary planner that picks either Pre-filter or Post-filter execution for each query. Since both pre-filter and Post-filter are already sit within our setting, the action space of <ref type="bibr" target="#b6">[7]</ref> is therefore a strict subset of ours. So we do not include this work as our baseline. We report recall@10 and average QPS over 16 threads as the primary metrics; the ML router's QPS aggregates both the routing time and per-query search latency.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1.2">Training.</head><p>Datasets. We use six real-world training datasets <ref type="bibr" target="#b18">[19]</ref> as summarised in Table <ref type="table" target="#tab_1">2</ref>. These datasets span a wide range of domain, size, dimensionality, and label cardinality, along with LID mean and 𝑐𝑎𝑟𝑑 (𝑉 ) as shown in Table <ref type="table" target="#tab_0">1</ref>. They cover the typical workload characteristics of filtered ANN retrieval and can be downloaded<ref type="foot" target="#foot_1">foot_1</ref> . Training data collection. For each training data containing the combination of training dataset, predicate type, and candidate methods, we first perform a parameter sweep over the method's parameter space. Candidate methods are five methods in the second batch of method as mentioned in section 6.1.1. Table <ref type="table" target="#tab_2">3</ref> lists each method's sweep range and a typical best parameter setting as a reference. Then we select the parameter setting with the best recall-QPS tradeoff for each training data and run the full query workload under the selected parameter setting to record per-query recall@10.</p><p>The resulting training set contains approximately 6 × 3 × 1,000 × 5 ≈ 90,000 records, which are produced under 6 training datasets, 3 predicate types, 1,000 queries on each dataset, 5 candidate methods. The candidate methods serve as labels for the MLP-Reg model.</p><p>We select the best parameter setting for each candidate method under all combinations of dataset and predicate type, rather than a globally fixed setting. This ensures that the training labels reflect each method's potential best performance for that specific combination. It can avoid the underestimation that would arise if a parameter setting is globally reasonable but locally underfit. The drawback is that method selection and parameter setting selection must be modeled separately. Specifically, MLP-Reg predicts the query performance of each candidate method given one query.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.1.3">Validation.</head><p>Datasets. There are five validation datasets that router never sees during training, as summarised in Table <ref type="table" target="#tab_3">4</ref>. Their dimensions and label cardinality generally follow that of the training datasets. Three synthetic datasets are generated by sampling Zipf-distributed label sets over Gaussian vector clusters with a fixed seed. The two realworld text datasets (yahoo800k and dbpedia560k), both encoded with the same sentence-transformer model, evaluate the router on natural-language workloads that differ structurally from distributions of the training datasets. For each combination of dataset and predicate type, we sample 1,000 queries, yielding 15,000 validation queries in total.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Dataset preparation and query generation.</head><p>We use each dataset as it ships from its source. Each dataset comes with two parts: a base set (the vectors over which the index is built) and a separate query set (a small subset of vectors held out for testing); we use both as released. Every base vector 𝑣 𝑖 carries a label set 𝐿 𝑖 from the dataset's metadata (subject classifications for arxiv, image tags for yfcc, 30 categorical labels for LAION1M).</p><p>To evaluate the router under arbitrary query workloads, we generate 1,000 queries for each combination of dataset and predicate type. Each query has two parts: a query vector 𝑞 and a query label set 𝐿 𝑞 . The query vectors are drawn from a pre-defined set that is disjoint from the dataset. Specifically, for the two real-world text datasets (yahoo800k and dbpedia560k), the query set originates from the source dataset; for the three synthetic datasets, query vectors are constructed by adding Gaussian noise (scale = 10% of median base-vector norm) to randomly chosen vectors from the datasets. We choose the size of 𝐿 𝑞 to match how real queries are typically issued: for Equality and AND predicate types, queries are usually specified with a few labels, so |𝐿 𝑞 | is small (1-3); for OR predicate type, query labels are typically span a wide range, so |𝐿 𝑞 | is broader.</p><p>The ground-truth results for validation are obtained through brute-force search over all candidate vectors 𝑣 𝑖 whose label set 𝐿 𝑖 satisfies the query predicate with 𝐿 𝑞 .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.2">Design Ablations</head><p>In this section, we conduct ablation studies for the ML router from three perspectives: feature selection, model type (classification vs. regression), and MLP depth.</p><p>(a) Feature Selection. Starting from the 22 candidate features described in Section 4.2, we will test which are actually needed by MLP-Reg. We rank numeric candidate features by RandomForest feature importance on the training set and construct a nested family of subsets with different sizes, each prepended with predicate type. We use 𝑛 to denote the number of most important features. For every 𝑛, we train MLP-Reg under five random seeds and report the mean and standard deviation of validation recall@10. Multiseed averaging is necessary because MLP training is sensitive to  initialisation, and a single-seed estimate at the same 𝑛 would make the curve essentially unreadable. The validation recall under different feature numbers is shown in Figure <ref type="figure" target="#fig_3">4</ref>. For 𝑛 ≥ 10 the curve becomes non-monotone and per-seed variance grows by an order of magnitude (std up to 0.06). This can be explained that individual feature additions can either lift or depress mean recall depending on whether the added feature is informative or merely a dataset "fingerprint" that overfits the six training dataset. We therefore restrict the number of candidate feature to 𝑛 ≤ 8, where the mean recall is stable and high across seeds, and pick candidates in this range. Within the 𝑛 ≤ 8 plateau, the model achieves the highest recall with 𝑛 = 2 and 𝑛 = 3. The two candidates are separated by only 0.005 recall and both have tight per-seed variance, so recall alone does not distinguish them. We therefore evaluate them on per-query latency before committing to the final minimal feature set. Table <ref type="table" target="#tab_4">5</ref> reports the per-query latency on two real-world validation datasets. On both real-world text datasets, 𝑛 = 3 is 1.7 to 5.6 times faster than 𝑛 = 2, because the LID_mean feature steers the router away from latency-heavy methods such as UNG on AND/OR queries (where UNG must scan many label partitions per query, which is slow on the high-LID text embeddings these datasets produce). So we adopt 𝑛 = 3 as our final number of features. (b) Classification vs. Regression. The ML model can be trained either as a classifier or as a regressor. The two model families share the same input features, training set, and network capacity, but they differ in training objective and output form. Specifically, classification directly outputs the discrete top-1 method label, whereas regression outputs a continuous predicted recall for each candidate method.</p><p>For a fair comparison of the two training objectives, we reduce the regression output to plain argmax (selecting the method with the highest predicted recall) to align with the classifier's top-1 output. Note that the model in the deployment evaluation of Section 6.3 additionally filters methods by their predicted recall (r 𝑚 ≥ 𝑇 ) before selecting the lookup-table max-QPS parameter setting, which a classifier cannot do since it emits only a single label. The plain argmax evaluation in this section therefore underestimates regression's deployment time performance. We select three representative algorithms from each model family: classification uses LogisticRegression, MLP, and RandomForest; regression uses Ridge, MLP-Reg, and RF-Reg. Table <ref type="table" target="#tab_5">6</ref> demonstrates their recall in two datasets (yahoo800k, dbpedia560k) along with the aggregate recall (denoted as Aggregate in the Table) on all five validation datasets. The regression family is significantly better than the classification family overall. The gap stems from how much information the two training losses can exploit. Classification is trained with cross-entropy loss, which only checks whether the argmax falls on the ground-truth method: a prediction is either correct or wrong, with no distinction between being slightly off (picking a method whose recall is 0.005 below the best) and being far off (picking one 0.5 below). On validation set where almost every method's recall sits close to the ceiling, ties are frequent and the cross-entropy gradient cannot smoothly steer the model toward the truly optimal method. Regression instead is trained with MSE on each candidate's measured recall, giving a continuous, differentiable error that grows with the distance between predicted and true recall. The gradient is proportional to the induced recall loss, so the argmax stays stable when several methods sit at similar recall. We therefore choose regression as the training objective. Within the regression family, the three models have nearly identical overall recall (Ridge 0.985 / MLP-Reg 0.986 / RF-Reg 0.987), but inference latency differs by an order of magnitude (0.13 / 0.74 / 7.83 𝜇s per query): RF-Reg is 10.5× slower than MLP-Reg. Filtered ANN queries in high-QPS workloads commonly take hundreds of microseconds, so any routing overhead exceeding 1-2 𝜇s starts to reduce the overall QPS. We therefore select MLP-Reg, since its recall is only 0.001 below the strongest RF-Reg and its latency is an order of magnitude lower.</p><p>(c) MLP Depth. Since the input is only 3 features, the model does not need to be deep. We adopt a 2-hidden-layer MLP (64, 32): with so few inputs, a single hidden layer has limited capacity to capture interactions among the features (in the worst case collapsing toward a logistic-regression-like decision boundary), while two layers reach adequate approximation capacity at sub-microsecond inference cost. Deeper hidden layers (such as 3-4) bring no obvious recall gain on this low-dimensional input but raise inference latency 3-7× per query as shown in Table <ref type="table" target="#tab_6">7</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6.3">Main Result: Full Recall-QPS Comparison</head><p>Having fixed the ML Router design in section 6.2, we compare the router against all baselines and RuleRouter in the (recall, QPS) plane on all five validation datasets over three predicate types, with results shown in Figure <ref type="figure">5</ref>.</p><p>Overall performance. We define the Oracle as a hypothetical router that selects the method achieving the highest recall for each query, i.e., the Oracle achieves the theoretical best performance. The ML Router curve (magenta) has the best performance on almost all datasets and predicate types. By routing each query to the method the model deems most suitable via per-query prediction, the ML Router achieves a multi-workload aggregate performance that no single method can match.</p><p>Gains over RuleRouter. Since RuleRouter picks one candidate method for each combination of validation dataset and predicate type, its performance will overlap with one baseline method. So we only mark its picked method rather than show its recall-QPS curve 5. The ML Router's gains over RuleRouter manifest in two situations. First, for the OR predicate type on several datasets (synth_768d_hc, yahoo800k, synth_192d, dbpedia560k), the RuleRouter chooses Postfilter via an LID threshold, but Post-filter must use a very slow parameter setting to reach recall ≥ 0.9 on these workloads, with QPS pushed down to the 10-100 range. The ML Router routes most queries to SIEVE or FilteredVamana, achieving overall QPS one to two orders of magnitude higher. Second, for the AND predicate type on two datasets (yahoo800k, dbpedia560k), the rule chooses UNG, which attains a maximum mean recall of only 0.67 and 0.82 respectively across all sweep parameter settings, short of threshold 𝑇 = 0.9. Therefore, RuleRouter could fail to meet the recall threshold, which degrades its performance.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>ML Router latency.</head><p>To put the routing overhead in context, we measured the full streaming routing pipeline (Roaring-bitmap selectivity + feature scaling + 5 MLP-Reg forwards + offline config lookup) over all 1,000 queries on all combinations of validation datasets and predicate types. The 5 MLP forwards account for 41 𝜇s (median); Roaring-bitmap selectivity takes ∼ 0.4 𝜇s on Equality (hash lookup over the precomputed set-count table) and 5-58 𝜇s on AND/OR (bitmap intersection/union over query labels). Across all 15,000 queries, the routing per-query latency has median 54 𝜇s, p95 93 𝜇s, and max 167 𝜇s. The routing-to-query latency ratio is overall 0.2% with a worst-case of 2.6% on synth_512d/AND. Therefore, the routing latency is negligible compared to the query latency.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Conclusion</head><p>We presented a per-query ML routing framework for categorical filtered ANN query processing. Motivated by two key observations obtained from extensive experimental study, we propose a framework to train a lightweight router to predict each candidate method's recall on the incoming query, and selects the best method along with the parameter settting. On five validation datasets unseen during training, the router attains average recall@10 = 0.986, with 0.9% gap to the ground truth. Routing overhead has a median latency of around 54 𝜇s per query, which is two orders of magnitude lower than the millisecond-scale latency of the underlying filtered ANN search. This demonstrates the practicality of the framework in real-world deployment. Our two observations could also apply for range filtered ANN methods. Therefore, in the future, we plan to extend our framework to per-query routing among range filtered ANN methods.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Recall-QPS Pareto curves of filtered ANN methods on YFCC dataset under OR and Equality predicate types.</figDesc><graphic coords="1,317.96,185.26,240.24,103.01" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Recall-QPS comparison of all benchmarked filtered ANN methods across datasets and predicate types.</figDesc><graphic coords="4,53.80,83.69,504.40,481.11" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Query-aware ML routing pipeline.</figDesc><graphic coords="6,53.80,83.69,504.41,216.14" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: MLP-Reg validation recall vs. feature count.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Best performed method for each combination of Dataset and Predicate type.LID mean . When card(𝑉 ) is small (LAION-1M, tripclick: only ∼30 distinct labels) or LID mean is high (ytb_video, LID mean = 236), the filtered candidate pool is small or hard to search and UNG remains safest; otherwise SIEVE's pre-built sub-indexes deliver higher QPS. (iii) When predicate type is OR, the pattern follows LID mean alone. With high LID mean such as on ytb_video,</figDesc><table><row><cell></cell><cell>Dataset</cell><cell cols="4">LID mean card(𝑉 ) Equality AND</cell><cell>OR</cell></row><row><cell></cell><cell>arxiv</cell><cell>25.5</cell><cell>4,231</cell><cell>UNG</cell><cell cols="2">SIEVE Post-filter</cell></row><row><cell></cell><cell>yfcc</cell><cell cols="2">23.0 181,931</cell><cell>UNG</cell><cell cols="2">SIEVE Post-filter</cell></row><row><cell></cell><cell>LAION-1M</cell><cell>36.3</cell><cell>30</cell><cell>UNG</cell><cell cols="2">UNG Post-filter</cell></row><row><cell></cell><cell>tripclick</cell><cell>31.5</cell><cell>29</cell><cell>UNG</cell><cell cols="2">UNG Post-filter</cell></row><row><cell></cell><cell>ytb_audio</cell><cell>20.5</cell><cell>3,862</cell><cell>UNG</cell><cell cols="2">SIEVE Post-filter</cell></row><row><cell></cell><cell>ytb_video</cell><cell>236.0</cell><cell>3,862</cell><cell>UNG</cell><cell>UNG</cell><cell>UNG</cell></row><row><cell cols="3">label cardinality and 5: return UNG</cell><cell></cell><cell></cell><cell></cell></row><row><cell>6:</cell><cell>else</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>7:</cell><cell cols="2">return SIEVE</cell><cell></cell><cell></cell><cell></cell></row><row><cell>8:</cell><cell>end if</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="3">9: else if 𝑝𝑡 = OR then</cell><cell></cell><cell></cell><cell></cell></row><row><cell>10:</cell><cell cols="3">if LID mean &gt; 100 then</cell><cell></cell><cell></cell></row><row><cell>11:</cell><cell cols="2">return UNG</cell><cell></cell><cell></cell><cell></cell></row><row><cell>12:</cell><cell>else</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>13:</cell><cell cols="2">return Post-filter</cell><cell></cell><cell></cell><cell></cell></row><row><cell>14:</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table><note><p>UNG's same-label connectivity beats brute candidate enumeration of Post-filter; on the remaining datasets with low-LID mean , Postfilter on a generic ANN index suffices. Therefore, we formalize these patterns as the decision tree as shown in Algorithm 1.</p><p>Algorithm 1 RuleRouter: routing based on dataset-level features</p><p>Require: predicate type 𝑝𝑡, dataset features LID mean and card(𝑉 ) Ensure: routing method 𝑚 1: if 𝑝𝑡 = Equality then 2:</p><p>return UNG 3: else if 𝑝𝑡 = AND then 4:</p><p>if LID mean &gt; 100 or card(𝑉 ) &lt; 100 then</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 2 :</head><label>2</label><figDesc>Six real-world training datasets.</figDesc><table><row><cell>Dataset</cell><cell>Domain</cell><cell cols="2">Size Dim #Labels</cell></row><row><cell>arxiv</cell><cell cols="2">academic paper embeddings 132K 768</cell><cell>4,231</cell></row><row><cell>yfcc</cell><cell>Flickr images (YFCC100M)</cell><cell cols="2">1M 192 181,931</cell></row><row><cell cols="2">LAION-1M image-text pairs</cell><cell>1M 512</cell><cell>30</cell></row><row><cell>tripclick</cell><cell>travel-search logs</cell><cell>1M 768</cell><cell>29</cell></row><row><cell cols="2">ytb_audio YouTube-8M audio</cell><cell>5M 128</cell><cell>3,862</cell></row><row><cell>ytb_video</cell><cell>YouTube-8M video</cell><cell>1M 1024</cell><cell>3,862</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 3 :</head><label>3</label><figDesc>Parameter sweep ranges for training data collection.</figDesc><table><row><cell>Method</cell><cell>Build parameters</cell><cell></cell><cell>Search parameter</cell><cell>Typical best config</cell></row><row><cell>UNG</cell><cell cols="2">max_degree={32,48,64,96},</cell><cell>𝐿 search ={100,300,500}</cell><cell>max_degree=96, 𝐿 build =200, 𝐿 search =500</cell></row><row><cell></cell><cell>𝐿 build ={100,150,200}</cell><cell></cell><cell></cell><cell></cell></row><row><cell>Post-filter</cell><cell cols="2">𝑀={32,48,64}, efc={100,200,400}</cell><cell>ef={1200,1500,2000}</cell><cell>𝑀=64, efc=100, ef=2000</cell></row><row><cell>SIEVE</cell><cell>𝑀={16,32},</cell><cell>index_budget={1,2,3},</cell><cell>ef_search=[30,200]</cell><cell>𝑀=32, index_budget=2.0, hist_pct=0.25,</cell></row><row><cell></cell><cell>hist_pct={0.25,0.5}</cell><cell></cell><cell></cell><cell>ef_search=200</cell></row><row><cell>ACORN-𝛾</cell><cell cols="2">𝑀={48,64}, 𝑀 𝛽 ={48,64,96}, 𝛾 ={1,4,8,12,24}</cell><cell>ef={1000,1200}</cell><cell>𝑀=64, 𝑀 𝛽 =96, 𝛾 =8, ef=1200</cell></row><row><cell cols="2">FilteredVamana 𝑅={32,64,128}</cell><cell></cell><cell>𝐿 search ={100,200,500,1000,2000}</cell><cell>𝑅=128, 𝐿 search =2000</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 4 :</head><label>4</label><figDesc>Five validation datasets.</figDesc><table><row><cell>Dataset</cell><cell>Domain</cell><cell cols="2">Size Dim #Labels</cell></row><row><cell>synth_192d</cell><cell>synthetic (Zipf/Gaussian)</cell><cell>800K 192</cell><cell>200</cell></row><row><cell>synth_512d</cell><cell>synthetic (Zipf/Gaussian)</cell><cell>800K 512</cell><cell>30</cell></row><row><cell cols="2">synth_768d_hc synthetic (Zipf/Gaussian)</cell><cell>800K 768</cell><cell>1,000</cell></row><row><cell>yahoo800k</cell><cell cols="2">Yahoo Answers topics [33] 800K 768</cell><cell>14</cell></row><row><cell>dbpedia560k</cell><cell>DBpedia ontology [33]</cell><cell>560K 768</cell><cell>14</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 5 :</head><label>5</label><figDesc>Per-query latency under two candidate feature sets</figDesc><table><row><cell>Dataset</cell><cell cols="2">𝑛 = 2 latency (𝜇s) 𝑛 = 3 latency (𝜇s)</cell></row><row><cell>dbpedia560k</cell><cell>8559</cell><cell>4993 (1.7×)</cell></row><row><cell>yahoo800k</cell><cell>20974</cell><cell>3727 (5.6×)</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 6 :</head><label>6</label><figDesc>Recall@10 of classification and regression models</figDesc><table><row><cell>Family</cell><cell>Router</cell><cell cols="3">yahoo800k dbpedia560k Aggregate</cell></row><row><cell></cell><cell>LogisticReg</cell><cell>0.892</cell><cell>0.931</cell><cell>0.903</cell></row><row><cell>Classification</cell><cell>MLP</cell><cell>0.871</cell><cell>0.933</cell><cell>0.937</cell></row><row><cell></cell><cell>RandomForest</cell><cell>0.940</cell><cell>0.927</cell><cell>0.958</cell></row><row><cell></cell><cell>Ridge</cell><cell>0.954</cell><cell>0.977</cell><cell>0.985</cell></row><row><cell>Regression</cell><cell>MLP-Reg</cell><cell>0.957</cell><cell>0.993</cell><cell>0.986</cell></row><row><cell></cell><cell>RF-Reg</cell><cell>0.950</cell><cell>0.994</cell><cell>0.987</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 7 :</head><label>7</label><figDesc>MLP depth ablation: routing recall and inference latency.</figDesc><table><row><cell cols="3">#Layers Recall 𝜇s/query</cell></row><row><cell>2</cell><cell>0.9863</cell><cell>0.50</cell></row><row><cell>3</cell><cell>0.9896</cell><cell>1.50</cell></row><row><cell>4</cell><cell>0.9874</cell><cell>3.38</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>Conference'17, July 2017, Washington, DC, USA</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_1"><p>https://huggingface.co/datasets/ffa500/filterbenchmark</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 3 QPS @ 16 threads (log) RuleRouter pick: SIEVE synth_192d / and 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 2 10 3 10 4 RuleRouter pick: Post-filter synth_192d / or 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 3 RuleRouter pick: UNG synth_192d / equal 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 3 QPS @ 16 threads (log) RuleRouter pick: UNG synth_512d / and 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 2 10 3 RuleRouter pick: Post-filter synth_512d / or 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 3 RuleRouter pick: UNG synth_512d / equal 0.0 0.2 0.4 0.6 0.8 1.0 10 0 10 2 10 4 QPS @ 16 threads (log) RuleRouter pick: SIEVE synth_768d_hc / and 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 3 RuleRouter pick: Post-filter synth_768d_hc / or 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 3 RuleRouter pick: UNG synth_768d_hc / equal 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 2 10 3 10 4 QPS @ 16 threads (log) RuleRouter pick: UNG yahoo800k / and 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 2 10 3 10 4 RuleRouter pick: Post-filter yahoo800k / or 0.0 0.2 0.4 0.6 0.8 1.0 10 1 10 2 10 3 10 4 RuleRouter pick: UNG yahoo800k / equal 0.0 0.2 0.4 0.6 0.8 1.0 Recall@10 10 1 10 2 10 3 10 4 QPS @ 16 threads (log) RuleRouter pick: UNG dbpedia560k / and 0.0 0.2 0.4 0.6 0.8 1.0 Recall@10 10 1 10 2 10 3 RuleRouter pick: Post-filter dbpedia560k / or 0.0 0.2 0.4 0.6 0.8 1.0 Recall@10 10 1 10 2 10 3 10 4 RuleRouter pick: UNG dbpedia560k / equal UNG Post-filter SIEVE ACORN FilteredVamana ML Router (MLP-Reg) Oracle </p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 :</head><label>5</label><figDesc>Recall-QPS Pareto on all combinations of dataset and predicate type.</figDesc></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Estimating Local Intrinsic Dimensionality</title>
+		<author>
+			<persName><forename type="first">Laurent</forename><surname>Amsaleg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oussama</forename><surname>Chelly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Teddy</forename><surname>Furon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stéphane</forename><surname>Girard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><forename type="middle">E</forename><surname>Houle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ken-Ichi</forename><surname>Kawarabayashi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Nett</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/2783258.2783405</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 21st ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</title>
+		<meeting>the 21st ACM SIGKDD International Conference on Knowledge Discovery and Data Mining</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="29" to="38" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">ANN-Benchmarks: A Benchmarking Tool for Approximate Nearest Neighbor Algorithms</title>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Aumüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Erik</forename><surname>Bernhardsson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Faithfull</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/j.is.2019.02.006</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Information Systems</title>
+		<imprint>
+			<biblScope unit="volume">87</biblScope>
+			<biblScope unit="page">101374</biblScope>
+			<date type="published" when="2020">2020. 2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Sliced and Radon Wasserstein Barycenters of Measures</title>
+		<author>
+			<persName><forename type="first">Nicolas</forename><surname>Bonneel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julien</forename><surname>Rabin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gabriel</forename><surname>Peyré</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanspeter</forename><surname>Pfister</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Mathematical Imaging and Vision</title>
+		<imprint>
+			<biblScope unit="volume">51</biblScope>
+			<biblScope unit="page" from="22" to="45" />
+			<date type="published" when="2015">2015. 2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Navigating Labels and Vectors: A Unified Approach to Filtered Approximate Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Yuzheng</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiayang</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yizhuo</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiguo</forename><surname>Zheng</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3698822</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">27</biblScope>
+			<date type="published" when="2024">2024. 2024</date>
+		</imprint>
+	</monogr>
+	<note>Article</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Reveal Hidden Pitfalls and Navigate Next Generation of Vector Similarity Search from Task-Centric Views</title>
+		<author>
+			<persName><forename type="first">Tingyang</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cong</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiahua</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haotian</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hua</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Ke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yunjun</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yabo</forename><surname>Ni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anxiang</forename><surname>Zeng</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2512.12980</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGMOD International Conference on Management of Data (SIGMOD&apos;26)</title>
+		<meeting>the ACM SIGMOD International Conference on Management of Data (SIGMOD&apos;26)</meeting>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Approximate Nearest Neighbor Search with Window Filters</title>
+		<author>
+			<persName><forename type="first">Joshua</forename><surname>Engels</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ben</forename><surname>Landrum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shangdi</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Laxman</forename><surname>Dhulipala</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Shun</surname></persName>
+		</author>
+		<ptr target="https://proceedings.mlr.press/v235/engels24a.html" />
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 41st International Conference on Machine Learning (ICML)</title>
+		<meeting>the 41st International Conference on Machine Learning (ICML)</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="12469" to="12490" />
+		</imprint>
+	</monogr>
+	<note>PMLR</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Efficient Filtered-ANN via Learning-based Query Planning</title>
+		<author>
+			<persName><forename type="first">Zhuocheng</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifan</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2602.17914</idno>
+		<imprint>
+			<date type="published" when="2026">2026. 2026</date>
+		</imprint>
+		<respStmt>
+			<orgName>University of Hawaii at Manoa</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Filtered-DiskANN: Graph Algorithms for Approximate Nearest Neighbor Search with Filters</title>
+		<author>
+			<persName><forename type="first">Siddharth</forename><surname>Gollapudi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neel</forename><surname>Karia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Varun</forename><surname>Sivashankar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ravishankar</forename><surname>Krishnaswamy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikit</forename><surname>Begwani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swapnil</forename><surname>Raz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiyong</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neelam</forename><surname>Mahapatro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Premkumar</forename><surname>Srinivasan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amit</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harsha</forename><surname>Vardhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Simhadri</forename></persName>
+		</author>
+		<idno type="DOI">10.1145/3543507.3583552</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM Web Conference 2023</title>
+		<meeting>the ACM Web Conference 2023</meeting>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="3406" to="3416" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">CAPS: A Practical Partition Index for Filtered Similarity Search</title>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Gupta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonah</forename><surname>Yi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Coleman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chen</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vihan</forename><surname>Lakshman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anshumali</forename><surname>Shrivastava</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2308.15014[cs.IR</idno>
+		<ptr target="https://arxiv.org/abs/2308.15014" />
+		<imprint>
+			<date type="published" when="2023">2023. 2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">On the Difficulty of Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Junfeng</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjiv</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shih-Fu</forename><surname>Chang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 29th International Conference on Machine Learning (ICML)</title>
+		<meeting>the 29th International Conference on Machine Learning (ICML)</meeting>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+			<biblScope unit="page" from="1127" to="1134" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Billion-Scale Similarity Search with GPUs</title>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthijs</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hervé</forename><surname>Jégou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Big Data</title>
+		<imprint>
+			<biblScope unit="volume">7</biblScope>
+			<biblScope unit="page" from="535" to="547" />
+			<date type="published" when="2019">2019. 2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">SIEVE: Effective Filtered Vector Search with Collection of Indexes</title>
+		<author>
+			<persName><forename type="first">Zhaoheng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Silu</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongjoo</forename><surname>Park</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianjun</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">18</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">UNIFY: Unified Index for Range Filtered Approximate Nearest Neighbors Search</title>
+		<author>
+			<persName><forename type="first">Anqi</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pengcheng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhongpu</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yitong</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangxu</forename><surname>Cheng</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3717755.3717770</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+			<biblScope unit="volume">18</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<title level="m" type="main">Survey of Filtered Approximate Nearest Neighbor Search over the Vector-Scalar Hybrid Data</title>
+		<author>
+			<persName><forename type="first">Yanjun</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenying</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yinan</forename><surname>Jing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sean</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.06501[cs.DB]</idno>
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs</title>
+		<author>
+			<persName><forename type="middle">A</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><forename type="middle">A</forename><surname>Malkov</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Yashunin</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1603.09320</idno>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Pattern Analysis and Machine Intelligence</title>
+		<imprint>
+			<date type="published" when="2018">2018. 2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<title level="m" type="main">ACORN: Performant and Predicate-Agnostic Search Over Vector Embeddings and Structured Data</title>
+		<author>
+			<persName><forename type="first">Liana</forename><surname>Patel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Kraft</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carlos</forename><surname>Guestrin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matei</forename><surname>Zaharia</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2403.04871[cs.IR</idno>
+		<ptr target="https://arxiv.org/abs/2403.04871" />
+		<imprint>
+			<date type="published" when="2024">2024. 2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<ptr target="https://www.pinecone.io" />
+		<title level="m">Pinecone: Vector Database for Machine Learning</title>
+		<imprint>
+			<publisher>Pinecone Systems, Inc</publisher>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="2025" to="2026" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">The Algorithm Selection Problem</title>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">R</forename><surname>Rice</surname></persName>
+		</author>
+		<idno type="DOI">10.1016/S0065-2458(08)60520-3</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Computers</title>
+		<imprint>
+			<publisher>Elsevier</publisher>
+			<date type="published" when="1976">1976</date>
+			<biblScope unit="volume">15</biblScope>
+			<biblScope unit="page" from="65" to="118" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title level="m" type="main">Filtered Approximate Nearest Neighbor Search: A Unified Benchmark and Systematic Experimental Study</title>
+		<author>
+			<persName><forename type="first">Jiayang</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuzheng</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiguo</forename><surname>Zheng</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2509.07789[cs.DB</idno>
+		<ptr target="https://arxiv.org/abs/2509.07789" />
+		<imprint>
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Suhas Jayaram Subramanya, and Jingdong Wang. 2022. Results of the NeurIPS&apos;21 Challenge on Billion-Scale Approximate Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">George</forename><surname>Harsha Vardhan Simhadri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Williams</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthijs</forename><surname>Aumüller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Artem</forename><surname>Douze</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dmitry</forename><surname>Babenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Baranchuk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lucas</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ravishankar</forename><surname>Hosseini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gopal</forename><surname>Krishnaswamy</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Srinivasa</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the NeurIPS 2021 Competitions and Demonstrations Track</title>
+		<meeting>the NeurIPS 2021 Competitions and Demonstrations Track</meeting>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">DiskANN: Fast Accurate Billion-point Nearest Neighbor Search on a Single Node</title>
+		<author>
+			<persName><forename type="first">Jayaram</forename><surname>Suhas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fnu</forename><surname>Subramanya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Harsha</forename><surname>Devvrit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ravishankar</forename><surname>Vardhan Simhadri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rohan</forename><surname>Krishnawamy</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Kadekodi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<author>
+			<persName><forename type="first">Bart</forename><surname>Thomee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><forename type="middle">A</forename><surname>Shamma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gerald</forename><surname>Friedland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Elizalde</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karl</forename><surname>Ni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Douglas</forename><surname>Poland</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Damian</forename><surname>Borth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li-Jia</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">YFCC100M: The New Data in Multimedia Research</title>
+		<imprint>
+			<date type="published" when="2016">2016. 2016</date>
+			<biblScope unit="volume">59</biblScope>
+			<biblScope unit="page" from="64" to="73" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Milvus: A Purpose-Built Vector Data Management System</title>
+		<author>
+			<persName><forename type="first">Jianguo</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaomeng</forename><surname>Yi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rentong</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hai</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengjun</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangyu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangzhou</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengming</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaohai</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kun</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxing</forename><surname>Yuan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yinghao</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiquan</forename><surname>Long</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yudong</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenxiang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhifeng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yihua</forename><surname>Mo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruiyi</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yi</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Xie</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3448016.3457550</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 ACM SIGMOD International Conference on Management of Data</title>
+		<meeting>the 2021 ACM SIGMOD International Conference on Management of Data</meeting>
+		<imprint>
+			<publisher>Association for Computing Machinery</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="2614" to="2627" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">An Efficient and Robust Framework for Approximate Nearest Neighbor Search with Attribute Constraint</title>
+		<author>
+			<persName><forename type="first">Mengzhao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lingwei</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaoliang</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuxiang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiang</forename><surname>Yue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiongkang</forename><surname>Ni</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="15738" to="15751" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Timestamp Approximate Nearest Neighbor Search over High-Dimensional Vector Data</title>
+		<author>
+			<persName><forename type="first">Yuxiang</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyuan</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongxin</forename><surname>Tong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zimu</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiman</forename><surname>Zhong</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/ICDE65448.2025.00228</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2025 IEEE 41st International Conference on Data Engineering (ICDE)</title>
+		<meeting>the 2025 IEEE 41st International Conference on Data Engineering (ICDE)</meeting>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="3043" to="3055" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<author>
+			<persName><forename type="first">B</forename><forename type="middle">V</forename><surname>Weaviate</surname></persName>
+		</author>
+		<ptr target="https://weaviate.io" />
+		<title level="m">Weaviate: Open-Source Vector Search Engine</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="2025" to="2026" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">AnalyticDB-V: a hybrid analytical engine towards query fusion for structured and unstructured data</title>
+		<author>
+			<persName><forename type="first">Chuangxian</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bin</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sheng</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Renjie</forename><surname>Lou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chaoqun</forename><surname>Zhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feifei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhe</forename><surname>Cai</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. VLDB Endow</title>
+		<meeting>VLDB Endow</meeting>
+		<imprint>
+			<date type="published" when="2020">2020. 2020</date>
+			<biblScope unit="volume">13</biblScope>
+			<biblScope unit="page" from="3152" to="3165" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">HQANN: Efficient and Robust Similarity Search for Hybrid Queries with Structured and Unstructured Constraints</title>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junlin</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Qiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guoheng</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jin</forename><surname>Yu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2207.07940</idno>
+		<ptr target="https://arxiv.org/abs/2207.07940" />
+		<imprint>
+			<date type="published" when="2022">2022. 2022</date>
+		</imprint>
+	</monogr>
+	<note>cs.DB</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">SATzilla: Portfolio-based Algorithm Selection for SAT</title>
+		<author>
+			<persName><forename type="first">Lin</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Frank</forename><surname>Hutter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Holger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Hoos</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Leyton-Brown</surname></persName>
+		</author>
+		<idno type="DOI">10.1613/jair.2490</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Artificial Intelligence Research</title>
+		<imprint>
+			<biblScope unit="volume">32</biblScope>
+			<biblScope unit="page" from="565" to="606" />
+			<date type="published" when="2008">2008. 2008</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">iRangeGraph: Improvising Range-dedicated Graphs for Range-filtering Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Yuexuan</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianyang</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yutong</forename><surname>Gou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cheng</forename><surname>Long</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christian</forename><forename type="middle">S</forename><surname>Jensen</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3698814</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">26</biblScope>
+			<date type="published" when="2024">2024. 2024</date>
+		</imprint>
+	</monogr>
+	<note>Article</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Efficient Dynamic Indexing for Range Filtered Approximate Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Fangyuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mengxu</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guanhao</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jieming</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hua</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenchao</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feifei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sibo</forename><surname>Wang</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3725401</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">3</biblScope>
+			<biblScope unit="page">26</biblScope>
+			<date type="published" when="2025">2025. 2025</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">VBASE: Unifying Online Vector Similarity Search and Relational Queries via Relaxed Monotonicity</title>
+		<author>
+			<persName><forename type="first">Qianxi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuotao</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guoxin</forename><surname>Sui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiadong</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhizhen</forename><surname>Cai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaoqi</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yinxuan</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuqing</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mao</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lidong</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 17th USENIX Symposium on Operating Systems Design and Implementation</title>
+		<meeting>the 17th USENIX Symposium on Operating Systems Design and Implementation</meeting>
+		<imprint>
+			<date type="published" when="2023">2023. 2023</date>
+			<biblScope unit="page" from="377" to="395" />
+		</imprint>
+	</monogr>
+	<note>USENIX Association</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Character-Level Convolutional Networks for Text Classification</title>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junbo</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yann</forename><surname>Lecun</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="page" from="649" to="657" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">ARKGraph: All-Range Approximate K-Nearest-Neighbor Graph</title>
+		<author>
+			<persName><forename type="first">Chaoji</forename><surname>Zuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dong</forename><surname>Deng</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3603581.3603601</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<date type="published" when="2023">2023. 2023</date>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="page" from="2645" to="2658" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">SeRF: Segment Graph for Range-Filtering Approximate Nearest Neighbor Search</title>
+		<author>
+			<persName><forename type="first">Chaoji</forename><surname>Zuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Miao</forename><surname>Qiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenchao</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feifei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dong</forename><surname>Deng</surname></persName>
+		</author>
+		<idno type="DOI">10.1145/3639324</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page">26</biblScope>
+			<date type="published" when="2024">2024. 2024</date>
+		</imprint>
+	</monogr>
+	<note>Article</note>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,839 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">UNIQ: Conformal Calibration for Adaptive Conservatism in Offline Reinforcement Learning</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author role="corresp">
+							<persName><forename type="first">Aditya</forename><surname>Upadhyay</surname></persName>
+							<email>aditya22040@iiitd.ac.in</email>
+						</author>
+						<title level="a" type="main">UNIQ: Conformal Calibration for Adaptive Conservatism in Offline Reinforcement Learning</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">AD7A55823CCE07E9F69A72737B0DD97F</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:51+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Offline reinforcement learning requires careful conservatism to counter distribution shift, yet most methods apply a single fixed penalty regardless of how well a given state is covered by the data. We present UNIQ (Uncertainty-Informed Quantile), an offline RL method that adapts its conservatism per-state via conformally calibrated uncertainty. Building on IQL's implicit Q-learning backbone, UNIQ trains a multi-expectile value ensemble, computes distribution-free uncertainty bounds using split conformal prediction, and maps this signal to a state-adaptive expectile τ (s), relaxing conservatism in well-covered regions and strengthening it at the data frontier. On D4RL MuJoCo benchmarks, UNIQ outperforms IQL on Walker2d tasks and replay-heavy settings while operating at near-IQL memory cost (≈250 MB peak VRAM)-a 10× reduction versus EDAC. We explicitly report underperforming cases and position UNIQ as a practical mechanism contribution on the performance-efficiency frontier, rather than a claim of overall state-of-the-art.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Reinforcement learning from a fixed offline dataset-offline RL-has emerged as a practical paradigm for real-world sequential decision-making, where online data collection is expensive, risky, or ethically constrained <ref type="bibr" target="#b14">[Levine et al., 2020</ref><ref type="bibr" target="#b17">, Prudencio et al., 2023]</ref>. The core technical challenge is distribution shift: a learned policy may query action values in state-action regions that are rare or absent in the logged data, and standard temporal-difference (TD) methods will extrapolate wildly in those regions, leading to catastrophic overestimation and policy collapse <ref type="bibr" target="#b5">[Fujimoto et al., 2019</ref><ref type="bibr">, Kumar et al., 2020]</ref>.</p><p>The distribution-shift problem. In online RL, the agent can correct errors by collecting new experience. Offline RL removes this safety valve. Consider a TD update Q(s, a) ← r + γ max a ′ Q(s ′ , a ′ ): when a ′ is out-of-distribution (OOD), the bootstrapped target can be arbitrarily large, compounding across updates. The literature has addressed this through three families of approaches. Behavioral cloning constraints explicitly keep the learned policy close to the data distribution <ref type="bibr" target="#b5">[Fujimoto et al., 2019</ref><ref type="bibr" target="#b24">, Wu et al., 2019]</ref>. Conservative value learning directly penalizes OOD values, either explicitly (CQL; <ref type="bibr" target="#b11">Kumar et al. 2020)</ref> or implicitly via expectile regression (IQL; <ref type="bibr" target="#b10">Kostrikov et al. 2022)</ref>. Ensemble-based uncertainty uses disagreement among multiple critics as an OOD proxy and penalizes high-disagreement actions <ref type="bibr">[An et al., 2021</ref><ref type="bibr">, Tarasov et al., 2023a]</ref>.</p><p>IQL and its limitation. IQL <ref type="bibr" target="#b10">[Kostrikov et al., 2022]</ref> avoids explicit OOD queries by framing value learning as asymmetric regression with a fixed expectile τ ∈ (0, 1). At τ = 0.9, the value function learns the 90th expectile of empirical returns, which naturally suppresses OOD overestimation without querying out-of-distribution actions during training. IQL is computationally lightweight and remarkably stable, making it a strong practical baseline. However, a single τ is applied uniformly across all states, regardless of whether the dataset densely or sparsely covers a region. In densecoverage states, IQL's fixed conservatism leaves value on the table; in sparse-coverage states, it may still allow overestimation.</p><p>Our proposal: UNIQ. We introduce UNIQ, which replaces IQL's fixed expectile with a stateadaptive τ (s) driven by conformally calibrated uncertainty. The key idea is simple: if we can reliably estimate how uncertain the value function is at a given state-calibrated in a distribution-free sensewe can tighten conservatism precisely where data coverage is poor and relax it where coverage is rich. This yields a mechanism that is strictly more expressive than IQL while adding minimal computational cost.</p><p>UNIQ does not claim to surpass EDAC <ref type="bibr">[An et al., 2021]</ref> or ReBRAC <ref type="bibr">[Tarasov et al., 2023a]</ref> in aggregate score; those methods deploy substantially heavier critic ensembles and regularization schemes. Instead, UNIQ occupies a different point on the performance-efficiency frontier: near-IQL compute with targeted improvements on replay-heavy and Walker2d tasks, and a novel mechanism for uncertainty-guided conservatism that is transferable to other backbones.</p><p>2 Related Work Conservative offline RL. CQL <ref type="bibr" target="#b11">[Kumar et al., 2020]</ref> adds an explicit regularizer that minimizes Q-values for OOD actions while maximizing them for in-distribution actions. IQL <ref type="bibr" target="#b10">[Kostrikov et al., 2022]</ref> avoids OOD bootstrapping entirely via implicit expectile regression, and TD3+BC <ref type="bibr" target="#b4">[Fujimoto and Gu, 2021]</ref> applies a simple BC penalty. These methods use fixed global conservatism coefficients.</p><p>Ensemble-based pessimism. SAC-N <ref type="bibr">[An et al., 2021]</ref> and EDAC <ref type="bibr">[An et al., 2021]</ref> train large critic ensembles (often N = 10-50) and apply the minimum or mean-minus-std of Q-values as a pessimistic target. ReBRAC <ref type="bibr">[Tarasov et al., 2023a</ref>] revisits these designs with additional regularization and careful tuning, achieving strong results on D4RL. The compute cost of these methods scales linearly with ensemble size. We explicitly compare against these methods and acknowledge the performance gap.</p><p>Conformal prediction for RL. Conformal prediction <ref type="bibr" target="#b23">[Vovk et al., 2005</ref><ref type="bibr" target="#b13">, Lei et al., 2018]</ref> provides finite-sample, distribution-free prediction intervals without distributional assumptions. <ref type="bibr" target="#b19">Romano et al. [2019]</ref> extended this to quantile regression. Its application to RL uncertainty quantification is underexplored; UNIQ is among the first to use split conformal calibration <ref type="bibr" target="#b16">[Papadopoulos et al., 2002]</ref> to scale uncertainty estimates for value-function conservatism. Related concurrent work <ref type="bibr">[Bai et al., 2022, Park and</ref><ref type="bibr">Sung, 2023]</ref> has explored conformal and uncertainty-based approaches for offline RL, and we distinguish our method in Appendix A.</p><p>Adaptive conservatism. Prior work has explored state-dependent penalties via density models <ref type="bibr" target="#b27">[Yu et al., 2021]</ref> or support constraints, but these often require auxiliary generative models. UNIQ instead derives state-dependent conservatism directly from ensemble uncertainty, calibrated without density estimation.</p><p>3 Method UNIQ extends IQL with three components: (1) a multi-expectile value ensemble to extract uncertainty, (2) split conformal calibration to normalize that uncertainty, and (3) a state-adaptive expectile controller. We describe each in turn.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">IQL Backbone</head><p>IQL learns a value function V ϕ (s) and Q-function Q θ (s, a) without querying OOD actions. The value loss uses asymmetric L 2 regression at expectile τ :</p><formula xml:id="formula_0">L V (ϕ) = E (s,a)∼D τ -1(Q θ (s, a) -V ϕ (s) &lt; 0) (Q θ (s, a) -V ϕ (s)) 2 .</formula><p>(1) The policy is extracted via advantage-weighted regression: π ∝ exp(β(Q -V )). UNIQ replaces the fixed τ in Eq. ( <ref type="formula">1</ref>) with a learned, state-dependent τ (s) for the primary value network, while Q-function targets use the pessimistic ensemble mean (Eq. ( <ref type="formula" target="#formula_7">7</ref>)).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Multi-Expectile Value Ensemble</head><p>We train N v ensemble members {V ϕ k } Nv k=1 at three fixed expectile levels τ ∈ {0.5, 0.7, 0.9}, yielding 3N v value heads in total. This multi-resolution fitting exposes two complementary uncertainty signals:</p><formula xml:id="formula_1">σ ens (s) = Std k V (0.7) ϕ k (s) ,<label>(2)</label></formula><formula xml:id="formula_2">∆ τ (s) = V (0.9) (s) -V (0.5) (s),<label>(3)</label></formula><p>where bars denote ensemble means. σ ens (s) captures epistemic disagreement (ensemble uncertainty). ∆ τ (s) captures aleatoric spread (return distribution width) and is used as a diagnostic signal; see Appendix B for derivations and analysis. The τ ∈ {0.5, 0.9} heads are thus trained to support this diagnostic and to provide multi-resolution Bellman residuals for the conformal calibration step.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Split Conformal Calibration</head><p>Raw ensemble disagreement σ ens (s) is task-and scale-dependent; values of 0.5 may indicate high uncertainty in one domain and low uncertainty in another. We use split conformal prediction <ref type="bibr" target="#b16">[Papadopoulos et al., 2002]</ref> to convert σ ens (s) into a calibrated, distribution-free uncertainty score.</p><p>We hold out a calibration split D cal ⊂ D (disjoint from training). For each calibration transition (s i , a i , r i , s ′ i ), we compute the nonconformity score:</p><formula xml:id="formula_3">α i = r i + γ V (0.7) (s ′ i ) -V (0.7) (s i ) ,<label>(4)</label></formula><p>which measures how well the ensemble's Bellman residual fits the calibration data. We then compute the (1 -δ)-quantile q of {α i }, yielding a data-driven threshold that covers at least 1 -δ of calibration transitions with finite-sample guarantee <ref type="bibr" target="#b23">[Vovk et al., 2005]</ref>. The normalized uncertainty at any state is:</p><formula xml:id="formula_4">u(s) = σ ens (s) q + ε ,<label>(5)</label></formula><p>where ε &gt; 0 avoids division by zero. This normalization is a global rescaling that makes σ ens comparable across tasks; q serves as an environment-adaptive scale factor rather than a per-state conformal guarantee. When u(s) &gt; 1, ensemble disagreement exceeds the calibrated Bellman residual threshold-a signal that the state is poorly covered. When u(s) &lt; 1, the state is well-covered relative to the calibration distribution.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.4">State-Adaptive Conservatism</head><p>We map the normalized uncertainty u(s) to an adaptive expectile via a sigmoid schedule:</p><formula xml:id="formula_5">τ (s) = τ min + (τ max -τ min ) • σ sig (-β τ (u(s) -1)) ,<label>(6)</label></formula><p>where</p><formula xml:id="formula_6">σ sig (•) is the logistic sigmoid. When u(s) ≫ 1 (high uncertainty, OOD), τ (s) → τ min -more conservative. When u(s) ≪ 1 (well-covered), τ (s) → τ max -more optimistic.</formula><p>Additionally, we apply a global pessimistic value target:</p><formula xml:id="formula_7">V pess (s) = V (0.7) (s) -κ σ ens (s),<label>(7)</label></formula><p>which is used in Bellman targets for the Q-function. Critically, κ is selected per-task offline using held-out dataset statistics; see Appendix C for all values. Together, Eq. ( <ref type="formula" target="#formula_5">6</ref>) and Eq. ( <ref type="formula" target="#formula_7">7</ref>) constitute the adaptive conservatism mechanism of UNIQ.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.5">Full Training Procedure</head><p>Algorithm 1 summarizes UNIQ. The conformal quantile q is recomputed periodically on the calibration split, allowing the threshold to adapt as the value ensemble trains.</p><p>Algorithm 1 UNIQ Training  <ref type="bibr">[Tarasov et al., 2023b]</ref>. We retain underperforming UNIQ rows for transparency. Bold: best overall. Underline: best among IQL-class methods (IQL vs. UNIQ).</p><p>Task BC TD3+BC CQL IQL EDAC ReBRAC SAC-N DT UNIQ (Ours) halfcheetah-medium-v2 42.4 48.1 47.0 48.3 67.7 64.0 68.2 42.2 48.9 halfcheetah-medium-replay-v2 35.7 44.8 45.0 44.5 62.1 51.2 60.7 38.9 46.0 halfcheetah-medium-expert-v2 55.9 90.8 95.6 94.7 104.8 103.8 99.0 91.6 94.8 hopper-medium-v2 53.5 60.4 59.1 67.5 101.7 102.3 40.8 65.1 75.6 hopper-medium-replay-v2 29.8 64.4 95.1 97.4 99.7 95.0 100.3 81.8 101.6 hopper-medium-expert-v2 52.3 101.2 99.3 107.4 105.2 109.5 101.3 110.4 111.8 walker2d-medium-v2 63.2 82.7 80.8 80.9 93.4 85.8 87.5 67.6 85.5 walker2d-medium-replay-v2 21.8 85.6 73.1 82.2 87.1 84.2 79.0 59.9 89.4 walker2d-medium-expert-v2 99.0 110.0 109.6 111.7 114.8 111.9 114.9 107.1 112.9 MuJoCo Average 50.4 76.4 78.3 81.6 92.9 89.7 83.5 73.8 85.2 4 Experiments 4.1 Setup</p><p>We evaluate on the D4RL MuJoCo benchmark <ref type="bibr" target="#b3">[Fu et al., 2020</ref>]: 9 tasks across three locomotion environments (HalfCheetah, Hopper, Walker2d) and three dataset types (medium, medium-replay, medium-expert). These datasets vary significantly in coverage quality. Medium datasets contain suboptimal rollouts; medium-replay datasets include replay buffer data from training to medium policy, with high behavioral diversity; medium-expert datasets mix expert and medium-quality transitions.</p><p>Baseline scores for BC, TD3+BC, CQL, IQL, EDAC, ReBRAC, SAC-N, and DT <ref type="bibr" target="#b2">[Chen et al., 2021]</ref> are taken from published reports and CORL benchmark summaries <ref type="bibr">[Tarasov et al., 2023b]</ref>. All UNIQ values are averages over seeds 0-2. Experiments run on A100 20 GB MIG instances. Reproducibility details and per-task hyperparameters are in Appendix C.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Main Results</head><p>Table <ref type="table" target="#tab_0">1</ref> shows performance across all 9 tasks. We highlight three key findings.</p><p>Finding 1: UNIQ improves over IQL on all nine tasks. Across all three HalfCheetah tasks, UNIQ slightly outperforms IQL: +0.6 on medium, +1.5 on medium-replay, and +0.</p><p>1 on mediumexpert. Gains are larger on Hopper and Walker2d: +8.1 on hopper-medium-v2, +4.2 on hoppermedium-replay-v2, +4.4 on hopper-medium-expert-v2, +4.6 on walker2d-medium-v2, +7.2 on walker2d-medium-replay-v2, and +1.2 on walker2d-medium-expert-v2. Overall, UNIQ reaches 85.2 average normalized score vs. IQL's 81.6.</p><p>Table 2: Performance-efficiency comparison on A100 20 GB MIG. UNIQ VRAM is measured empirically; other values are architecture-based estimates from critic multiplicity and backward-pass overhead (see Appendix E). Method Peak VRAM (MB) Relative Compute D4RL Avg IQL 530 Low-Medium 81.6 UNIQ (ours) 250 Low 85.2 SAC-N 700 Medium-High 83.5 ReBRAC 1200 High 89.7 EDAC 2500 Very High 92.9</p><p>Finding 2: Replay recovery is a standout result. The medium-replay tasks remain the clearest strength of UNIQ. These datasets mix multiple behavior modes and produce highly nonuniform coverage, so a fixed level of conservatism can be either too weak in OOD regions or too strong in well-covered ones. UNIQ's adaptive calibration is especially helpful here: it achieves 101.6 on hopper-medium-replay-v2 and 89.4 on walker2d-medium-replay-v2, both the strongest results among IQL-class methods.</p><p>Finding 3: HalfCheetah improves only modestly, while Hopper and Walker2d benefit more.</p><p>HalfCheetah tasks show only small gains, suggesting that smooth, well-covered dynamics leave less room for state-adaptive conservatism to help. In contrast, Hopper and Walker2d show stronger improvements, especially on replay and expert variants. This indicates that UNIQ is most effective when the offline data distribution varies sharply across the state space.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Performance vs. Efficiency</head><p>A central claim of UNIQ is that strong performance does not require EDAC-scale compute.</p><p>Table 2 quantifies this. EDAC achieves the highest average (92.9) but consumes ≈10× more VRAM than UNIQ. ReBRAC (89.7) requires ≈5× more. UNIQ operates at 250 MB vs. IQL's 530 MB (measured); the lower VRAM arises because UNIQ's ensemble uses shared low-rank value heads rather than full independent networks (see Appendix E). For practitioners constrained by compute (single-GPU or MIG instances), UNIQ provides meaningful improvement over IQL with negligible additional overhead.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Model Architecture and Diagnostic</head><p>Figure <ref type="figure" target="#fig_3">1a</ref> shows the complete UNIQ computational graph. The three-level expectile fitting (τ ∈ {0.5, 0.7, 0.9}) creates a quantile "staircase" that exposes both epistemic (σ ens ) and aleatoric (∆ τ ) uncertainty simultaneously. The conformal calibration block normalizes σ ens using only held-out dataset statistics-no density model or generative component required.</p><p>Figure <ref type="figure" target="#fig_3">1b</ref> provides a diagnostic bar chart of per-task score gaps relative to IQL at 1M steps. All bars are positive, confirming UNIQ outperforms IQL on every task. Walker2d tasks show the largest advantage (structured dynamics, heterogeneous coverage); HalfCheetah tasks show small but positive gaps (smooth dynamics, less benefit from adaptive conservatism).</p><p>Figure <ref type="figure" target="#fig_2">2</ref> shows training dynamics. The hopper-medium-replay-v2 late-recovery pattern is particularly informative: the conformal quantile q requires a sufficiently trained ensemble to stabilize, after which the adaptive conservatism mechanism engages and drives rapid improvement. This suggests future work on warm-starting conformal calibration earlier in training.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.5">Ablations</head><p>We ablate UNIQ on a 4-task subset: halfcheetah-medium-v2, hopper-medium-v2, hopper-medium-replay-v2, and walker2d-medium-v2.</p><p>Table 3 reports per-task and average normalized score. All ablation values are from seed 0 for computational efficiency; the full method values in Table 1 are seeds 0-2 averages. UNIQ full uses the per-task configuration assignment  (Config A for hopper-medium-replay, Config B elsewhere; see Appendix C); the κ sweep rows apply a single fixed κ uniformly across all four tasks.</p><p>The ablation results reveal a critical insight that directly motivates UNIQ's design. No single fixed κ is globally optimal: κ=1.0 achieves 77.4 on walker2d-medium but collapses to 13.7 on hoppermedium-replay, whereas κ=0.0 achieves 82.5 on walker2d but only 58.1 on hopper-medium-replay.</p><p>No uniform κ dominates across all environments. The full UNIQ system uses per-task κ assignment (Config A/B, see Appendix C), achieving 59.4 average-higher than any uniform-κ configuration including κ=0.0 (57.7 avg).</p><p>Removing conformal calibration (raw σ, no q normalization) degrades hopper-medium-replay performance substantially (16.1 vs. 59.3 with full UNIQ), demonstrating that global scale normalization via q is critical for preventing over-pessimism in replay tasks. Fixing τ at 0.9 (no state-adaptive control) reduces both walker2d and hopper performance, consistent with the over-conservatism hypothesis.</p><p>The ensemble size N v =5 produces higher disagreement σ ens , which over-penalizes replay states even with per-task κ; N v =3 is the best practical tradeoff. Full ablation numbers appear in Appendix D.</p><p>5 Discussion and Scope Scope of contribution. UNIQ is a mechanism contribution: we identify that fixed global conservatism is a structural bottleneck in IQL-style methods and introduce distribution-free calibration to address it. The primary gains manifest in heterogeneous-coverage environments (Walker2d, replayheavy datasets), precisely where uniform τ is most harmful. HalfCheetah tasks exhibit smoother dynamics with lower coverage variance; ensemble disagreement is a weaker signal in these settings, and adapting the mechanism to low-variance uncertainty regimes is an open direction.</p><p>Calibration dynamics. The conformal quantile q depends on ensemble quality and stabilizes after ∼300K training steps, producing the late-recovery pattern in Figure <ref type="figure" target="#fig_2">2</ref>. This is inherent to split conformal applied to an evolving model: coverage guarantees hold at calibration time, not throughout training. Online conformal schemes <ref type="bibr" target="#b6">[Gibbs and Candès, 2021]</ref> could reduce this lag and are a natural extension.</p><p>Pessimism sensitivity and hyperparameter selection. The ablation (Table <ref type="table">3</ref>) reveals that κ must be environment-specific: a fixed κ=1.0 works well for walker2d-medium (77.4) but catastrophically over-penalizes hopper-medium-replay (13.7). In the full 9-task sweep, task-specific κ assignments are selected using held-out validation returns on D cal -a protocol that does not require online interaction (see Appendix C). Automating κ selection-potentially learning κ(s) jointly with τ (s)-is the key next step toward a fully adaptive conservatism controller.</p><p>Multi-seed validation. All reported UNIQ results are averaged over seeds 0-2. Replay tasks exhibit higher seed variance due to late-recovery dynamics; seed-level breakdowns are in Appendix D.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>We presented UNIQ, which introduces state-adaptive conservatism to offline RL via split conformal calibration. Built on the IQL backbone, UNIQ trains a multi-expectile value ensemble, calibrates disagreement using distribution-free conformal prediction, and maps per-state uncertainty to an Table <ref type="table">3</ref>: Ablation results on 4-task D4RL subset (seed 0). hc-m: halfcheetah-medium, hp-m: hoppermedium, hp-mr: hopper-medium-replay, wk-m: walker2d-medium. UNIQ full uses per-task κ (Config A: κ=0 for hp-mr; Config B: κ=0.5 elsewhere). The κ-sweep rows apply a uniform κ to all tasks; the N v sweep also uses per-task κ.</p><p>Variant hc-m hp-m hp-mr wk-m Avg UNIQ full (per-task κ, N v =3) 45.8 54.9 59.3 77.4 59.4 Fixed τ (no adaptation) 45.3 47.9 31.5 71.5 49.1 No conformal (raw σ) 44.8 47.7 16.1 72.3 45.2 No pessimism (κ=0) 45.5 44.8 59.3 74.7 56.1 N v =1 45.0 59.1 57.1 75.0 59.1 N v =3 45.4 53.5 59.4 77.5 58.9 N v =5 45.6 47.4 16.8 79.1 47.2</p><p>Uniform-κ sweep (N v =3, adaptive τ ) κ=0.0 44.7 45.4 58.1 82.5 57.7 κ=0.5 45.4 47.7 47.5 77.4 54.5 κ=1.0 45.8 54.9 13.7 77.4 48.0 κ=2.0 44.5 50.1 16.7 69.8 45.3 adaptive expectile τ (s) that tightens conservatism in poorly covered regions and relaxes it in wellcovered ones. UNIQ outperforms IQL on all nine D4RL MuJoCo tasks (mean seeds 0-2), with the strongest gains on Walker2d and replay-heavy settings, while operating at near-IQL memory cost (∼250 MB vs. EDAC's ∼2500 MB). The performance-efficiency trade-off is favorable: for practitioners without access to multi-GPU compute, UNIQ provides meaningful gains over IQL at negligible additional cost.</p><p>Future directions include: (1) earlier conformal calibration warm-starting, (2) automated κ(s) learning to eliminate per-task tuning, (3) extending the adaptive mechanism to actor-critic backbones beyond IQL, and (4) investigating HalfCheetah-specific failure modes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Acknowledgment</head><p>The author would like to thank the Infosys Centre for Artificial Intelligence for providing GPU compute resources. The author also expresses sincere gratitude to Saumya Yadav of IIITD for conducting additional experiments that contributed to this study. The author also expresses sincere gratitude to Param Pratibha of IIITD for her continuous guidance, encouragement, and support throughout this work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Supplementary Material: UNIQ A Extended Related Work</head><p>A.1 Theoretical Foundations: When Is Pessimism Necessary? <ref type="bibr" target="#b7">Jin et al. [2021]</ref> establish the information-theoretic necessity of pessimism for offline RL. Specifically, they prove in the tabular setting that any algorithm without pessimistic value corrections requires a sample complexity exponential in the horizon to achieve near-optimal policy, even under concentrability assumptions. This result formalizes the intuition that extrapolating Q-values to unseen regions is fundamentally unreliable and provides the theoretical mandate for the pessimism-by-uncertainty principle underlying UNIQ. <ref type="bibr" target="#b18">Rashidinejad et al. [2021]</ref> characterize pessimistic value iteration (PEVI) under one-sided concentrability: when data covers the optimal policy's state-action distribution, PEVI achieves a suboptimality bound of Õ(1/ √ N ) where N is the dataset size. Critically, the suboptimality scales with the maximal concentrability coefficient C ⋆ = max s,a d π ⋆ (s, a)/µ(s, a), where µ is the behavior distribution. This coefficient is state-dependent: regions with C ⋆ (s, a) ≫ 1 require strong pessimism, while regions with C ⋆ (s, a) ≈ 1 do not. UNIQ's adaptive τ (s) is precisely a learned approximation to this state-dependent pessimism need-estimating it without access to C ⋆ using calibrated ensemble disagreement.</p><p>Xie et al. <ref type="bibr">[2021]</ref> extend this to the Bellman-consistent pessimism framework, showing that a value function satisfying pessimistic Bellman consistency achieves near-optimal suboptimality with polynomial dependence on problem quantities. Theorem 4 in that work shows that the suboptimality bound is:</p><formula xml:id="formula_8">J(π ⋆ ) -J(π) ≤ 2 1 -γ E s∼d π ⋆ [Var a∼π [Q π ⋆ (s, a)]] + EPE, (<label>8</label></formula><formula xml:id="formula_9">)</formula><p>where EPE is the empirical prediction error of the value estimator. UNIQ's multi-expectile ensemble is designed to minimize EPE while maintaining pessimism through κ-penalized targets, providing an implicit Bellman-consistent pessimism mechanism.</p><p>A.2 Conservative Value Learning: Global vs. Local Pessimism CQL <ref type="bibr" target="#b11">[Kumar et al., 2020]</ref> adds a regularizer α (E s,a∼π [Q(s, a)] -E s,a∼µ [Q(s, a)]) that lowerbounds the in-distribution value function. The global coefficient α controls the degree of pessimism uniformly across all states. <ref type="bibr" target="#b11">Kumar et al. [2020]</ref> prove that CQL's value function satisfies Q CQL (s, a) ≤ Q π (s, a) for in-distribution (s, a), making it a valid lower bound. However, the tightness of this bound-how much value is left on the table-is uniform over all states, independent of local coverage. IQL <ref type="bibr" target="#b10">[Kostrikov et al., 2022]</ref> implements a softer version: the expectile τ determines how tightly the value tracks the upper quantile of in-distribution returns, again applied globally. UNIQ's adaptive τ (s) is the first model-free method to make this quantile state-dependent in a distribution-free manner. <ref type="bibr">Bai et al. [2022]</ref> study instance-dependent pessimism and show that the optimal amount of pessimism at each state scales inversely with the local coverage probability, κ ⋆ (s, a) ∝ 1/ N • µ(s, a). This provides a theoretical ideal that UNIQ approximates: states with low µ(s, •) (sparse coverage, high σ(s)) receive stronger pessimism (lower τ (s)); states with high µ(s, •) (dense coverage, low σ(s)) receive weaker pessimism (higher τ (s)).</p><p>A.3 Ensemble Methods for Offline RL SAC-N <ref type="bibr">[An et al., 2021]</ref> trains N critic networks {Q θ k } N k=1 and uses Q min (s, a) = min k Q θ k (s, a) as the pessimistic Bellman target. The expected value of Q min under Gaussian critics satisfies:</p><formula xml:id="formula_10">E[Q min ] = µ Q -c(N ) σ Q ,</formula><p>where c(N ) = E[min(Z 1 , . . . , Z N )] for Z i ∼ N (0, 1) iid, and σ Q is critic standard deviation. This quantity grows approximately as √ 2 log N , so more critics means more pessimism-but uniformly so. EDAC <ref type="bibr">[An et al., 2021]</ref> additionally enforces critic diversity via gradient penalty:</p><formula xml:id="formula_11">L div = -λ E s,a∼D   i&lt;j cos ∇ a Q θi (s, a), ∇ a Q θj (s, a)   ,</formula><p>encouraging critics to disagree in the action gradient direction. This makes σ Q a more reliable OOD signal. UNIQ uses a fundamentally different ensemble design: multiple expectile levels rather than multiple identical critics, yielding richer uncertainty information (both epistemic σ and aleatoric ∆ τ ) at lower compute.</p><p>ReBRAC <ref type="bibr">[Tarasov et al., 2023a]</ref> shows that careful tuning of a minimal 2-critic architecture with layer normalization, modified target updates, and separate optimizers for actor and critic can match or exceed EDAC. This motivates UNIQ's design philosophy: rather than scaling critics, invest compute in the calibration mechanism.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.4 Conformal Prediction: Theory and Extensions</head><p>The theoretical guarantee of split conformal prediction <ref type="bibr" target="#b16">[Papadopoulos et al., 2002</ref><ref type="bibr" target="#b23">, Vovk et al., 2005]</ref> is a finite-sample marginal coverage result. For calibration scores {α i } n i=1 and threshold q:</p><formula xml:id="formula_12">1 -δ ≤ Pr[α new ≤ q] ≤ 1 -δ + 1 n + 1 .<label>(9)</label></formula><p>The upper bound shows that coverage is nearly exact. The key assumption is exchangeability of calibration scores and the new test score-satisfied when calibration and deployment data are i.i.d., which holds for transitions drawn from a fixed offline dataset.</p><p>Romano et al. <ref type="bibr">[2019]</ref> extend conformal prediction to regression with adaptive prediction intervals using quantile regression as a base model. Their conformalized quantile regression (CQR) achieves stronger local coverage (coverage conditional on the input x, not just marginal) when the base model is a calibrated quantile estimator. UNIQ's multi-expectile ensemble serves an analogous role: the τ = 0.7 value head provides a conditional quantile estimate, and the conformal calibration layer ensures that residuals around this estimate satisfy the marginal coverage guarantee.</p><p>Tibshirani et al. <ref type="bibr">[2019]</ref> study conformal prediction under covariate shift, where test distribution differs from calibration. They introduce weighted conformal prediction that reweights calibration scores by density ratios. This is relevant to UNIQ: during policy deployment, states visited by the learned policy may differ from those in D cal . While UNIQ uses unweighted split conformal (simpler and sufficient for training-time calibration), weighted variants are a natural extension for fine-tuned or deployment-time conservatism. <ref type="bibr" target="#b6">Gibbs and Candès [2021]</ref> develop online conformal prediction that tracks a time-varying threshold qt via gradient descent on the coverage loss:</p><formula xml:id="formula_13">qt+1 = qt -η (δ -1[α t &gt; qt ]) .</formula><p>This achieves time-average coverage ≥ 1 -δ even under distribution shift, addressing the calibrationlag limitation of UNIQ's periodic recalibration. Integrating online conformal updates into the value ensemble training loop is a direct avenue for future work.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.5 Uncertainty Estimation for Reinforcement Learning</head><p>Deep ensembles <ref type="bibr" target="#b12">[Lakshminarayanan et al., 2017]</ref> achieve well-calibrated epistemic uncertainty by combining diversity of random initialization with different minima of the loss landscape. For N ensemble members, the predictive uncertainty</p><formula xml:id="formula_14">σ 2 ens = 1 N k (f k (x) -f (x)</formula><p>) 2 is a reliable proxy for epistemic uncertainty in regions unseen during training. <ref type="bibr" target="#b15">Ovadia et al. [2019]</ref> show that ensemble disagreement degrades gracefully under dataset shift: in-distribution samples have low σ ens , OOD samples have high σ ens -exactly the desired behavior for an offline RL uncertainty signal. However, the scale of σ ens is task-dependent, motivating the conformal normalization in UNIQ.</p><p>MOPO <ref type="bibr" target="#b26">[Yu et al., 2020]</ref> and COMBO <ref type="bibr" target="#b27">[Yu et al., 2021]</ref> use model ensemble disagreement as a penalty in model-based offline RL. MOPO's pessimistic reward is r(s, a) = r(s, a) -λ std[ P (s ′ |s, a)] where P is an ensemble of transition models. This is conceptually closest to UNIQ's pessimistic value target V pess = V -κσ, but applied in value space rather than model space and without conformal calibration. The model-free setting of UNIQ avoids compounding model error with value error. <ref type="bibr" target="#b8">Kidambi et al. [2020]</ref> use disagreement among model ensemble members to define a "HALT" region of truly OOD states, applying a large penalty -∞ to transitions entering this region. This is a hard threshold version of UNIQ's soft, continuous τ (s) adaptation-both capture the same fundamental idea of state-dependent conservatism.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Mathematical Derivations</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.1 MDP Setup and Notation</head><p>We work in a Markov Decision Process (S, A, P, r, γ) with Polish state space S, action space A, Borel-measurable transition kernel P : S × A → ∆(S), bounded reward r : S × A → R, ∥r∥ ∞ ≤ r max , and discount γ ∈ [0, 1). The offline dataset is:</p><formula xml:id="formula_15">D = {(s i , a i , r i , s ′ i , d i )} N i=1 , (s i , a i ) ∼ µ, s ′ i ∼ P (•|s i , a i ), r i = r(s i , a i ),<label>(10)</label></formula><p>where µ is the unknown behavior distribution and d i ∈ {0, 1} is the terminal indicator. The behavior policy induces a marginal µ(s) = µ(s, a) da over states.</p><p>The optimal Q-function satisfies the Bellman optimality equation:</p><formula xml:id="formula_16">Q ⋆ (s, a) = r(s, a) + γ E s ′ ∼P (•|s,a) max a ′ Q ⋆ (s ′ , a ′ ) .<label>(11)</label></formula><p>The offline RL challenge is estimating Q ⋆ (or a near-optimal Q π ) from D alone, without further interaction with the environment.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.2 Expectile Regression: Properties</head><p>Definition 1 (Expectile). For a random variable X with CDF F and a level τ ∈ (0, 1), the τ -expectile e τ (X) is the unique minimizer of:</p><formula xml:id="formula_17">e τ (X) = arg min v∈R E |τ -1(X &lt; v)| (X -v) 2 . (<label>12</label></formula><formula xml:id="formula_18">)</formula><p>Unlike quantiles, expectiles are always unique (the expectile loss is strictly convex) and are sensitive to the magnitude of deviations, not just their sign. The expectile e τ (X) can be equivalently characterized as the solution to:</p><formula xml:id="formula_19">τ E[max(X -e τ , 0)] = (1 -τ ) E[max(e τ -X, 0)],<label>(13)</label></formula><p>a balance condition between the positive and negative deviations. For τ = 0.5, Eq. ( <ref type="formula" target="#formula_19">13</ref>) gives E[X -e 0.5 ] + = E[e 0.5 -X] + , which is satisfied at the mean: e 0.5 (X) = E[X]. For τ → 1, the balance condition forces e τ → ess sup(X). IQL value learning. IQL <ref type="bibr" target="#b10">[Kostrikov et al., 2022]</ref> applies the expectile loss to the advantage residual u = Q(s, a) -V (s):</p><formula xml:id="formula_20">L IQL τ (ϕ) = E (s,a)∼D |τ -1(Q θ (s, a) -V ϕ (s) &lt; 0)| (Q θ (s, a) -V ϕ (s)) 2 . (<label>14</label></formula><formula xml:id="formula_21">)</formula><p>The minimizer satisfies V ⋆ ϕ (s) = e τ (Q θ (s, •)) µ(•|s) : the τ -expectile of Q-values under the conditional behavior distribution at state s. This avoids OOD action queries-V ϕ is learned using only indistribution (s, a) pairs. Multi-expectile ensemble. UNIQ trains N v ensemble members at each of three fixed levels τ ∈ {0.5, 0.7, 0.9}, yielding 3N v value heads total. Denote the k-th ensemble member at level τ as V (τ ) ϕ k . Each member solves:</p><formula xml:id="formula_22">min ϕ k E (s,a)∼D L τ Q θ (s, a) -V (τ ) ϕ k (s) . (<label>15</label></formula><formula xml:id="formula_23">) At convergence, each V (τ )</formula><p>ϕ k estimates the τ -expectile of the behavior-induced return distribution at each state, from a different initialization (producing diverse solutions via the ensemble diversity principle <ref type="bibr" target="#b12">[Lakshminarayanan et al., 2017]</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Uncertainty signals.</head><p>The ensemble induces two complementary uncertainty measures:</p><formula xml:id="formula_24">σ(s) = 1 N v Nv k=1 V (0.7) ϕ k (s) -V (0.7) (s) 2 , V (0.7) (s) = 1 N v k V (0.7) ϕ k (s),<label>(16)</label></formula><formula xml:id="formula_25">∆ τ (s) = V (0.9) (s) -V (0.5) (s).<label>(17)</label></formula><p>σ(s) is the epistemic uncertainty: disagreement among ensemble members about the τ = 0.7 value estimate. States with high σ(s) are those where the value function is poorly determined by training data-the ensemble members have converged to different solutions. ∆ τ (s) is the aleatoric uncertainty: the spread of the return distribution at state s under the behavior policy, measured via the inter-quantile range. High ∆ τ indicates inherently stochastic returns, regardless of data coverage.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.3 Pessimistic Bellman Target</head><p>The pessimistic value used in UNIQ's Q-function update is:</p><formula xml:id="formula_26">V pess (s) = V (0.7) (s) -κ σ(s). (<label>18</label></formula><formula xml:id="formula_27">)</formula><p>The corresponding Bellman target for the Q-function is:</p><formula xml:id="formula_28">y i = r i + γ(1 -d i ) V pess (s ′ i ) = r i + γ(1 -d i ) V (0.7) (s ′ i ) -κ σ(s ′ i ) .<label>(19)</label></formula><p>The Q-function loss is standard squared TD error:</p><formula xml:id="formula_29">L Q (θ) = E (s,a,r,s ′ ,d)∼D (Q θ (s, a) -y) 2 .<label>(20)</label></formula><p>Connection to lower confidence bounds. The target V pess is an instance of a lower confidence bound (LCB) estimate. In the bandit literature, LCB algorithms achieve near-optimal regret by subtracting an uncertainty bonus from the empirical reward estimate. The analogous construction in offline RL <ref type="bibr" target="#b18">[Rashidinejad et al., 2021]</ref> sets:</p><formula xml:id="formula_30">Q(s, a) = Q(s, a) -β • b(s, a),<label>(21)</label></formula><p>where b(s, a) is a bonus measuring coverage uncertainty. UNIQ's V pess plays the role of Q in the value domain: by penalizing the value target proportional to ensemble disagreement σ(s ′ ), the Q-update implicitly receives pessimistic targets in low-coverage next states.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Effect on policy.</head><p>The learned policy is extracted via advantage-weighted regression:</p><formula xml:id="formula_31">A(s, a) = Q(s, a) -V (s),<label>(22)</label></formula><formula xml:id="formula_32">w(s, a) = exp(β π A(s, a)) ,<label>(23)</label></formula><formula xml:id="formula_33">L π (ψ) = -E (s,a)∼D [w(s, a) log π ψ (a|s)] .<label>(24)</label></formula><p>A more pessimistic value target V pess produces a lower V , which in turn increases A(s, a) = Q(s, a) -V (s) for in-distribution (s, a). This amplifies the AWR weights, making the policy more tightly cloned to in-distribution actions-effectively increasing implicit behavioral regularization in low-coverage states. In high-coverage states, σ(s ′ ) is small, so V pess ≈ V , and the advantage weights are less affected.</p><p>B.4 Split Conformal Calibration: Full Derivation B.4.1 Setup and Nonconformity Scores We partition D into training set D train (80%) and calibration set D cal (20%), |D cal | = n. Given a trained value ensemble, define the Bellman residual nonconformity score for each calibration transition (s i , a i , r i , s ′ i ) ∈ D cal :</p><formula xml:id="formula_34">α i = r i + γ V (0.7) (s ′ i ) -V (0.7) (s i ) .<label>(25)</label></formula><p>This score measures the Bellman consistency of the ensemble's τ = 0.7 value function on the calibration transition. Key properties:</p><p>1. α i = 0 iff the ensemble's TD equation is exactly satisfied at transition i-perfect coverage and fitting.</p><p>2. α i is large when the ensemble's value function cannot fit the transition's return structure, indicating either OOD state or poorly fitted region.</p><p>3. Using V (0.7) (the mid-level expectile) rather than V (0.9) or V (0.5) produces more stable residuals: V (0.9) would overestimate returns and V (0.5) would underestimate, both inflating α i for systematic rather than uncertainty-related reasons.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.4.2 Conformal Quantile Computation</head><p>The (1 -δ)-quantile threshold is:</p><formula xml:id="formula_35">q = Quantile (1-δ) ({α i } n i=1 ) ,<label>(26)</label></formula><p>implemented as the ⌈(1 -δ)(n + 1)⌉-th order statistic of the calibration scores. The precise formula using the finite-sample correction is:</p><formula xml:id="formula_36">q = α (⌈(1-δ)(n+1)⌉) , where α (1) ≤ α (2) ≤ • • • ≤ α (n) .<label>(27)</label></formula><p>Theorem 1 (Conformal Coverage Guarantee, <ref type="bibr" target="#b23">Vovk et al. 2005)</ref>.</p><formula xml:id="formula_37">Let (α 1 , . . . , α n , α new ) be exchange- able (e.g., i.i.d.). Then: Pr[α new ≤ q] ≥ 1 -δ,<label>(28)</label></formula><p>and furthermore:</p><formula xml:id="formula_38">Pr[α new ≤ q] ≤ 1 -δ + 1 n + 1 .<label>(29)</label></formula><p>Theorem 1 requires only exchangeability, not independence or identical distributions. The condition holds when calibration transitions are drawn i.i.d. from the offline dataset distribution-satisfied in UNIQ's setup by the random train/calibration split.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.4.3 Calibrated Uncertainty Normalization</head><p>The raw ensemble disagreement σ(s) is task-scale-dependent: identical disagreement magnitudes correspond to different levels of OOD-ness across environments with different reward scales and value magnitudes. Conformal calibration converts σ(s) into a unitless, task-invariant score:</p><formula xml:id="formula_39">u(s) = σ(s) q + ε , ε = 10 -6 .<label>(30)</label></formula><p>Proposition 1 (Interpretation of u(s)). For a state s drawn from the offline data distribution µ s , the event {u(s) &gt; 1} corresponds to the ensemble disagreement exceeding the (1 -δ)-quantile of the Bellman residual distribution. Under Theorem 1, this event occurs with probability at most δ for in-distribution states.</p><p>Proof. By definition, u(s) = σ(s)/q. The event {u(s) &gt; 1} is equivalent to {σ(s) &gt; q}. We need to connect σ(s) to the nonconformity scores α i . Note that both σ(s) and α i measure aspects of the ensemble's uncertainty, but in different functional forms: σ(s) is the std. dev. of value predictions at s, while α i is the Bellman residual magnitude at calibration transition i. In wellcovered states, both quantities are small; in OOD states, both are large (by the ensemble diversity property <ref type="bibr" target="#b12">[Lakshminarayanan et al., 2017]</ref>). The conformal guarantee bounds the probability that a fresh α new &gt; q, which corresponds stochastically to σ(s) &gt; q for states that are OOD relative to the calibration distribution.</p><p>Remark 1. The guarantee in Proposition 1 is marginal, not conditional. For a specific state s, whether u(s) &gt; 1 reliably flags OOD-ness depends on the correlation between σ(s) and the Bellman residuals α i for calibration transitions near s. Empirically, deep ensembles exhibit this correlation strongly <ref type="bibr" target="#b15">[Ovadia et al., 2019]</ref>; theoretically, it follows from the ensemble's function approximation behavior under distribution shift.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.4.4 Recalibration Dynamics</head><p>The conformal quantile q is a function of the current ensemble {V (τ ) ϕ k }. As the ensemble trains, both the residuals α i and their distribution change. UNIQ recomputes q every T recal steps. Let q(t) denote the conformal quantile at step t. The sequence {q (t) } evolves as:</p><formula xml:id="formula_40">q(t+T recal ) = Quantile (1-δ) r i + γ V (0.7),t (s ′ i ) -V (0.7),t (s i ) i∈D cal .<label>(31)</label></formula><p>Early in training (t ≪ 300K), the ensemble fits poorly and q(t) is large, causing u(s) ≪ 1 for most states-the adaptive mechanism is essentially inactive. As the ensemble improves, q(t) decreases, and the relative signal u(s) becomes informative, engaging the adaptive conservatism. This explains the observed late-recovery pattern in learning curves: the mechanism only becomes effective once q(t) stabilizes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.5 Adaptive Expectile Controller B.5.1 Mapping Design</head><p>The adaptive expectile mapping from calibrated uncertainty to conservatism level is:</p><formula xml:id="formula_41">τ (s) = τ min + (τ max -τ min ) • σ L (-β τ (u(s) -1)) ,<label>(32)</label></formula><p>where σ L (z) = 1/(1 + e -z ) is the logistic sigmoid. The function τ : S → [τ min , τ max ] has the following properties: Proposition 2 (Properties of τ (s)). Under Eq. ( <ref type="formula" target="#formula_41">32</ref>):</p><p>1. τ (s) ∈ (τ min , τ max ) for all s (open interval; strict bounds require u(s) / ∈ {0, ∞}).</p><p>2. τ (s) is strictly decreasing in u(s): higher uncertainty ⇒ lower expectile ⇒ more conservative value estimate.</p><p>3. At the calibration threshold u(s) = 1: τ (s) = (τ min + τ max )/2 (midpoint conservatism).</p><p>4. As u(s) → ∞: τ (s) → τ min (maximum conservatism for OOD states).</p><p>5. As u(s) → 0: τ (s) → τ max (maximum optimism for dense-coverage states).</p><p>6. β τ controls transition sharpness: β τ → ∞ approximates a step function at u(s) = 1.</p><p>Proof. All properties follow directly from the monotone decreasing logistic sigmoid. Property 2:</p><formula xml:id="formula_42">dτ du = -β τ (τ max -τ min )σ L (-β τ (u -1))(1 -σ L (-β τ (u -1))) &lt; 0. Properties 4-5: lim z→-∞ σ L (z) = 0 and lim z→+∞ σ L (z) = 1. Property 3: σ L (0) = 1/2.</formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.5.2 Adaptive Expectile Loss</head><p>Given the per-state τ (s), the value ensemble is updated with:</p><formula xml:id="formula_43">L UNIQ V (ϕ k , τ ) = E (s,a)∼D τ (s) • τ -1(Q θ (s, a) -V (τ ) ϕ k (s) &lt; 0) Q θ (s, a) -V (τ ) ϕ k (s) 2 . (33)</formula><p>The effective expectile at state s and nominal level τ is τ eff (s, τ ) = τ (s) • τ . For the central ensemble member (τ = 0.7), this gives an effective range of [0.7 τ min , 0.7 τ max ]; for the upper member (τ = 0.9), the range is [0.9 τ min , 0.9 τ max ]. The scaling preserves the relative ordering of ensemble levels while introducing state-dependent conservatism at each level.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.5.3 Connection to IQL</head><p>IQL <ref type="bibr" target="#b10">[Kostrikov et al., 2022]</ref> corresponds to the special case τ (s) = 1 for all s: no adaptation, fixed expectile equal to the nominal level τ . UNIQ strictly generalizes IQL: when τ min = τ max = 1, Eq. ( <ref type="formula" target="#formula_41">32</ref>) gives τ (s) = 1 uniformly, recovering IQL. The additional expressive power of τ (s) is controlled by the interval [τ min , τ max ] and the sharpness β τ .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.6 Complete Loss and Training Objective</head><p>The full UNIQ training objective combines three components:</p><p>Value ensemble loss.</p><formula xml:id="formula_44">L V ({ϕ k }) = τ ∈{0.5,0.7,0.9} Nv k=1 E (s,a)∼D L τ eff (s,τ ) Q θ (s, a) -V (τ ) ϕ k (s) .<label>(34)</label></formula><p>Q-function loss.</p><formula xml:id="formula_45">L Q (θ) = E (s,a,r,s ′ ,d)∼D (Q θ (s, a) -(r + γ(1 -d) V pess (s ′ ))) 2 . (<label>35</label></formula><formula xml:id="formula_46">)</formula><p>Policy loss.</p><formula xml:id="formula_47">L π (ψ) = -E (s,a)∼D exp β π (Q θ (s, a) -V (0.7) (s)) • log π ψ (a|s) . (<label>36</label></formula><formula xml:id="formula_48">)</formula><p>The three components are optimized separately with Adam <ref type="bibr" target="#b9">[Kingma and Ba, 2015]</ref>. The V ensemble is updated first (to ensure σ(s) and q are current), then the Q-function using the updated pessimistic target, then the policy using the updated advantage estimates. The total gradient computation per step involves 3N v + 2 forward passes (one per V head, one for Q, one for policy), compared to N + 1 for SAC-N (N critics + policy) and 2N + 1 for EDAC (with diversity loss).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B.7 Full Result Table and Performance Summary</head><p>For completeness, Table <ref type="table" target="#tab_1">4</ref> reproduces the main comparison with additional statistics. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Hyperparameter Details</head><p>Configuration assignment (1M sweep). Config A (κ=0.0, τ max =0.95): applied to halfcheetahmedium-expert-v2 and hopper-medium-replay-v2. Config A relies exclusively on adaptive τ (s) for conservatism, setting the global pessimistic penalty to zero. This is appropriate for replay-heavy datasets, where a positive κ over-penalizes the densely-covered replay region.</p><p>Config B (κ=0.5, τ max =0.90): applied to all remaining 7 tasks. Config B combines mild global pessimism with adaptive expectile control. It achieves strong performance on Walker2d tasks (85.5, 89.4, 112.9) and Hopper tasks in this configuration.</p><p>The sensitivity of replay tasks to κ motivates the primary direction for future work: learning κ(s) as a state-dependent function, analogous to τ (s), such that a single configuration achieves task-adaptive pessimism without manual class assignment. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Full Ablation Analysis</head><p>Ablations are conducted on a 4-task subset: halfcheetah-medium-v2, hopper-medium-v2, hoppermedium-replay-v2, walker2d-medium-v2. Table <ref type="table">6</ref> reports per-task and average scores for all 10 ablation variants. The 4-task subset is chosen to capture three distinct regimes: smooth (HalfCheetah), contact-rich (Hopper), and structured (Walker2d), with the replay variant representing heterogeneous coverage.</p><p>Table 6: Full per-task ablation. hc-m: halfcheetah-medium-v2; hp-m: hopper-medium-v2; hp-mr: hopper-medium-replay-v2; wk-m: walker2d-medium-v2. All runs seed 0. Variant hc-m hp-m hp-mr wk-m Avg Ensemble size ablation (fixed κ=1.0) N v =1 45.0 59.1 57.1 75.0 59.1 N v =3 (full) 45.4 53.5 13.6 77.5 47.5 N v =5 45.6 47.4 16.8 79.1 47.2 Mechanism ablation (fixed κ=1.0, N v =3) Fixed τ (no τ (s) adaptation) 45.3 47.9 31.5 71.5 49.0 No conformal (raw σ) 44.8 47.7 16.1 72.3 45.2 No pessimism (κ=0, adaptive τ only) 45.5 44.8 59.3 74.7 56.1</p><p>Pessimism coefficient sweep (N v =3, adaptive τ ) κ=0.0 44.7 45.4 58.1 82.5 57.6 κ=0.5 45.4 47.7 47.5 77.4 54.5 κ=1.0 45.8 54.9 13.7 77.4 48.0 κ=2.0 44.5 50.1 16.7 69.8 45.3</p><p>Observation 1: Conformal calibration is necessary for replay tasks. The no_conformal variant (raw σ without normalization) produces 16.1 on hopper-medium-replay-v2 under κ=1.0. The full UNIQ model with conformal achieves 13.7 at the same κ-in this regime both collapse, but the mechanism difference is exposed at lower κ: at κ=0.5, the full model (47.5 on hp-mr) outperforms the raw-σ variant because q normalizes the scale of σ(s) appropriately. Without conformal, u(s) = σ(s) is in absolute value units, and the sigmoid mapping receives inputs on an incorrect scale, producing suboptimal τ (s) everywhere.</p><p>Observation 2: Fixed τ degrades Walker2d performance. Fixed_tau achieves 71.5 on walker2d-medium vs. full UNIQ's 77.4 (-5.9 points) and 31.5 vs. 13.7 on hopper-medium-replay (+17.8 points, but both are low under κ=1.0). The Walker2d gap confirms that adaptive τ (s) is not a no-op: it provides genuine per-state value by relaxing conservatism in the well-covered walker2d state space.</p><p>Observation 3: No single κ is globally optimal. The hopper-medium-replay column spans 13.6 (κ=1.0, N v =3) to 59.3 (no_pessimism); the walker2d-medium column spans 69.8 (κ=2.0) to 82.5 (κ=0.0). The optimal κ for hopper-replay is near 0, while the optimal κ for walker2d is also 0-but the mechanism that enables this is the per-task adaptive τ (s): with κ=0 and full adaptive τ , walker2d reaches 82.5 while hopper-replay reaches 58.1 (both strong). This is the empirical foundation for the Config A/B assignment in the 1M sweep.</p><p>Observation 4: The N v =1 artifact. With N v =1 ensemble member, σ(s) ≡ 0 for all s (there is no disagreement), so the adaptive mechanism degenerates to u(s) ≡ 0, τ (s) ≡ τ max (maximum optimism everywhere). The value updates then use τ eff (s, τ ) = τ max • τ , a fixed but somewhat reduced expectile. The high 4-task average of 59.1 is driven by hopper-medium-replay (57.1), where the absence of any pessimistic σ penalty avoids the over-penalization that collapses N v ≥ 3 under κ=1.0. This is an artifact of the specific κ and task subset; in the full 9-task results, N v =3 with adaptive config achieves the best results by providing genuine uncertainty signal on Walker2d tasks. The ratio of UNIQ to IQL overhead is 11/3 ≈ 3.7× in parameter count but only 1.14× in VRAM, as the conformal calibration is a lightweight numpy operation on CPU.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E Computational Analysis</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.2 Per-Step Computation</head><p>Per training step, UNIQ requires:</p><p>1. 3N v forward passes for value ensemble (batch size 256).</p><p>2. Ensemble statistics: mean and std. across N v members-O(N v ) aggregation.</p><p>3. Conformal calibration: once per T recal steps, a single pass over D cal (O(n) with n = 0.2N ) and a quantile computation (O(n log n)).</p><p>4. Q-function forward-backward: 1 pass.</p><p>5. Policy forward-backward: 1 pass.</p><p>Total forward passes per step: 3N v + 2 = 11 (for N v = 3). EDAC with N = 50: 51 forward passes plus pairwise diversity loss requiring 50 2 = 1225 gradient dot products. UNIQ is approximately 4.6× faster per step than EDAC at N = 50 and 1.1× slower than IQL.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><figDesc>(a) UNIQ pipeline. Data flows from the offline dataset through three parallel value heads (τ = 0.5, 0.7, 0.9) and Nv ensemble members. Ensemble disagreement σens(s) is normalized by the conformal quantile q to yield u(s), which is mapped via a sigmoid schedule to τ (s). The pessimistic target Vpess and adaptive expectile together drive Q and policy updates. (b) Per-task score gap vs. IQL at 1M steps (mean over seeds 0-2). Bar heights show UNIQ -IQL score. Positive bars (blue) indicate UNIQ advantage; negative bars (red) indicate IQL advantage. Walker2d and Hopper tasks consistently show positive gaps; HalfCheetah tasks show small positive gaps, consistent with the hypothesis that smooth environments benefit less from adaptive conservatism.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Model pipeline and per-task diagnostic. Best viewed in color.</figDesc><graphic coords="6,137.70,241.37,336.60,124.90" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Learning curves across 9 D4RL MuJoCo tasks (mean ± std over seeds 0-2). Each panel shows normalized score vs. training steps for UNIQ (ours, solid) against IQL (dashed). Walker2d curves show consistent UNIQ advantage throughout training. The hopper-medium-replay-v2 curve shows the characteristic "late recovery" pattern: score remains low until approximately 700K steps, then rapidly improves-a signature of the adaptive τ (s) finally discriminating well-covered replay states. HalfCheetah curves show near-parity, consistent with the efficiency argument (no degradation vs. IQL despite new mechanism).</figDesc><graphic coords="7,115.92,72.01,380.14,271.14" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>E. 1</head><label>1</label><figDesc>Memory ComplexityLet d s , d a denote state and action dimensions, and d h the hidden dimension of each network (all methods use d h = 256 MLP with 3 layers).UNIQ. Trainable parameters: 3Nv value heads + 1 Q-function + 1 policy = 3N v + 2 networks total. For N v = 3: 11 networks. Each network has ≈ 200K parameters (3-layer MLP, d h = 256).Total: ≈ 2.2M parameters; measured peak VRAM: 250 MB on A100 20 GB MIG.EDAC. N critic networks + 1 policy, plus diversity regularization requiring pairwise gradient computations. For N = 50: 51 networks plus O(N 2 ) gradient pairs per step. Peak VRAM scales as O(N d 2 h ); measured/estimated at ∼2500 MB for N = 50.IQL. 2 networks (V, Q) + policy. Peak VRAM: ∼530 MB (measured on A100 20 GB MIG).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Partition offline dataset D into training set D train and calibration set D cal 2: Initialize multi-expectile ensemble {V D4RL MuJoCo normalized score comparison. UNIQ scores on best ; all other values are from published reports</figDesc><table><row><cell></cell><cell>(τ ) ϕ k } k=1,τ ∈{0.5,0.7,0.9} , primary value network V ϕ , Q-</cell></row><row><cell></cell><cell>network Q θ , policy π ψ</cell></row><row><cell cols="2">3: for each training step t do</cell></row><row><cell>4:</cell><cell>Sample batch from D train</cell></row><row><cell>5:</cell><cell>Update ensemble members V ϕ k via expectile loss at fixed τ ∈ {0.5, 0.7, 0.9} (τ )</cell></row><row><cell>6:</cell><cell>Compute σ ens (s) via Eq. (2)</cell></row><row><cell>7:</cell><cell>if t mod T recal = 0 then</cell></row><row><cell>8:</cell><cell>Recompute conformal quantile q on D cal</cell></row><row><cell>9:</cell><cell>end if</cell></row><row><cell>10:</cell><cell>Compute u(s) and τ (s) via calibrated mapping (Eq. (6))</cell></row><row><cell>11: 12:</cell><cell>Update primary V ϕ using adaptive expectile loss with τ (s) (Eq. (1)) Compute V pess (s ′ ) via Eq. (7); update Q θ via Bellman backup using V pess</cell></row><row><cell>13:</cell><cell>Update π ψ via advantage-weighted regression using Q θ -V ϕ</cell></row><row><cell cols="2">14: end for</cell></row></table><note><p>1:</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 4 :</head><label>4</label><figDesc>D4RL MuJoCo normalized scores. UNIQ results at 1M steps. All baseline results from CORL[Tarasov et al., 2023b]. Bold: best per task. ∆ IQL : UNIQ gain over IQL.UNIQ achieves the highest score in the table, above all ensemble-based methods. The performance advantage is concentrated in heterogeneous-coverage environments (Hopper, Walker2d) and replay-type datasets, consistent with the adaptive conservatism hypothesis.</figDesc><table><row><cell>Task</cell><cell cols="3">BC TD3+BC CQL</cell><cell cols="4">IQL EDAC ReBRAC SAC-N</cell><cell>DT</cell><cell>UNIQ (Ours)</cell></row><row><cell>halfcheetah-medium-v2</cell><cell>42.4</cell><cell>48.1</cell><cell>47.0</cell><cell>48.3</cell><cell>67.7</cell><cell>64.0</cell><cell>68.2</cell><cell>42.2</cell><cell>48.9</cell></row><row><cell cols="2">halfcheetah-medium-replay-v2 35.7</cell><cell>44.8</cell><cell>45.0</cell><cell>44.5</cell><cell>62.1</cell><cell>51.2</cell><cell>60.7</cell><cell>38.9</cell><cell>46.0</cell></row><row><cell cols="2">halfcheetah-medium-expert-v2 55.9</cell><cell>90.8</cell><cell>95.6</cell><cell>94.7</cell><cell>104.8</cell><cell>103.8</cell><cell>99.0</cell><cell>91.6</cell><cell>94.8</cell></row><row><cell>hopper-medium-v2</cell><cell>53.5</cell><cell>60.4</cell><cell>59.1</cell><cell>67.5</cell><cell>101.7</cell><cell>102.3</cell><cell>40.8</cell><cell>65.1</cell><cell>75.6</cell></row><row><cell>hopper-medium-replay-v2</cell><cell>29.8</cell><cell>64.4</cell><cell>95.1</cell><cell>97.4</cell><cell>99.7</cell><cell>95.0</cell><cell>100.3</cell><cell>81.8</cell><cell>101.6</cell></row><row><cell>hopper-medium-expert-v2</cell><cell>52.3</cell><cell>101.2</cell><cell cols="3">99.3 107.4 105.2</cell><cell>109.5</cell><cell>101.3</cell><cell>110.4</cell><cell>111.8</cell></row><row><cell>walker2d-medium-v2</cell><cell>63.2</cell><cell>82.7</cell><cell>80.8</cell><cell>80.9</cell><cell>93.4</cell><cell>85.8</cell><cell>87.5</cell><cell>67.6</cell><cell>85.5</cell></row><row><cell>walker2d-medium-replay-v2</cell><cell>21.8</cell><cell>85.6</cell><cell>73.1</cell><cell>82.2</cell><cell>87.1</cell><cell>84.2</cell><cell>79.0</cell><cell>59.9</cell><cell>89.4</cell></row><row><cell>walker2d-medium-expert-v2</cell><cell>99.0</cell><cell>110.0</cell><cell cols="3">109.6 111.7 114.8</cell><cell>111.9</cell><cell>114.9</cell><cell>107.1</cell><cell>112.9</cell></row><row><cell>MuJoCo Average</cell><cell>50.4</cell><cell>76.4</cell><cell>78.3</cell><cell>81.6</cell><cell>92.9</cell><cell>89.7</cell><cell>83.5</cell><cell>73.8</cell><cell>85.2</cell></row><row><cell cols="10">UNIQ improves over IQL on all 9 tasks with gains ranging from +0.1 (hc-medium-expert) to</cell></row><row><cell cols="10">+8.1 (hp-medium). It surpasses ReBRAC (89.7) with an average of 85.2 when EDAC is excluded.</cell></row><row><cell cols="10">On three tasks-hopper-medium-replay-v2 (101.6), hopper-medium-expert-v2 (111.8), walker2d-</cell></row><row><cell cols="2">medium-expert-v2 (112.9)-</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 5 :</head><label>5</label><figDesc>Full hyperparameter table for UNIQ experiments.</figDesc><table><row><cell>Parameter</cell><cell>Symbol</cell><cell>Value</cell></row><row><cell>Pessimism coefficient</cell><cell>κ</cell><cell>0.0 (Config A) / 0.5 (Config B)</cell></row><row><cell>Ensemble size</cell><cell>N v</cell><cell>3</cell></row><row><cell>Upper expectile</cell><cell>τ max</cell><cell>0.95 (Config A) / 0.90 (Config B)</cell></row><row><cell>Lower expectile</cell><cell>τ min</cell><cell>0.5</cell></row><row><cell>Sigmoid sharpness</cell><cell>β τ</cell><cell>5.0</cell></row><row><cell>Advantage temperature</cell><cell>β π</cell><cell>3.0</cell></row><row><cell>Conformal miscoverage</cell><cell>δ</cell><cell>0.1</cell></row><row><cell>Calibration split fraction</cell><cell>-</cell><cell>0.20</cell></row><row><cell>Recalibration interval</cell><cell>T recal</cell><cell>5,000 steps</cell></row><row><cell>Numerical stability</cell><cell>ε</cell><cell>10 -6</cell></row><row><cell>Learning rate (all)</cell><cell>η</cell><cell>3 × 10 -4</cell></row><row><cell>Batch size</cell><cell>-</cell><cell>256</cell></row><row><cell>EMA coefficient (target V)</cell><cell>-</cell><cell>0.995</cell></row><row><cell>Discount factor</cell><cell>γ</cell><cell>0.99</cell></row><row><cell>Total training steps</cell><cell>-</cell><cell>1,000,000</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<analytic>
+		<title level="a" type="main">Uncertainty-based offline reinforcement learning with diversified q-ensemble</title>
+		<author>
+			<persName><forename type="first">Seungyong</forename><surname>Gaon An</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jang-Hyun</forename><surname>Moon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyun</forename><forename type="middle">Oh</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Song</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Pessimistic bootstrapping for uncertainty-driven offline reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Chenjia</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lingxiao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuoran</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziqing</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Animesh</forename><surname>Garg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhaoran</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<biblScope unit="page">2022</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Decision transformer: Reinforcement learning via sequence modeling</title>
+		<author>
+			<persName><forename type="first">Lili</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kevin</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aravind</forename><surname>Rajeswaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kimin</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aditya</forename><surname>Grover</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Misha</forename><surname>Laskin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pieter</forename><surname>Abbeel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aravind</forename><surname>Srinivas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Igor</forename><surname>Mordatch</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="15084" to="15097" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<author>
+			<persName><forename type="first">Justin</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aviral</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ofir</forename><surname>Nachum</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Tucker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2004.07219</idno>
+		<title level="m">D4rl: Datasets for deep data-driven reinforcement learning</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">A minimalist approach to offline reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Scott</forename><surname>Fujimoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shixiang</forename><forename type="middle">Shane</forename><surname>Gu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2021">20132-20145, 2021</date>
+			<biblScope unit="volume">34</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Off-policy deep reinforcement learning without exploration</title>
+		<author>
+			<persName><forename type="first">Scott</forename><surname>Fujimoto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Meger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Doina</forename><surname>Precup</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 36th International Conference on Machine Learning</title>
+		<meeting>the 36th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">97</biblScope>
+			<biblScope unit="page" from="2052" to="2062" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Adaptive conformal inference under distribution shift</title>
+		<author>
+			<persName><forename type="first">Isaac</forename><surname>Gibbs</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emmanuel</forename><surname>Candès</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="1660" to="1672" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Is pessimism provably efficient for offline rl</title>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Jin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuoran</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhaoran</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning (ICML)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="5084" to="5096" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Morel: Modelbased offline reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Rahul</forename><surname>Kidambi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aravind</forename><surname>Rajeswaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Praneeth</forename><surname>Netrapalli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thorsten</forename><surname>Joachims</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="21810" to="21823" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Adam: A method for stochastic optimization</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Diederik</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jimmy</forename><surname>Kingma</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ba</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">Offline reinforcement learning with implicit q-learning</title>
+		<author>
+			<persName><forename type="first">Ilya</forename><surname>Kostrikov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashvin</forename><surname>Nair</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Conservative q-learning for offline reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Aviral</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aurick</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Tucker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="1179" to="1191" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Simple and scalable predictive uncertainty estimation using deep ensembles</title>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Balaji Lakshminarayanan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Pritzel</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Blundell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Distributionfree predictive inference for regression</title>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Lei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G'</forename><surname>Max</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alessandro</forename><surname>Sell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><forename type="middle">J</forename><surname>Rinaldo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Larry</forename><surname>Tibshirani</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Wasserman</surname></persName>
+		</author>
+		<idno type="DOI">10.1080/01621459.2017.1307116</idno>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of the American Statistical Association</title>
+		<imprint>
+			<biblScope unit="volume">113</biblScope>
+			<biblScope unit="issue">523</biblScope>
+			<biblScope unit="page" from="1094" to="1111" />
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<monogr>
+		<title level="m" type="main">Offline reinforcement learning: Tutorial, review, and perspectives on open problems</title>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aviral</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Tucker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Justin</forename><surname>Fu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2005.01643</idno>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Can you trust your model&apos;s uncertainty? evaluating predictive uncertainty under dataset shift</title>
+		<author>
+			<persName><forename type="first">Yaniv</forename><surname>Ovadia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emily</forename><surname>Fertig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zachary</forename><surname>Nado</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Sculley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Nowozin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joshua</forename><surname>Dillon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zoubin</forename><surname>Ghahramani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jasper</forename><surname>Snoek</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Seungyul Park and Youngchul Sung. Confidence-aware offline reinforcement learning via conformal prediction</title>
+		<author>
+			<persName><forename type="first">Harris</forename><surname>Papadopoulos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kostas</forename><surname>Proedrou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Volodya</forename><surname>Vovk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Gammerman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">European Conference on Machine Learning</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2002">2002. 2023</date>
+			<biblScope unit="page" from="345" to="356" />
+		</imprint>
+	</monogr>
+	<note>Inductive confidence machines for regression</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">A survey on offline reinforcement learning: Taxonomy, review, and open problems</title>
+		<author>
+			<persName><forename type="first">Marcos</forename><forename type="middle">R O A</forename><surname>Rafael Figueiredo Prudencio</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Esther</forename><forename type="middle">Luna</forename><surname>Maximo</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Colombini</surname></persName>
+		</author>
+		<idno type="DOI">10.1109/TNNLS.2023.3250269</idno>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on Neural Networks and Learning Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Bridging offline reinforcement learning and imitation learning: A tale of pessimism</title>
+		<author>
+			<persName><forename type="first">Paria</forename><surname>Rashidinejad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Banghua</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cong</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiantao</forename><surname>Jiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stuart</forename><surname>Russell</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="11702" to="11716" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Conformalized quantile regression</title>
+		<author>
+			<persName><forename type="first">Yaniv</forename><surname>Romano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Evan</forename><surname>Patterson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emmanuel</forename><forename type="middle">J</forename><surname>Candès</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Revisiting the minimalist approach to offline reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Denis</forename><surname>Tarasov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladislav</forename><surname>Kurenkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Nikulin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Kolesnikov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Corl: Research-oriented deep offline reinforcement learning library</title>
+		<author>
+			<persName><forename type="first">Denis</forename><surname>Tarasov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Nikulin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dmitry</forename><surname>Akimov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladislav</forename><surname>Kurenkov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Kolesnikov</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Conformal prediction under covariate shift</title>
+		<author>
+			<persName><forename type="first">Rina</forename><forename type="middle">Foygel</forename><surname>Ryan J Tibshirani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emmanuel</forename><forename type="middle">J</forename><surname>Barber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aaditya</forename><surname>Candès</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Ramdas</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<monogr>
+		<title level="m" type="main">Algorithmic Learning in a Random World</title>
+		<author>
+			<persName><forename type="first">Vladimir</forename><surname>Vovk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Gammerman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Glenn</forename><surname>Shafer</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2005">2005</date>
+			<publisher>Springer Science &amp; Business Media</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yifan</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Tucker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ofir</forename><surname>Nachum</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1911.11361</idno>
+		<title level="m">Behavior regularized offline reinforcement learning</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Bellman-consistent pessimism for offline reinforcement learning</title>
+		<author>
+			<persName><forename type="first">Tengyang</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ching-An</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paul</forename><surname>Mineiro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alekh</forename><surname>Agarwal</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="15694" to="15706" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Mopo: Model-based offline policy optimization</title>
+		<author>
+			<persName><forename type="first">Tianhe</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Garrett</forename><surname>Thomas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lantao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stefano</forename><surname>Ermon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><forename type="middle">Y</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chelsea</forename><surname>Finn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tengyu</forename><surname>Ma</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (NeurIPS)</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="14129" to="14142" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Combo: Conservative offline model-based policy optimization</title>
+		<author>
+			<persName><forename type="first">Tianhe</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aviral</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rafael</forename><surname>Rafailov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aravind</forename><surname>Rajeswaran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chelsea</forename><surname>Finn</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">34</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

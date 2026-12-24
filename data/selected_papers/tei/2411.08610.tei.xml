@@ -1,0 +1,1906 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Dynamic Subset Tuning: Expanding the Operational Range of Parameter-Efficient Training for Large Language Models</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Felix</forename><surname>Stahlberg</surname></persName>
+							<email>fstahlberg@google.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Jared</forename><surname>Lichtarge</surname></persName>
+							<email>lichtarge@google.com</email>
+						</author>
+						<author>
+							<persName><forename type="first">Shankar</forename><surname>Kumar</surname></persName>
+							<email>shankarkumar@google.com</email>
+						</author>
+						<title level="a" type="main">Dynamic Subset Tuning: Expanding the Operational Range of Parameter-Efficient Training for Large Language Models</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">EAE72D884E15E205BAD1DC7F3E6865E6</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:57+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>We propose a novel parameter-efficient training (PET) method for large language models that adapts models to downstream tasks by optimizing a small subset of the existing model parameters. Unlike prior methods, this subset is not fixed in location but rather which parameters are modified evolves over the course of training. This dynamic parameter selection can yield good performance with many fewer parameters than extant methods. Our method enables a seamless scaling of the subset size across an arbitrary proportion of the total model size, while popular PET approaches like prompt tuning and LoRA cover only a small part of this spectrum. We match or outperform prompt tuning and LoRA in most cases on a variety of NLP tasks (MT, QA, GSM8K, SuperGLUE) for a given parameter budget across different model families and sizes.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Large language models (LLMs) such as <ref type="bibr">GPT-4 (OpenAI, 2023)</ref> and PaLM <ref type="bibr" target="#b0">(Anil et al., 2023;</ref><ref type="bibr" target="#b5">Chowdhery et al., 2022)</ref> have demonstrated remarkable performance on various natural language processing (NLP) tasks. A common paradigm for adapting LLMs to specific NLP tasks is fine-tuning the pre-trained model on a downstream task dataset. Effective regularization is paramount since fine-tuning is often prone to overfitting due to the large model size and the small number of examples in the fine-tuning dataset. Furthermore, storing a full model version for each task becomes prohibitive as the number of tasks grows. Parameter-efficient training (PET) <ref type="bibr" target="#b8">(Ding et al., 2022)</ref> is a family of approaches that regularizes fine-tuning by allowing only a small number of parameters to change, thus reducing the storage overhead for each task drastically. Popular techniques such as prompt tuning <ref type="bibr" target="#b23">(Lester et al., 2021)</ref> and <ref type="bibr">LoRA (Hu et al., 2022)</ref> fall into this category.</p><p>A recent line of work in PET keeps the internal structure of the seed model intact by identifying a small subset of parameters that is optimized in fine-tuning while freezing all others. <ref type="bibr" target="#b8">Ding et al. (2022)</ref> refer to this as specification-based delta tuning. Typically, these approaches specify the free parameter set once either before or after model adaptation. The subset is chosen based on either heuristics <ref type="bibr" target="#b2">(Ben-Zaken et al., 2022)</ref>, Fisher information <ref type="bibr" target="#b46">(Xu et al., 2021;</ref><ref type="bibr" target="#b41">Sung et al., 2021)</ref>, or the fine-tuning training signal <ref type="bibr" target="#b26">(Mallya et al., 2018;</ref><ref type="bibr" target="#b12">Guo et al., 2021;</ref><ref type="bibr" target="#b1">Ansell et al., 2022;</ref><ref type="bibr" target="#b29">Panigrahi et al., 2023)</ref>.</p><p>In this work, we propose a novel algorithm called dynamic subset tuning (DST) that efficiently re-selects the set of free parameters in each training step without a substantial slowdown in training.</p><p>Our method is more flexible than prompt tuning and LoRA as it allows us to precisely specify the fine-tuning parameter budget as a fraction of the model size. Our method often matches or outperforms prompt tuning and LoRA with comparable parameter budget on various NLP tasks, and covers a much wider range of subset sizes. In particular, it enables the use of PET with many fewer free parameters (down to 0.00001% of the network) than most prior work, allowing DST to make use of even very small training sets.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2">Dynamic subset tuning</head><p>Let Θ (t) ∈ R n be the parameter vector at time step t, where n is the number of parameters in the model. Θ (0) ∈ R n refers to the parameters of the pre-trained seed model. In DST, the fine-tuned parameter vector differs from the seed model in exactly ϵn components (ϵ ∈ (0, 1)). This constraint can be enforced at different granularity levels, which we describe using a partition S of [1, n] into k "silos". S = {S i } k i=1 where each S i ⊆ [1, n], and k i=1 S i = [1, n], for any i ̸ = j, S i S j = ∅, and k i=1 |S i | = n (i.e. a mutually exclusive and jointly exhaustive division of the model parameters). In this paper, we use per-module-and-layer siloing: Each module in each layer is a separate silo that has a constant fraction of free parameters, but the set of free parameters can still be spread out within the silo (e.g. within a weight matrix). Appendix A compares this siloing strategy with alternative approaches. We denote the set of valid parameter vectors as H ϵ,S :</p><formula xml:id="formula_0">H ϵ,S := {Θ ∈ R n |∀S ∈ S : ϵ|S| = i∈S I(Θ (0) i ̸ = Θ i )}.<label>(1)</label></formula><p>where Θ i is the i th component of the parameter vector Θ and I(•) is the indicator function (1 if the condition is true, 0 otherwise). The ϵ-constraint is enforced in each silo separately: ∀t ∈ N : Θ (t) ∈ H ϵ,S .</p><p>(2) The silo-level ϵ-constraints in Eq. 2 imply that, at each time step t, the number of parameters across the full model that differ from Θ (0) is exactly ϵn since H ϵ,S ⊂ H ϵ,{[1,n]} . We denote the updates computed using the optimizer's update rule with u (t) ∈ R n such that a full update step to Θ(t+1) ∈ R n can be described as: t) .</p><formula xml:id="formula_1">Θ(t+1) = Θ (t) + u (</formula><p>(3) Vanilla fine-tuning would use Θ(t+1) directly in the next training iteration (Θ (t+1) Full-FT = Θ(t+1) ). In DST, however, we aim to find a Θ (t+1) that is close to the fully updated Θ(t+1) but satisfies Eq. 2:</p><formula xml:id="formula_2">Θ (t+1) = arg min Θ∈H ϵ,S n i=1 d(Θ i , Θ(t+1) i , Θ (0) i ),<label>(4)</label></formula><p>where d(•, •, •) is a distance function. An example is the component-wise inverse-relative distance function that biases towards both large differences and seed parameter magnitudes:</p><formula xml:id="formula_3">d(Θ i , Θ(t+1) i , Θ<label>(0)</label></formula><formula xml:id="formula_4">i ) = |Θ (0) i (Θ i - Θ(t+1) i )|<label>(5)</label></formula><p>Appendix A compares different variants of this distance function. Eq. 4 can be solved for each silo S ∈ S separately by using values from Θ(t+1) in the top-ϵ|S| positions of the distance vector between Θ (0) and Θ(t+1) , and resetting the remaining values to Θ (0) . More formally, let ∆ be the distance vector and q S ∈ R + be the threshold that separates the top-ϵ|S| distances from the rest:</p><formula xml:id="formula_5">∀i ∈ [1, n] : ∆ i = d(Θ (0) i , Θ(t+1) i , Θ<label>(0)</label></formula><p>i ) and ϵ|S|</p><formula xml:id="formula_6">= i∈S I(∆ i &gt; q S ).<label>(6)</label></formula><p>We construct the final parameter vector Θ (t+1) S for silo S as follows:</p><formula xml:id="formula_7">∀i ∈ S : Θ (t+1) i = Θ(t+1) i , if ∆ i &gt; q S Θ (0) i , otherwise .<label>(7)</label></formula><p>Alg. 1 shows a full update step in DST. <ref type="foot" target="#foot_1">1</ref>Algorithm 1 DST update function for computing the model parameters Θ (t+1) for the next training iteration. Note that compute_full_updates() may have additional dependencies such as the optimizer state in momentum-based optimizers that we left out for the sake of simplicity.</p><p>Require: Θ (0) : Seed params; Θ (</p><p>t) : Params at time step t; ϵ: Fraction of free params; S: Siloing partition 1: u ← compute_full_updates(Θ (t) ) {Apply optimizer's update rule} 2: Θ ← Θ (t) + u 3: ∆ ← d(Θ (0) , Θ, Θ (0) ) {Component-wise} 4: for S ∈ S do 5: q ← quantile(∆ S , 1 -ϵ) 6: Θ (t+1) S ← where(∆ S &gt; q, Θ S , Θ (0) S ) 7: end for 8: return Θ (t+1)</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Experimental setup</head><p>All our training runs start off from publicly available pre-trained checkpoints. For the foundation model PaLM 2 <ref type="bibr" target="#b0">(Anil et al., 2023)</ref> we use the three sizes available via the Google Cloud API: Gecko, Otter, and Bison. For T5 we use the T5 1.1 checkpoints<ref type="foot" target="#foot_2">foot_2</ref> available in T5X <ref type="bibr" target="#b35">(Roberts et al., 2023)</ref>: Small (77M parameters), Base (250M parameters), Large (800M parameters), XL (3B parameters), and XXL (11B parameters). AdaFactor <ref type="bibr" target="#b39">(Shazeer and Stern, 2018)</ref> state variables like momentum are computed using the fully updated parameters Θ(t) , not the post-processed ones Θ (t) . The dropout rates and learning rates are tuned on the respective validation sets -see Appendix F for details. We test our method on the following benchmarks: Machine Translation (WMT22 German-English), Trivia-QA (closed-book, open-domain question answering), GSM8K (math problems), SuperGLUE (eight language understanding tasks). Appendix G lists more details about the datasets and our evaluation protocols.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Comparison with prompt tuning and LoRA</head><p>We compare DST with two popular PET baselines: Prompt tuning <ref type="bibr" target="#b23">(Lester et al., 2021)</ref> is an extension of prompt engineering. It replaces hard-coded textual prompts with soft prompt-embeddings that are trained on the downstream task. LoRA <ref type="bibr">(Hu et al., 2022)</ref> adds linear bottleneck structures to the network that are parallel to the attention weight matrices. All parameters besides the ones in the added bottlenecks are frozen during fine-tuning.</p><p>Fig. <ref type="figure">1</ref> compares both PET methods with DST as a function of the number of free parameters. We show the performance of the PET methods relative to the respective fully fine-tuned model. <ref type="foot" target="#foot_3">3</ref> We vary the prompt length in prompt tuning between 1 and 100. LoRA ranks range between 1 and 50. Like <ref type="bibr">Hu et al. (2022)</ref> we noticed that higher LoRA ranks often do not yield further gains, possibly due to regularization being less effective. Similarly, prompt tuning peaks at a prompt length of 10 (≈ 10 -5 free parameter fraction). Compared to LoRA and prompt-tuning, DST curves (red) show good performance across a broader range of the allocated parameter budget. This shows that there is more flexibility in controlling the parameter budget. On very small training sets (Fig. <ref type="figure">1e</ref>), DST with the Otter model results in a smooth performance curve, while other systems are either erratic (prompt tuning) or stay close to the chance level.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">T5 experiments</head><p>Fig. <ref type="figure">2</ref> shows the trade-off between the quality and the subset size for different T5 model sizes. For ϵ ≥ 10 -4 (i.e. 0.01% free parameters) the performance of all our T5 models except Small stays within 3% of the full fine-tuning baseline. Smaller models are more affected by an even lower ϵ than larger models. This suggests that the system performance mainly depends on the absolute size of the -24% -18% -12% -6% 0% 10 -6 10 -5 10 -4 10 -3 10 -2 10 -1 Rel. gain over full FT Fraction of free model parameters (ε) XXL XL Large Base Small Figure 2: Average scores of T5 models on Super-GLUE compared to full fine-tuning as a function of ϵ. 0.1% 1.0% 10.0% 100.0% 1000.0% 10 -7 10 -6 10 -5 10 -4 10 -3 10 -2 Rel. latency increase Fraction of free model parameters Gecko Otter Figure 3: Latency increase of applying subset weights on-the-fly before decoding as a function of ϵ. We use the MT test sentence "Wie geht es dir heute?".</p><p>subset: Small is more than 100x smaller than XXL, and so are the absolute sizes of their subsets for the same ϵ.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Multi-subset serving latency</head><p>In addition to regularization, a common use case for PET is model sharing. For example, in DST, a single base model can be adapted to the task at hand by swapping out the subset at inference time.</p><p>Fig. <ref type="figure">3</ref> shows that the latency increase of applying DST parameter subsets on-the-fly is close or below 1% for ϵ ≤ 10 -6 for a basic JAX-based implementation on a 2x2 TPU v5e, potentially making network-based client-server scenarios viable in a scenario where the subset is sent by the client. Our multi-subset inference implementation is not suitable for efficiently serving subsets larger than ϵ = 10 -<ref type="foot" target="#foot_4">foot_4</ref> , but better support for sparse matrix operations 4 may improve the efficiency in the future.</p><p>Note that there is no latency increase for single-subset serving as the subset can be embedded in the model at startup time.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Related work</head><p>Besides LoRA and prompt tuning, DST is closely related to delta tuning <ref type="bibr" target="#b8">(Ding et al., 2022)</ref> approaches such as diff pruning <ref type="bibr" target="#b26">(Mallya et al., 2018;</ref><ref type="bibr" target="#b12">Guo et al., 2021)</ref>. Diff pruning uses a continuous relaxation of the subset constraint which is determinized once after training. Other delta tuning methods choose the subnetwork mask prior to fine-tuning based on the Fisher information <ref type="bibr" target="#b46">(Xu et al., 2021;</ref><ref type="bibr" target="#b41">Sung et al., 2021)</ref>. In contrast, DST re-selects the subset in every step. DST is more flexible than heuristic-based delta tuning approaches like BitFit (Ben-Zaken et al., 2022) since the subset is learnt. Our absolute distance function in Table <ref type="table">1</ref> is inspired by <ref type="bibr" target="#b1">Ansell et al. (2022)</ref>. We extend prior work on delta tuning by (a) proposing an algorithm that allows for discrete subset churn at each training step, (b) introducing the concept of siloing, and (c) comparing distance normalizing strategies. We show on a number of benchmarks that DST covers a wider range of subset sizes than our baselines.</p><p>DST uses the insight that a small subnetwork is sufficient for adapting a model to a downstream task. This is connected to the lottery ticket hypothesis <ref type="bibr" target="#b10">(Frankle and Carbin, 2019)</ref> that states that subnetworks can reach test accuracy comparable to the original network. Similarly, <ref type="bibr">Zhang et al. (2022b)</ref> suggested that the activations in vanilla Transformers tend to be sparse.</p><p>Delta tuning approaches such as DST are related to model pruning. Similar to movement pruning <ref type="bibr" target="#b37">(Sanh et al., 2020)</ref>, our distance functions in Table <ref type="table">1</ref> rely on changes in weights. Our inverse-relative distance function is motivated by magnitude pruning <ref type="bibr" target="#b14">(Han et al., 2015)</ref>. Although intuitively similar, DST's goal is PET and not model shrinking.</p><p>Adapters <ref type="bibr" target="#b33">(Rebuffi et al., 2017;</ref><ref type="bibr" target="#b16">Houlsby et al., 2019;</ref><ref type="bibr" target="#b30">Pfeiffer et al., 2021;</ref><ref type="bibr" target="#b15">He et al., 2021)</ref> are small bottleneck layers inserted into the pre-trained model that are learnt in fine-tuning while the rest of the model is frozen. Unlike adapters, DST leaves the network structure untouched. <ref type="bibr" target="#b40">Su et al. (2023)</ref> and <ref type="bibr" target="#b45">Xu and Zhang (Xu and Zhang, 2024)</ref> use random masks to reduce the number of free parameters in fine-tuning. We compare DST with random masking in Sec. <ref type="bibr" target="#b21">A. Koohpayegani et al. (2024)</ref> reduce the number of parameters in LoRA by factoring the low rank matrices using random basis matrices. By contrast, DST does not require a low rank factorization.</p><p>We demonstrated that DST has a regularization effect that yields gains over full fine-tuning when training data is scarse. This confirms prior work <ref type="bibr" target="#b43">(Vu et al., 2022;</ref><ref type="bibr" target="#b25">Liu et al., 2022;</ref><ref type="bibr" target="#b28">Oymak et al., 2023)</ref> showing that PET can outperform full fine-tuning. Regularizing training by limiting updates to a subset of the model parameters has also been explored by <ref type="bibr" target="#b22">Lee et al. (2020)</ref> and <ref type="bibr">Zhang et al. (2022a)</ref>. Similar ideas inspired techniques like block coordinate descent or stacking <ref type="bibr" target="#b11">(Gong et al., 2019)</ref> that aim to improve the efficiency and scalability of training large models. In these methods, unlike DST, parameters are not reset to their seed value when they drop out of the subset, resulting in a final model that differs more from the seed and has a larger effective subset size. Elastic weight consolidation <ref type="bibr">(Kirkpatrick et al., 2017, EWC)</ref> and DST both aim to regularize by keeping parameters close to their seed values, but EWC allows all parameters to change. DST is less expensive than EWC since it does not require computing statistics such as the Fisher information over the pre-training dataset.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>In this work, we proposed a novel method for PET, Dynamic Subset Tuning (DST). DST is more flexible than extant PET methods, as it simultaneously optimizes both the subset of parameters to update and their corresponding values, and dynamically re-selects that subset every training step. We showed that because the size of the updated subset can be arbitrarily set, smaller subsets can be trained than with other methods, yielding a smaller PET model size. We showed that DST matches or outperforms LoRA and prompt tuning on a suite of NLP tasks and across various model types and sizes.</p><p>Our appendix includes analysis that sheds light on the function and application of DST, investigating the impact of churn, siloing, subset generalization, and computational costs.</p><p>The limitations of our work are listed in Appendix H. Jiawei Zhao, Zhenyu Zhang, Beidi Chen, Zhangyang Wang, Anima Anandkumar, and Yuandong Tian. 2024. <ref type="url" target="https://openreview.net/forum?id=hYHsrKDiX7">Galore: Memory-efficient LLM training by gradient low-rank projection</ref>. In Forty-first International Conference on Machine Learning. 71% 72% 73% 74% BLEURT Absolute (no siloing) Relative (no siloing) Inverse-relative (no siloing) Inverse-relative (per-module-and-layer-siloing) 10 -8 10 -7 10 -6 10 -5 10 -4 10 -3 L o g i t s -B i a s L o g i t s -L i n e a r F F N 1 F F N 1 -G a t e F F N 2 A t t e n t i o n -Q K V A t t e n t i o n -L i n e a r Fraction of free parameters Method Per module Per module and layer ϵ = 10 -6 ϵ = 10 -4 ϵ = 10 -6 ϵ = 10 -4 Size normalization 72.66% 73.84% 73.19% 73.79% Mean normalization 71.23% 73.25% 70.80% 73.76% Siloing 73.30% 73.78% 73.83% 74.00%</p><p>Table 3: MT performance (BLEURT) of the Gecko model for alternatives to siloing.</p><p>Table <ref type="table">3</ref> shows that siloing works more reliably than both strategies, especially with small ϵ.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Efficient quantile computation</head><p>The DST update step (Alg. 1) involves computing the q S threshold as the (1 -ϵ)-th quantile over the difference vector ∆ S . The standard implementation in JAX (jax.numpy.quantile()) is based on sorting the complete ∆ vector which can be slow for large models. In fact, jax.numpy.quantile() does not support tensor sizes beyond 2 32 , and is therefore not suitable for our larger models.</p><p>Fortunately, we noted that q S does not change abruptly between training steps but rather fluctuates smoothly over time. Therefore, we use an iterative approach that refines the threshold from the previous training step (q ′ ) for a fixed number m of iterations. The algorithm maintains a lower and an upper bound that are initialized with [ q ′ r , rq ′ ], i.e. we assume that q S does not increase/decrease by more than a factor of r between training steps. Let c(•) be a function that counts the fraction of components in ∆ greater than q:</p><formula xml:id="formula_8">c(∆, q) = 1 |∆| |∆| i=1 I(∆ i &gt; q).<label>(8)</label></formula><p>The algorithm refines the lower and upper bounds for m steps by iteratively setting one of the bounds to the midpoint q mi of the interval, depending on whether c(∆, q mi ) is less or greater than ϵ. Alg. 2 lists the full procedure. We found that the iterative method is able to track q S very closely with m = 3 and r = 2. After an initial ramp up period of around 20 training steps, the relative error between the approximated ε (realized by q) and the exact value of ϵ usually stays below 1%.</p><p>Algorithm 2 Iterative refinement algorithm for approximating the threshold qS for a single silo S ∈ S.</p><p>Require: q ′ : The qS threshold from the previous training step.</p><p>Require: ∆: Difference vector for S of the current training step (see line 3 in Algorithm 1).</p><p>Require: ϵ: Fraction of free parameters.</p><p>Require: m: Number of refinement iterations.</p><p>Require: r: Maximum fluctuation factor. 1:</p><formula xml:id="formula_9">q lo ← q ′ r 2: qmi ← q ′ 3: q hi ← rq ′ 4: for k ← 1 to m do 5: if c(∆, qmi) &gt; ϵ then 6: q lo ← qmi 7: else 8: q hi ← qmi 9: end if 10: qmi ← q hi -q lo 2 11: end for 12: return q lo , if |c(∆, q lo ) -ϵ| &lt; |c(∆, q hi ) -ϵ| q hi , otherwise 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 Gecko Otter Bison Steps per second jnp.quantile() -no siloing</formula><p>Iterative -no siloing Iterative -per module siloing Iterative -per module+layer siloing Full fine-tuning Training speed Fig. <ref type="figure" target="#fig_2">5</ref> shows that a trivial implementation of DST using jnp.quantile() is much slower than full fine-tuning. However, using our novel approximate iterative algorithm to compute thresholds (Algorithm 2), we are able to match the full fine-tuning training speed. Algorithm 2 is crucial for making dynamic subset tuning with churn possible in practice even for large models (Bison).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Absolute performance metrics</head><p>Fig. <ref type="figure">1</ref> plots the performance curves of DST, LoRA, and prompt tuning relative to the respective fully fine-tuned baseline. Fig. <ref type="figure" target="#fig_3">6</ref> shows the same curves in absolute terms, marking the full finetuning baselines with blue (light: Gecko, dark: Otter) horizontal lines. The dark data series (Otter) outperform their lightly colored counter-parts (Gecko) because the Gecko model is 8x smaller than the Otter model.</p><p>The average scores on SuperGLUE for the fully fine-tuned T5 baselines are listed in Table <ref type="table">4</ref>.</p><p>Table <ref type="table">5</ref> shows that the BLEURT scores of our systems are comparable to the winners of the WMT22 evaluation campaign even though we used a very simple training pipeline (single fine-tuning stage on only 31.5K examples).</p><p>Table 6 shows the absolute BLEU and BLEURT scores on the WMT22 German-English test set for all PET techniques used in this work. T5 model Avg. score T5-Small 86.3% T5-Base 88.5% T5-Large 89.9% T5-XL 91.6% T5-XXL 92.3%</p><p>Table 4: Average scores on SuperGLUE of the fully fine-tuned T5 baselines.</p><p>BLEU BLEURT JDExploreA. <ref type="bibr" target="#b47">(Zan et al., 2022)</ref> 49.3% 74.37% Online-B 49.7% 74.00% Lan-Bridge <ref type="bibr" target="#b13">(Han et al., 2022)</ref> 50.1% 73.84% Online-A 50.2% 73.08% DST (Bison model, ϵ = 10 -6 ) 49.0% 74.13%</p><p>Table <ref type="table">5</ref>: Comparison with official German-English WMT22 evaluation systems <ref type="bibr" target="#b20">(Kocmi et al., 2022)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E Subset overlap analyses</head><p>Churn A core difference between DST and other delta tuning methods is that it re-selects the parameter subset in each training step, i.e. it allows subset churn. In an ablation study we disabled churn by selecting the subset only once in the first training step. However, as shown in Table <ref type="table">7</ref>, churn helps the model to converge to a better subset, particularly when the subset is small (ϵ = 10 -6 ).</p><p>To illustrate how the subset changes in the course of training we compute the subset overlap between two DST checkpoints as follows: 10 -6 10 -5 10 -4 10 -3 10 -2 10 -1 10 -7 10 -<ref type="foot" target="#foot_5">foot_5</ref> 10 -5 10 -4 10 -3 10 -2 10 -1 Learning rate Fraction of free model parameters 71.7 72.9 74.2 71.5 72.7 74.1 74.1 71.4 72.4 74.2 74.1 73.9 71.5 72.2 74.0 74.0 73.5 71.9 73.2 74.0 73.9 73.4 73.2 73.8 73.9 72.8 71.5% 72.0% 72.5% 73.0% 73.5% 74.0% BLEURT Subset generalization A practical question is how well the learnt subset masks generalize to new tasks. The off-diagonal values in Fig. <ref type="figure" target="#fig_4">8a</ref> indicate that there is very little subset overlap between different distance functions. The overlap stays below 50% even between training runs of the same configuration (diagonal in Fig. <ref type="figure" target="#fig_4">8a</ref>) except for the Relative distance function. Subset overlaps between different tasks are relatively low, even when using the same distance function (Fig. <ref type="figure" target="#fig_4">8b</ref>). This suggests that LLMs are highly redundant: they contain many different parameter subsets, each sufficient to adapt the model to a certain task. Combining DST with approaches like MAML <ref type="bibr" target="#b9">(Finn et al., 2017)</ref> could potentially improve the generalization and make it possible to re-use subset masks across tasks.</p><formula xml:id="formula_10">SubsetOverlap = |SubsetA ∩ SubsetB| |SubsetA| .<label>(9)</label></formula></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F Training hyper-parameters</head><p>We train our models in the JAX <ref type="bibr" target="#b3">(Bradbury et al., 2018</ref>) framework PAXML 6 on TPU v4 chips with AdaFactor <ref type="bibr" target="#b39">(Shazeer and Stern, 2018)</ref>. We use a batch size of 32 for the PaLM 2 models and a batch size of 128 for T5. Dropout rates and learning rates are tuned for each experiment on the development sets. We used dropout for LoRA and full fine-tuning, but not for DST. We do not use dropout on GSM8K. For full fine-tuning, learning rates range between 0.1 and 1.0 in T5 and between 0.0001 and 0.000001 in PaLM 2.</p><p>Fig. <ref type="figure" target="#fig_5">9</ref> visualizes the inverse relationship between the optimal learning rate and ϵ in DST: the smaller the subset (i.e. the lower ϵ), the larger the optimal learning rate. Intuitively, a low ϵ resets a larger fraction of the parameters to the seed model, and thus reduces the total magnitude of the update step. A higher learning rate compensates for this effect. To reduce hallucinations in the PaLM 2 models we append the string "\n[eod]" to all training examples and truncate predictions after these tokens. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>G Datasets and evaluation protocols</head><p>We test our method on the following benchmarks: Machine Translation (WMT22 German-English), Trivia-QA (closed-book, open-domain question answering), GSM8K (math problems), SuperGLUE (eight language understanding tasks). Appendix G lists more details about the datasets and our evaluation protocols.</p><p>• Machine translation (MT). LLMs such as PaLM have been successfully applied to MT <ref type="bibr" target="#b42">(Vilar et al., 2023)</ref>. Our main evaluation task is German-English translation using the official data from the WMT22 <ref type="bibr" target="#b20">(Kocmi et al., 2022)</ref> evaluation campaign. We use newstest2022 as the test set to avoid overlap with PaLM training data, a 500 sentence sample from newstest2021 as the development set, and all previous WMT News test sets as the finetuning set. We report BLEURT<ref type="foot" target="#foot_6">foot_6</ref>  <ref type="bibr" target="#b38">(Sellam et al., 2020</ref>) scores against reference A and BLEU scores computed with SacreBLEU <ref type="bibr" target="#b31">(Post, 2018)</ref> against all available references.</p><p>• Trivia-QA (closed-book, open-domain) <ref type="bibr" target="#b36">(Roberts et al., 2020)</ref> is a version of the question answering task Trivia-QA <ref type="bibr" target="#b18">(Joshi et al., 2017)</ref> without direct access to the context of the question. We follow the seqio <ref type="bibr" target="#b34">(Roberts et al., 2022</ref>) setup<ref type="foot" target="#foot_7">foot_7</ref> and report the number of exact matches.</p><p>• GSM8K <ref type="bibr" target="#b6">(Cobbe et al., 2021)</ref> is a small dataset of high-quality grade school math word problems often used to assess LLMs.</p><p>• SuperGLUE <ref type="bibr" target="#b44">(Wang et al., 2019)</ref> is a benchmark consisting of eight different language understanding tasks. Training set sizes range from 250 to 101K examples which we mix proportionally, following the super_glue_v102_proportional<ref type="foot" target="#foot_8">foot_8</ref> recipe in T5 <ref type="bibr" target="#b32">(Raffel et al., 2020)</ref>. Like prior work we report average scores across all tasks, averaging scores of tasks with multiple scores first.</p><p>Table 8 lists the training data set sizes. We decode with beam search (beam size of 4) for MT, and with greedy search for the other benchmarks.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>H Limitations</head><p>DST in its current form improves storage and regularization efficiency, but it does not improve the training efficiency or memory footprint. How to reduce the memory requirements in LLM adaptation is still an active area of research <ref type="bibr">(Dettmers et al., 2021;</ref><ref type="bibr" target="#b24">Li et al., 2023;</ref><ref type="bibr">Zhao et al., 2024)</ref>.</p><p>DST is a new approach for PET. Similar to existing PET methods such as prompt tuning and LoRA, our approach may be potentially used in a setting which can propagate or amplify existing biases from the dataset.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :Figure 2 :Figure 3 :</head><label>123</label><figDesc>Figure 1: Validation set performance of the Gecko and Otter models as a function of the fraction of free parameters relative to full fine-tuning.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 4 :</head><label>4</label><figDesc>Figure4: BLEURT scores and the fraction of free parameters per network module on the MT development set (Gecko model, ϵ = 10 -6 ). Mean and standard deviation (error bars) across four training runs are shown.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: Training steps per second on TPU v4 chips with a batch size of 32. We use a 2x2x4 topology for the Gecko model and 4x4x4 for Otter and Bison.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 6 :</head><label>6</label><figDesc>Figure6: Validation set performance of the Gecko and Otter models as a function of the fraction of free parameters relative to full fine-tuning.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 8 :</head><label>8</label><figDesc>Figure8: Subset overlap averaged over four training runs (Gecko model, ϵ = 10 -6 , 3K training steps).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 9 :</head><label>9</label><figDesc>Figure 9: MT performance (BLEURT) as a function of the learning rate and the number of free parameters (ϵ).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 8 :</head><label>8</label><figDesc>Number of examples in the training corpora.</figDesc><table><row><cell>Dataset</cell><cell>Size</cell></row><row><cell>WMT German-English</cell><cell>31.5K</cell></row><row><cell>Trivia-QA</cell><cell>87.6K</cell></row><row><cell>GSM8K</cell><cell>7.5K</cell></row><row><cell>SuperGLUE BoolQ</cell><cell>9.4K</cell></row><row><cell>CB</cell><cell>250</cell></row><row><cell>COPA</cell><cell>400</cell></row><row><cell cols="2">MultiRC 5.1K</cell></row><row><cell cols="2">ReCoRD 101K</cell></row><row><cell>RTE</cell><cell>2.5K</cell></row><row><cell>WiC</cell><cell>6K</cell></row><row><cell>WSC</cell><cell>554</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" xml:id="foot_0"><p>38th Conference on Neural Information Processing Systems (NeurIPS 2024).</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_1"><p>In practice, we use an iterative approximation to the quantile() function in line 5 which makes the computational overhead negligible. See Appendix C for more details.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_2"><p>https://github.com/google-research/text-to-text-transfer-transformer/blob/main/ released_checkpoints.md</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_3"><p>Appendix D lists the absolute scores of all systems.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_4"><p>https://jax.readthedocs.io/en/latest/jax.experimental.sparse.html</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="6" xml:id="foot_5"><p>https://github.com/google/paxml</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="7" xml:id="foot_6"><p>BLEURT-20 checkpoint</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="8" xml:id="foot_7"><p>https://github.com/google/seqio#triviaqa-closed-book-open-domain-version</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="9" xml:id="foot_8"><p>https://github.com/google-research/text-to-text-transfer-transformer/blob/main/ t5/data/mixtures.py</p></note>
+		</body>
+		<back>
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Absolute Relative</head><p>Inverse-relative dabs(θ1, θ2, θ (0) ) = |θ1 -θ2| drel(θ1, θ2, θ (0</p><formula xml:id="formula_11">) ) = θ 1 -θ 2 θ (0) dinv-rel(θ1, θ2, θ (0) ) = |θ (0) (θ1 -θ2)|</formula><p>Table 1: Parameter-wise distance functions used in this work to measure the difference between two models (θ 1 and θ 2 ) relative to the seed model (θ (0) ).</p><p>ϵ = 10 -6 ϵ = 10 -4 No siloing Random 71.45% 73.92% Absolute -dabs(•) 71.20% 73.25% Relative -drel(•) 72.45% 74.04% Inverse-relative -dinv-rel(•) 73.47% 74.06% Per-module siloing Relative -drel(•) 72.11% 74.08% Inverse-relative -dinv-rel(•) 73.30% 73.78% Per-module-and-layer siloing Relative -drel(•) 72.68% 74.18% Inverse-relative -dinv-rel(•) 73.83% 74.00%</p><p>Table 2: MT development set performance of the Gecko model in terms of BLEURT for different siloing and scoring strategies.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Distance functions and siloing</head><p>We used the inverse-relative distance function and per-module-and-layer siloing in the main paper. We experimented with the following alternative siloing strategies:</p><p>• No siloing: The subset can be distributed freely across the full model.</p><p>• Per-module siloing: Each module in the network (attention, feed-forward, embeddings, etc.) receives the same fraction of free parameters, but the set can spread out across layers.</p><p>Furthermore, we explored different variants of the inverse-relative distance function (Table <ref type="table">1</ref>).</p><p>Table <ref type="table">2</ref> compares DST performance using the various distance functions and siloing strategies. We confirm the findings of <ref type="bibr" target="#b40">Su et al. (2023)</ref> and <ref type="bibr" target="#b45">Xu and Zhang (2024)</ref> that even random parameter selection 5 works well for sufficiently large subsets (ϵ = 10 -4 ). However, with ϵ = 10 -6 (i.e. only 0.0001% of model parameters are free), the relative d rel (•) distance and inverse-relative d inv-rel (•) distance functions substantially outperform the random baseline. Per-module-and-layer siloing yields further gains. The BLEURT score differences between the methods are smaller for larger subsets (ϵ = 10 -4 ).</p><p>Training stability <ref type="bibr" target="#b4">Chen et al. (2022)</ref> demonstrated that training with existing PET methods like LoRA and prompt tuning is often unstable. The top panel in Fig. <ref type="figure">4</ref> shows that the variance between training runs in DST depends on both distance function and siloing. Siloing and distance normalization (Relative and Inverse-relative) increase the average BLEURT and also reduce the variance compared to the absolute distance function (purple bar). The distribution of the free parameters across the network modules is most stable with the Relative distance function (green bar in the bottom panel in Fig. <ref type="figure">4</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Siloing alternatives</head><p>Siloing leads to the subset of free parameters being more evenly distributed across the full model, and thereby reduces the variability between training runs. We investigated two alternatives to siloing that aim to make d(•) more comparable across different modules:</p><p>• Size normalization: Divide d(•) by the number of parameters in the module/layer.</p><p>• Mean normalization: Divide d(•) by the mean of the absolute seed values in the module/layer. 5 The random baseline randomly selects the free parameters once at the start of fine-tuning.</p><p>Base 0-shot Full fine-tuning Prompt-tuning LoRA This work (DST) (length=10) (rank=1) ϵ = 10 -7 ϵ = 10 -6 ϵ = 10 -4 BLEU Gecko 47.0% 47.0% 43.8% 47.7% 46.8% 47.7% 47.2% Otter 46.5% 47.3% 49.9% 46.9% 49.3% 49.5% 49.1% Bison 47.9% 48.8% 48.4% 48.8% 49.5% 49.0% 48.4% Avg. 47.1% 47.7% 47.4% 47.8% 48.5% 48.7% 48.2% BLEURT Gecko 71.39% 73.41% 73.01% 73.35% 72.23% 73.08% 73.18% Otter 69.96% 73.56% 73.92% 73.53% 73.48% 73.73% 74.15% Bison 72.70% 74.11% 74.18% 74.17% 73.90% 74.13% 74.21% Avg. 71.35% 73.69% 73.70% 73.68% 73.20% 73.65% 73.84%   Fig. <ref type="figure" target="#fig_6">7</ref> shows that the subset tends to converge slower without siloing and with a small ϵ. The overlap between the earliest and the latest checkpoint (bottom right corner in each diagram) is below 60% which indicates the importance of churn.</p><p>We tested DST with PaLM 2 and T5 models of different sizes, but we did not use other LLMs due to license restrictions and computational costs. Furthermore, we leave it to future work to explore the combination of multiple PET techniques.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 7 :</head><label>7</label><figDesc>Subset overlaps between different training steps of the same training run for the Gecko model on MT.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 6 :</head><label>6</label><figDesc>BLEU and BLEURT scores of PET techniques on the WMT22 German-English test set.</figDesc><table><row><cell>ϵ</cell><cell>Siloing</cell><cell cols="2">No churn With churn</cell></row><row><cell></cell><cell>None</cell><cell>71.38%</cell><cell>73.47%</cell></row><row><cell cols="2">10 -6 Module</cell><cell>71.45%</cell><cell>73.30%</cell></row><row><cell></cell><cell>Module+layer</cell><cell>72.55%</cell><cell>73.83%</cell></row><row><cell></cell><cell>None</cell><cell>74.05%</cell><cell>74.06%</cell></row><row><cell cols="2">10 -4 Module</cell><cell>73.50%</cell><cell>73.78%</cell></row><row><cell></cell><cell>Module+layer</cell><cell>73.69%</cell><cell>74.00%</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 7 :</head><label>7</label><figDesc>MT performance (BLEURT) of the Gecko model with and without subset churn.</figDesc><table><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>ϵ = 10 -4</cell><cell></cell><cell></cell><cell>ϵ = 10 -6</cell></row><row><cell></cell><cell></cell><cell>3750</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell>3750</cell></row><row><cell></cell><cell></cell><cell></cell><cell cols="3">40% 50% 60% 70% 80% 90%100%</cell><cell></cell><cell>40% 50% 60% 70% 80% 90%100%</cell></row><row><cell>No siloing</cell><cell>Training steps</cell><cell>750 1500 2250 3000</cell><cell></cell><cell>Subset overlap</cell><cell></cell><cell>Training steps</cell><cell>750 1500 2250 3000</cell><cell>Subset overlap</cell></row><row><cell></cell><cell></cell><cell></cell><cell>750</cell><cell>1500 2250</cell><cell>3000 3750</cell><cell></cell><cell>750</cell><cell>1500 2250</cell><cell>3000 3750</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>Training steps</cell><cell></cell><cell></cell><cell>Training steps</cell></row><row><cell></cell><cell></cell><cell>3750</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell>3750</cell></row><row><cell>Per-module-and-layer siloing</cell><cell>Training steps</cell><cell>750 1500 2250 3000</cell><cell cols="3">750 40% 50% 60% 70% 80% 90%100% 1500 2250 3000 3750 Subset overlap</cell><cell>Training steps</cell><cell>750 1500 2250 3000</cell><cell>750 40% 50% 60% 70% 80% 90%100% 1500 2250 3000 3750 Subset overlap</cell></row><row><cell></cell><cell></cell><cell></cell><cell></cell><cell>Training steps</cell><cell></cell><cell></cell><cell>Training steps</cell></row></table></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Rohan</forename><surname>Anil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><forename type="middle">M</forename><surname>Dai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Orhan</forename><surname>Firat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Melvin</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dmitry</forename><surname>Lepikhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexandre</forename><surname>Passos</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siamak</forename><surname>Shakeri</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emanuel</forename><surname>Taropa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paige</forename><surname>Bailey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhifeng</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2305.10403</idno>
+		<title level="m">Palm 2 technical report</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Composable sparse finetuning for cross-lingual transfer</title>
+		<author>
+			<persName><forename type="first">Alan</forename><surname>Ansell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Edoardo</forename><surname>Ponti</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anna</forename><surname>Korhonen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ivan</forename><surname>Vulić</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2022.acl-long.125</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 60th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Dublin, Ireland</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="1778" to="1796" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">BitFit: Simple parameter-efficient fine-tuning for transformer-based masked language-models</title>
+		<author>
+			<persName><forename type="first">Elad</forename><surname>Ben-Zaken</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoav</forename><surname>Goldberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shauli</forename><surname>Ravfogel</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2022.acl-short.1</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 60th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Dublin, Ireland</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="page" from="1" to="9" />
+		</imprint>
+	</monogr>
+	<note>Short Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">James</forename><surname>Bradbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roy</forename><surname>Frostig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Hawkins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><forename type="middle">James</forename><surname>Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chris</forename><surname>Leary</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dougal</forename><surname>Maclaurin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Necula</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Paszke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jake</forename><surname>Vanderplas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Skye</forename><surname>Wanderman-Milne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiao</forename><surname>Zhang</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note>JAX: composable transformations of Python+NumPy programs</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Revisiting parameterefficient tuning: Are we really there yet?</title>
+		<author>
+			<persName><forename type="first">Guanzheng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fangyu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zaiqiao</forename><surname>Meng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shangsong</forename><surname>Liang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2022.emnlp-main.168</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2022 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Abu Dhabi</addrLine></address></meeting>
+		<imprint>
+			<publisher>United Arab Emirates. Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="2612" to="2626" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<monogr>
+		<author>
+			<persName><forename type="first">Aakanksha</forename><surname>Chowdhery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sharan</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Devlin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maarten</forename><surname>Bosma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Mishra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Paul</forename><surname>Barham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyung</forename><forename type="middle">Won</forename><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Sutton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Gehrmann</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2204.02311</idno>
+		<title level="m">Palm: Scaling language modeling with pathways</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<author>
+			<persName><forename type="first">Karl</forename><surname>Cobbe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vineet</forename><surname>Kosaraju</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Bavarian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heewoo</forename><surname>Jun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Plappert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jerry</forename><surname>Tworek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Hilton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Reiichiro</forename><surname>Nakano</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2110.14168</idno>
+		<title level="m">Training verifiers to solve math word problems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Dettmers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sam</forename><surname>Shleifer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2110.02861</idno>
+		<title level="m">2021. 8-bit optimizers via blockwise quantization</title>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<monogr>
+		<title level="m" type="main">Delta tuning: A comprehensive study of parameter efficient methods for pre-trained language models</title>
+		<author>
+			<persName><forename type="first">Ning</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yujia</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guang</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fuchao</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zonghan</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yusheng</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengding</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yulin</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chi-Min</forename><surname>Chan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weize</forename><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2203.06904</idno>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Model-agnostic meta-learning for fast adaptation of deep networks</title>
+		<author>
+			<persName><forename type="first">Chelsea</forename><surname>Finn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pieter</forename><surname>Abbeel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sergey</forename><surname>Levine</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 34th International Conference on Machine Learning</title>
+		<meeting>the 34th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">70</biblScope>
+			<biblScope unit="page" from="1126" to="1135" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">The lottery ticket hypothesis: Finding sparse, trainable neural networks</title>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Frankle</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Carbin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">Efficient training of BERT by progressively stacking</title>
+		<author>
+			<persName><forename type="first">Linyuan</forename><surname>Gong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Di</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liwei</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tieyan</forename><surname>Liu</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 36th International Conference on Machine Learning</title>
+		<meeting>the 36th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">97</biblScope>
+			<biblScope unit="page" from="2337" to="2346" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<analytic>
+		<title level="a" type="main">Parameter-efficient transfer learning with diff pruning</title>
+		<author>
+			<persName><forename type="first">Demi</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Rush</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yoon</forename><surname>Kim</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2021.acl-long.378</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</title>
+		<meeting>the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="4884" to="4896" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">Lan-bridge MT&apos;s participation in the WMT 2022 general translation shared task</title>
+		<author>
+			<persName><forename type="first">Bing</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yangjian</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gang</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiulin</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Seventh Conference on Machine Translation (WMT)</title>
+		<meeting>the Seventh Conference on Machine Translation (WMT)<address><addrLine>Abu Dhabi</addrLine></address></meeting>
+		<imprint>
+			<publisher>United Arab Emirates (Hybrid). Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="268" to="274" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">Learning both weights and connections for efficient neural network</title>
+		<author>
+			<persName><forename type="first">Song</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Pool</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Tran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><surname>Dally</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2015">2015</date>
+			<biblScope unit="volume">28</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">On the effectiveness of adapter-based tuning for pretrained language model adaptation</title>
+		<author>
+			<persName><forename type="first">Ruidan</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Linlin</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hai</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingyu</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bosheng</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liying</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiawei</forename><surname>Low</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lidong</forename><surname>Bing</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luo</forename><surname>Si</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2021.acl-long.172</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</title>
+		<meeting>the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="2208" to="2222" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Parameter-efficient transfer learning for NLP</title>
+		<author>
+			<persName><forename type="first">Neil</forename><surname>Houlsby</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrei</forename><surname>Giurgiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stanislaw</forename><surname>Jastrzebski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bruna</forename><surname>Morrone</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Quentin</forename><surname>De Laroussilhe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Gesmundo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mona</forename><surname>Attariyan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sylvain</forename><surname>Gelly</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 36th International Conference on Machine Learning</title>
+		<meeting>the 36th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">97</biblScope>
+			<biblScope unit="page" from="2790" to="2799" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Edward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">TriviaQA: A large scale distantly supervised challenge dataset for reading comprehension</title>
+		<author>
+			<persName><forename type="first">Mandar</forename><surname>Joshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eunsol</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Weld</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/P17-1147</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 55th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 55th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Vancouver, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="1601" to="1611" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Overcoming catastrophic forgetting in neural networks</title>
+		<author>
+			<persName><forename type="first">James</forename><surname>Kirkpatrick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Razvan</forename><surname>Pascanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neil</forename><surname>Rabinowitz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joel</forename><surname>Veness</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guillaume</forename><surname>Desjardins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrei</forename><forename type="middle">A</forename><surname>Rusu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kieran</forename><surname>Milan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Quan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tiago</forename><surname>Ramalho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Agnieszka</forename><surname>Grabska-Barwinska</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the national academy of sciences</title>
+		<meeting>the national academy of sciences</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">114</biblScope>
+			<biblScope unit="page" from="3521" to="3526" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">Findings of the 2022 conference on machine translation (WMT22)</title>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Kocmi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rachel</forename><surname>Bawden</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ondřej</forename><surname>Bojar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anton</forename><surname>Dvorkovich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christian</forename><surname>Federmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Fishel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thamme</forename><surname>Gowda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yvette</forename><surname>Graham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Roman</forename><surname>Grundkiewicz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Barry</forename><surname>Haddow</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rebecca</forename><surname>Knowles</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Philipp</forename><surname>Koehn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christof</forename><surname>Monz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Makoto</forename><surname>Morishita</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Masaaki</forename><surname>Nagata</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Toshiaki</forename><surname>Nakazawa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michal</forename><surname>Novák</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Martin</forename><surname>Popel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maja</forename><surname>Popović</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Seventh Conference on Machine Translation (WMT)</title>
+		<meeting>the Seventh Conference on Machine Translation (WMT)<address><addrLine>Abu Dhabi</addrLine></address></meeting>
+		<imprint>
+			<publisher>United Arab Emirates (Hybrid). Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="1" to="45" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">Nola: Compressing lora using linear combination of random basis</title>
+		<author>
+			<persName><forename type="first">Abbasi</forename><surname>Soroush</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Koohpayegani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Parsa</forename><surname>Navaneet</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Soheil</forename><surname>Nooralinejad</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hamed</forename><surname>Kolouri</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Pirsiavash</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">The Twelfth International Conference on Learning Representations (ICLR)</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Mixout: Effective regularization to finetune large-scale pretrained language models</title>
+		<author>
+			<persName><forename type="first">Cheolhyoung</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyunghyun</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wanmo</forename><surname>Kang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">8th International Conference on Learning Representations</title>
+		<meeting><address><addrLine>Addis Ababa, Ethiopia</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2020-04-26">2020. April 26-30, 2020</date>
+			<biblScope unit="volume">2020</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">The power of scale for parameter-efficient prompt tuning</title>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Lester</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rami</forename><surname>Al-Rfou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><surname>Constant</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2021.emnlp-main.243</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2021 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Dominican Republic. Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="3045" to="3059" />
+		</imprint>
+		<respStmt>
+			<orgName>Online and Punta Cana</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Memory efficient optimizers with 4-bit states</title>
+		<author>
+			<persName><forename type="first">Bingrui</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianfei</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="15136" to="15171" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">Few-shot parameter-efficient fine-tuning is better and cheaper than in-context learning</title>
+		<author>
+			<persName><forename type="first">Haokun</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Derek</forename><surname>Tam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammed</forename><surname>Muqeeth</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jay</forename><surname>Mohta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tenghao</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohit</forename><surname>Bansal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Colin</forename><forename type="middle">A</forename><surname>Raffel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="1950" to="1965" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Piggyback: Adapting a single network to multiple tasks by learning to mask weights</title>
+		<author>
+			<persName><forename type="first">Arun</forename><surname>Mallya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dillon</forename><surname>Davis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Svetlana</forename><surname>Lazebnik</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the European conference on computer vision (ECCV)</title>
+		<meeting>the European conference on computer vision (ECCV)</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="67" to="82" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<author>
+			<persName><surname>Openai</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2303.08774</idno>
+		<title level="m">GPT-4 technical report</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">On the role of attention in prompt-tuning</title>
+		<author>
+			<persName><forename type="first">Samet</forename><surname>Oymak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ankit</forename><surname>Singh Rawat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mahdi</forename><surname>Soltanolkotabi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christos</forename><surname>Thrampoulidis</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th International Conference on Machine Learning</title>
+		<meeting>the 40th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">202</biblScope>
+			<biblScope unit="page" from="26724" to="26768" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Task-specific skill localization in fine-tuned language models</title>
+		<author>
+			<persName><forename type="first">Abhishek</forename><surname>Panigrahi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikunj</forename><surname>Saunshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haoyu</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sanjeev</forename><surname>Arora</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 40th International Conference on Machine Learning</title>
+		<meeting>the 40th International Conference on Machine Learning</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">202</biblScope>
+			<biblScope unit="page" from="27011" to="27033" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">AdapterFusion: Non-destructive task composition for transfer learning</title>
+		<author>
+			<persName><forename type="first">Jonas</forename><surname>Pfeiffer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aishwarya</forename><surname>Kamath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andreas</forename><surname>Rücklé</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyunghyun</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iryna</forename><surname>Gurevych</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2021.eacl-main.39</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 16th Conference of the European Chapter</title>
+		<meeting>the 16th Conference of the European Chapter</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="487" to="503" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">A call for clarity in reporting BLEU scores</title>
+		<author>
+			<persName><forename type="first">Matt</forename><surname>Post</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Third Conference on Machine Translation: Research Papers</title>
+		<meeting>the Third Conference on Machine Translation: Research Papers<address><addrLine>Belgium, Brussels</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="186" to="191" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">Exploring the limits of transfer learning with a unified text-to-text transformer</title>
+		<author>
+			<persName><forename type="first">Colin</forename><surname>Raffel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Katherine</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sharan</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Matena</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanqi</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">J</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">J. Mach. Learn. Res</title>
+		<imprint>
+			<biblScope unit="volume">21</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">Learning multiple visual domains with residual adapters</title>
+		<author>
+			<persName><forename type="first">Hakan</forename><surname>Sylvestre-Alvise Rebuffi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrea</forename><surname>Bilen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Vedaldi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="volume">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<monogr>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyung</forename><forename type="middle">Won</forename><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anselm</forename><surname>Levskaya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Mishra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Bradbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Andor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sharan</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Lester</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Colin</forename><surname>Gaffney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Afroz</forename><surname>Mohiuddin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Curtis</forename><surname>Hawthorne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aitor</forename><surname>Lewkowycz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Salcianu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Marc Van Zee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Austin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Livio Baldini</forename><surname>Goodman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haitang</forename><surname>Soares</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sasha</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aakanksha</forename><surname>Tsvyashchenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jasmijn</forename><surname>Chowdhery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jannis</forename><surname>Bastings</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xavier</forename><surname>Bulian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianmo</forename><surname>Garcia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Ni</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Chen</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2203.17189</idno>
+		<title level="m">Scaling up models and data with t5x and seqio</title>
+		<editor>
+			<persName><forename type="first">Colin</forename><surname>Raffel</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Marvin</forename><surname>Ritter</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Maarten</forename><surname>Bosma</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Alexandre</forename><surname>Passos</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Jeremy</forename><surname>Maitin-Shepard</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Noah</forename><surname>Fiedel</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Mark</forename><surname>Omernick</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Brennan</forename><surname>Saeta</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Ryan</forename><surname>Sepassi</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Alexander</forename><surname>Spiridonov</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Joshua</forename><surname>Newlan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Andrea</forename><surname>Gesmundo</surname></persName>
+		</editor>
+		<meeting><address><addrLine>Kathleen Kenealy, Jonathan H. Clark, Stephan Lee, Dan Garrette, James Lee-Thorp</addrLine></address></meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Scaling up models and data with t5x and seqio</title>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hyung</forename><forename type="middle">Won</forename><surname>Chung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Gaurav</forename><surname>Mishra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anselm</forename><surname>Levskaya</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Bradbury</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Andor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sharan</forename><surname>Narang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Lester</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Colin</forename><surname>Gaffney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Afroz</forename><surname>Mohiuddin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Curtis</forename><surname>Hawthorne</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aitor</forename><surname>Lewkowycz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Salcianu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Marc Van Zee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Austin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Livio Baldini</forename><surname>Goodman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haitang</forename><surname>Soares</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sasha</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aakanksha</forename><surname>Tsvyashchenko</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jasmijn</forename><surname>Chowdhery</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jannis</forename><surname>Bastings</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xavier</forename><surname>Bulian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianmo</forename><surname>Garcia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Ni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kathleen</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kehang</forename><surname>Kenealy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michelle</forename><surname>Han</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Casbon</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<editor>
+			<persName><forename type="first">Colin</forename><surname>Raffel</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Marvin</forename><surname>Ritter</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Maarten</forename><surname>Bosma</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Alexandre</forename><surname>Passos</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Jeremy</forename><surname>Maitin-Shepard</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Noah</forename><surname>Fiedel</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Mark</forename><surname>Omernick</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Brennan</forename><surname>Saeta</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Ryan</forename><surname>Sepassi</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Alexander</forename><surname>Spiridonov</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Joshua</forename><surname>Newlan</surname></persName>
+		</editor>
+		<editor>
+			<persName><forename type="first">Andrea</forename><surname>Gesmundo</surname></persName>
+		</editor>
+		<imprint>
+			<biblScope unit="volume">24</biblScope>
+			<biblScope unit="issue">377</biblScope>
+			<biblScope unit="page" from="1" to="8" />
+			<date type="published" when="2023">2023</date>
+			<pubPlace>Jonathan H. Clark, Stephan Lee, Dan Garrette, James Lee-Thorp</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">How much knowledge can you pack into the parameters of a language model?</title>
+		<author>
+			<persName><forename type="first">Adam</forename><surname>Roberts</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Colin</forename><surname>Raffel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.emnlp-main.437</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</title>
+		<meeting>the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="5418" to="5426" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Movement pruning: Adaptive sparsity by finetuning</title>
+		<author>
+			<persName><forename type="first">Victor</forename><surname>Sanh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Thomas</forename><surname>Wolf</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><surname>Rush</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<publisher>Curran Associates, Inc</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="20378" to="20389" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">BLEURT: Learning robust metrics for text generation</title>
+		<author>
+			<persName><forename type="first">Thibault</forename><surname>Sellam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dipanjan</forename><surname>Das</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ankur</forename><surname>Parikh</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2020.acl-main.704</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 58th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Online. Association for Computational Linguistics</publisher>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="7881" to="7892" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Adafactor: Adaptive learning rates with sublinear memory cost</title>
+		<author>
+			<persName><forename type="first">Noam</forename><surname>Shazeer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mitchell</forename><surname>Stern</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Machine Learning</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+			<biblScope unit="page" from="4596" to="4604" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Exploring the impact of model scaling on parameter-efficient tuning</title>
+		<author>
+			<persName><forename type="first">Yusheng</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chi-Min</forename><surname>Chan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiali</forename><surname>Cheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yujia</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yankai</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengding</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zonghan</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ning</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xingzhi</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guotong</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maosong</forename><surname>Sun</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2023.emnlp-main.931</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2023 Conference on Empirical Methods in Natural Language Processing<address><addrLine>Singapore</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="15062" to="15078" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<analytic>
+		<title level="a" type="main">Training neural networks with fixed sparse masks</title>
+		<author>
+			<persName><forename type="first">Yi-Lin</forename><surname>Sung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Varun</forename><surname>Nair</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Colin</forename><forename type="middle">A</forename><surname>Raffel</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">34</biblScope>
+			<biblScope unit="page" from="24193" to="24205" />
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Prompting PaLM for translation: Assessing strategies and performance</title>
+		<author>
+			<persName><forename type="first">David</forename><surname>Vilar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Markus</forename><surname>Freitag</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Colin</forename><surname>Cherry</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaming</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Viresh</forename><surname>Ratnakar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Foster</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2023.acl-long.859</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 61st Annual Meeting of the Association for Computational Linguistics<address><addrLine>Toronto, Canada</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="15406" to="15427" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">SPoT: Better frozen model adaptation through soft prompt transfer</title>
+		<author>
+			<persName><forename type="first">Tu</forename><surname>Vu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Lester</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><surname>Constant</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rami</forename><surname>Al-Rfou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">'</forename></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Cer</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2022.acl-long.346</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 60th Annual Meeting of the Association for Computational Linguistics<address><addrLine>Dublin, Ireland</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="5039" to="5059" />
+		</imprint>
+	</monogr>
+	<note>Long Papers)</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">Superglue: A stickier benchmark for general-purpose language understanding systems</title>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yada</forename><surname>Pruksachatkun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nikita</forename><surname>Nangia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanpreet</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Michael</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Felix</forename><surname>Hill</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Omer</forename><surname>Levy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Bowman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page">32</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<monogr>
+		<title level="m" type="main">Random masking finds winning tickets for parameter efficient fine-tuning</title>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingzhao</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2405.02596</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Raise a child in large language model: Towards effective and generalizable fine-tuning</title>
+		<author>
+			<persName><forename type="first">Runxin</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fuli</forename><surname>Luo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuanqi</forename><surname>Tan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baobao</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Songfang</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Huang</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2021.emnlp-main.749</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2021 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<publisher>Dominican Republic. Association for Computational Linguistics</publisher>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="9514" to="9528" />
+		</imprint>
+		<respStmt>
+			<orgName>Online and Punta Cana</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Vega-MT: The JD explore academy machine translation system for WMT22</title>
+		<author>
+			<persName><forename type="first">Changtong</forename><surname>Zan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Keqin</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baopu</forename><surname>Qiu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Boan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shwai</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingyu</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zheng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuang</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weifeng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yibing</forename><surname>Zhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dacheng</forename><surname>Tao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the Seventh Conference on Machine Translation (WMT)</title>
+		<meeting>the Seventh Conference on Machine Translation (WMT)<address><addrLine>Abu Dhabi</addrLine></address></meeting>
+		<imprint>
+			<publisher>United Arab Emirates (Hybrid). Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="411" to="422" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">2022a. Fine-tuning pretrained language models effectively by optimizing subnetworks adaptively</title>
+		<author>
+			<persName><forename type="first">Haojie</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ge</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jia</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhongjin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuqi</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhi</forename><surname>Jin</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">35</biblScope>
+			<biblScope unit="page" from="21442" to="21454" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<analytic>
+		<title level="a" type="main">MoEfication: Transformer feed-forward layers are mixtures of experts</title>
+		<author>
+			<persName><forename type="first">Zhengyan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yankai</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maosong</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Zhou</surname></persName>
+		</author>
+		<idno type="DOI">10.18653/v1/2022.findings-acl.71</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2022</title>
+		<meeting><address><addrLine>Dublin, Ireland</addrLine></address></meeting>
+		<imprint>
+			<publisher>Association for Computational Linguistics</publisher>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page" from="877" to="890" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

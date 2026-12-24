@@ -1,0 +1,1457 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">SIRF: A Spec-Internalized Risk Foundation Model for Industrial Content Risk Control</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2026-10-30">30 Oct 2026</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Suwan</forename><surname>Wu</surname></persName>
+							<email>wusuwan@xiaohongshu.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">Tianjin University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Yumeng</forename><surname>Lin</surname></persName>
+							<email>linyumeng@xiaohongshu.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">Tianjin University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Pengcheng</forename><surname>Yuan</surname></persName>
+							<email>yuanpengcheng@xiaohongshu.com</email>
+							<affiliation key="aff0">
+								<orgName type="institution">Tianjin University</orgName>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Xiaolong</forename><surname>Jiang</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="institution">Tianjin University</orgName>
+							</affiliation>
+						</author>
+						<title level="a" type="main">SIRF: A Spec-Internalized Risk Foundation Model for Industrial Content Risk Control</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2026-10-30">30 Oct 2026</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">910813BB5A76F60CAAC45707D7684D1B</idno>
+					<idno type="arXiv">arXiv:2609.11752v2[cs.AI]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-24T16:55+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>For industrial content risk control, the real deployment constraint is not average accuracy but how much risk can be auto-handled under high precision and second-level latency. We present SIRF (Spec-Internalized Risk Foundation Model), which internalizes a platform's complex policies, synthesized without additional human annotation via EntiGraph, MAGA rewriting and account-level chain-ofthought (CoT), into the weights via continued pretraining (CPT), so rules are applied at high precision under an ultra-low-latency, verdict-only deployment. A controlled samesource comparison (Qwen3-8B-SFT vs. SIRF-8B-SFT, identical policy injection and verdictonly output form, differing only in policygrounded CPT) attributes the gain to internalization: SIRF-8B-SFT reaches 71.3 Black Recall@P95, +15.1pp over the baseline, using only ∼70M CPT tokens without harming general ability, and among included, logprobavailable models under this interface it matches or exceeds far larger systems. SIRF is deployed as a tree-model adjudication layer (20% more mis-penalized samples recovered) and transfers to a freezing scenario at low cost (∼70% relative mis-penalization reduction).</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>Why is "accuracy" not enough for risk control? Content risk control is a high-stakes decision setting: a false positive wrongly penalizes an innocent user and directly reduces that user's experience and activity, while a false negative leaves a safety hazard, and both are irreversible. The objective is therefore not to "make fewer mistakes" on average but to minimize disturbance to good users while protecting the ecosystem (a motivation we validate with the online A/B result in §5.2) -that is, how much risk can be auto-handled under high precision. Yet account-level risk identification is hard: the specifications are complex (around a hundred policies), the features are heterogeneous and multisource (profile, recent posts, comment interactions, devices, reports), and a verdict must be returned within seconds from a full account view. Business strategies also change frequently, so operators need to retune the threshold rather than retrain, which requires a monotone confidence score. Under the joint constraints of high precision, second-level latency, verdict-only output and a tunable threshold, applying complex rules at high precision becomes the deployment bottleneck.</p><p>Why do existing routes not fit? Injecting the policy at inference (long-context or retrievalaugmented generation, RAG) incurs context and retrieval overhead that conflicts with the secondlevel, single-forward constraint. Dropping the policy and learning a pure classifier would require well-covered samples for every policy and every trigger-exemption branch, a labeling scale that is hard to meet for long-tail policies. In both, rule knowledge either lives only transiently in the context or is never systematically injected, leaving the rules outside the model's intrinsic capability.</p><p>SIRF (Spec-Internalized Risk Foundation Model) answers this by internalizing the policy specifications (synthesized without additional human annotation via EntiGraph + MAGA + CoT) into the weights via policy-grounded CPT, followed by domain supervised fine-tuning (SFT). The model then applies rules at high precision under an ultra-low-latency, verdict-only deployment (Figure <ref type="figure">1</ref>). It is not merely a classifier but a transferable risk foundation model: the same base, with light SFT, serves different risk domains.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Contributions.</head><p>1. SIRF, a paradigm that internalizes risk-control Figure <ref type="figure">1</ref>: Black (risky) Recall@P95 vs. model size, among included, logprob-available models under this deployment interface. SIRF-8B sits above all compared open-weight (4B-400B) and closed-source models at the high-precision operating point. Excluded models: Claude, Doubao and GLM, whose APIs return no token logprobs, so no confidence ranking and hence no Recall@P can be computed; this is an interface limitation, not a capability judgment. Our core attribution to spec internalization does not rely on these cross-model comparisons but on the controlled 8B same-source study in Table <ref type="table">1</ref>.</p><p>policies into the weights with 70M synthesized tokens and no per-query retrieval.</p><p>2. A controlled attribution: a same-source comparison differing only in CPT, plus a percomponent corpus ablation ( §4.3) isolating the gain to policy content rather than indomain tokens.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.">Transferability: light SFT moves the base to a new risk domain (∼70% relative mispenalization reduction).</head><p>4. Deployment evidence at second-level latency (13% prompt cut; +20% release), with general knowledge preserved and costs reported honestly.</p><p>2 Related Work</p><p>Synthetic CPT and spec internalization. Domain-adaptive pretraining (DAPT, Gururangan et al., 2020) continues training on domain corpora; EntiGraph (Yang et al., 2025b) synthesizes entity-relation text for synthetic CPT to internalize domain facts. Closest to us is the concurrent Model Spec Midtraining (MSM, Li et al., 2026), which midtrains on synthetic documents about a model spec to reduce misalignment. SIRF shares this internalize-then-demonstrate paradigm but differs in goal: MSM targets general alignment, whereas SIRF instantiates spec internalization for industrial risk-control policies under strict deployment constraints, with a controlled attribution study, online deployment and cross-domain transfer.</p><p>LLM data synthesis. Self-Instruct <ref type="bibr" target="#b24">(Wang et al., 2023)</ref> self-distills instruction data; MAGA <ref type="bibr" target="#b10">(Hao et al., 2025)</ref> expands corpora via multi-genre, multiaudience rewriting. SIRF specializes these for policy internalization, with label-leakage control.</p><p>Content moderation (guard models). Guard models from Llama Guard <ref type="bibr" target="#b13">(Inan et al., 2023)</ref> and ShieldGemma <ref type="bibr" target="#b33">(Zeng et al., 2024)</ref> to schemaconditioned classification <ref type="bibr" target="#b31">(Zaratiana et al., 2026)</ref>, together with Constitutional AI <ref type="bibr" target="#b0">(Bai et al., 2022)</ref> and RAG <ref type="bibr" target="#b16">(Lewis et al., 2020)</ref>, all supply the policy online (via prompt, schema or retrieval) and focus on classification quality. SIRF instead internalizes it into the weights (no retrieval, verdictonly), targets the real operating point, and gives deployment evidence for an adjudication layer and cross-domain transfer.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Midtraining, data mixing, and schedule.</head><p>Work on what to train on after pretraining and before alignment -domain reweighting <ref type="bibr" target="#b26">(Xie et al., 2023)</ref>, late-training domain upsampling <ref type="bibr" target="#b1">(Blakeney et al., 2024)</ref> and midtraining recipes in open models (Team OLMo et al., 2024) -finds late-stage gains sensitive to mixture and schedule rather than token volume alone. SIRF instantiates this regime for a deployed risk-control spec at a small budget; §4.3 is the corresponding mixture-sensitivity check.</p><p>Selective classification. Abstaining below a confidence threshold is the classical error-reject tradeoff <ref type="bibr" target="#b2">(Chow, 1970)</ref>, formalized as selective classification with a coverage/risk curve <ref type="bibr" target="#b6">(El-Yaniv and Wiener, 2010)</ref> and extended to deep networks <ref type="bibr" target="#b7">(Geifman and El-Yaniv, 2017)</ref>. Recall@P reads this trade-off in the direction operators care about: fix precision on the risky class, then ask how much of it can be auto-handled.</p><p>LLM confidence, calibration, and CoT faithfulness. LLMs' verbalized confidence is often overconfident and poorly calibrated <ref type="bibr" target="#b27">(Xiong et al., 2024;</ref><ref type="bibr" target="#b22">Tian et al., 2023)</ref>, and CoT is often unfaithful, post-hoc rationalizing a decided conclusion <ref type="bibr" target="#b23">(Turpin et al., 2023)</ref>; querying the class token probability better reflects what the model knows <ref type="bibr" target="#b0">(Kadavath et al., 2022)</ref>, and guard-model calibration matters for deployment <ref type="bibr" target="#b19">(Liu et al., 2025)</ref>. Post-hoc calibration (temperature and Platt scaling <ref type="bibr" target="#b8">(Guo et al., 2017)</ref>, isotonic regression <ref type="bibr" target="#b30">(Zadrozny and Elkan, 2002)</ref>; see also <ref type="bibr" target="#b5">Desai and Durrett, 2020)</ref> improves 3 Method SIRF's training pipeline is: Base → policygrounded CPT (internalizing the policy specifications into the weights) → domain SFT → deployment (second-level, verdict-only) (Figure <ref type="figure" target="#fig_0">2</ref>). We describe corpus synthesis, training configuration, and deployment in turn.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.1">Policy Corpus Synthesis</head><p>We turn roughly a hundred structured policy specifications (each with trigger and exemption rules) into a multi-perspective risk-control knowledge corpus by automated synthesis, with no additional human annotation: an LLM pipeline builds the corpus from policy documents and account features, commissioning no new labelling effort (scope of that claim below).</p><p>Decompose, and decouple stable rules from volatile strategies. Since rules change often and retraining each time is costly, we decompose the policies into fine-grained underlying rules -the slow-changing judgment logic, e.g. why a behavior is fraud -and separate them from the volatile strategy layer (whether a risk type is active, how tight its threshold is). SIRF internalizes the stable rules into the CPT base and tracks the strategy layer via dynamic thresholds ( §3.3) and light SFT, synthesizing along three lines.</p><p>(1) EntiGraph. For each policy we extract 6-15 key entities in 6 types (violating behavior, account feature, threshold, concept, user type, exemption), describe each with its boundaries and confusable distinctions, analyze cross-entity relations, generate trigger-exemption boundary samples, and expand into 7 perspectives (case analysis, counterexamples, misjudgment review).</p><p>(2) MAGA rewriting. We rewrite each policy in 5 genres × 4 audiences (engineer, moderator, appealing user, adversarial researcher) for expressive diversity.</p><p>(3) Account-level CoT distillation. We distill "feature → policy-clause → decision" chains from real account-level data with a Self-Evolving Account Data Agent (SEADA): a teacher LLM (Qwen3.5-397B-A17B) turns account features plus the decomposed rules into a three-stage chain (risksignal check → exemption check → verdict); an independent LLM-as-a-judge scores each chain for clause faithfulness; and a gate on trainability, self-consistency and confidence admits only high-quality samples. Samples carrying internalecosystem labels are removed, and no ground-truth disposition ever enters the data or the teacher's context.</p><p>Outputs pass quality control (MD5 dedup, refusal detection, cleaning, label-balanced downsampling); generated text must be coherent, must not add rules beyond the policy, and must match the real business form.</p><p>Scope of the annotation claim. The chains terminate in a verdict, so their conclusions act as a weak supervision signal during CPT: selfgenerated from features and rules, never conditioned on the ground-truth disposition used for evaluation, and carried as fine-grained risk tags rather than the three-way evaluation label. The claim is "no new human labels," not "no supervision" (see Limitations).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.2">Training and Corpus</head><p>The CPT corpus totals ∼70M tokens (∼0.0002% of Qwen3's ∼36T-token corpus; <ref type="bibr">Yang et al., 2025a)</ref>: risk-reasoning 46.7M (66.7%), structured policy knowledge 11.3M (16.1%), anti-forgetting general corpus 6.8M (9.8%) and public fraud hard negatives 5.2M (7.4%); ∼58M directly internalize the platform's rules. Token share overstates how much of the corpus is CoT: by document count the CoT block is only 22,674/101,669 ≈ 22%, since one CoT document is far longer than a policyknowledge item. CPT uses next-token prediction for 1 epoch at a conservative LR (1e-5). The SFT input is {policy}\n{features} and the output is only the verdict, with loss on response tokens.</p><p>Base checkpoint and baseline fairness. All three 8B models -the zero-shot base, the SFT baseline (Qwen3-8B-SFT) and SIRF-8B-SFT -start from the identical checkpoint Qwen/Qwen3-VL-8B-Instruct, used as a textonly LLM with the vision tower frozen. The two fine-tuned arms share the same policy injection, the same verdict-only output form and exactly the same SFT data (40,989 samples, same sources and class balance, 3 epochs); the only difference is SIRF's added CPT stage, which is what makes the gain attributable to it.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3.3">Deployment</head><p>Online risk control needs second-level responses and only a verdict, so SIRF is deployed verdictonly: the model emits the label and nothing else (4-5 tokens, no reasoning trace). Rule application is internalized during CPT, so high-precision judgment needs no intermediate reasoning, matching the SFT objective (no train/deploy gap).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Confidence: first-token verbalizer probability.</head><p>Let y 1 be the first token the model emits. The decision score is c = p(y 1 | x), which under greedy decoding equals max v p(v | x) at that position. This one quantity is used throughout the paper and online; Appendix B compares it against an aggregate over label strings that we do not deploy. We avoid CoT confidence: the post-CoT class-token probability is shaped by the preceding generation and CoT is often unfaithful <ref type="bibr" target="#b23">(Turpin et al., 2023)</ref>, while verbalized confidence is generally overconfident <ref type="bibr" target="#b27">(Xiong et al., 2024;</ref><ref type="bibr" target="#b22">Tian et al., 2023)</ref>; the class token probability better reflects the model's grasp <ref type="bibr" target="#b0">(Kadavath et al., 2022)</ref>. The score lets operators retune without retraining; online we cut at an extreme percentile of the score distribution ( §5.1). To avoid a clash of notation, "Px" always denotes a precision constraint in this paper, and percentile cutoffs are written as τ q (q the percentile).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>What the score must satisfy (and what it need not).</head><p>Deployment needs not an absolutely calibrated probability but a ranking from which a high-precision operating point can be swept and re-thresholded without retraining. The distinction matters: Recall@P is invariant under any strictly monotone recalibration, so temperature or Platt scaling cuts the expected calibration error (ECE) by 3-6× in our setting while leaving every operating point exactly where it was (Appendix B). Hence: inference uses greedy decoding under a fixed serving configuration, and thresholds are calibrated under it and fitted per model on each model's own confidence distribution, never transferred; and since a few fine-grained labels share their first token, we record the first eight token probabilities and read the score at the first position that disambiguates the predicted class.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4">Experiments and Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.1">Experimental Setup</head><p>Task and datasets. The task is account-level three-way risk classification (Black, risky; White, benign; Gray, borderline) with 20+ fine subclasses. The main set (n=1000) follows the live production distribution of a large content-community platform: Black 596 / Gray 250 / White 154 over 25 fine classes (Appendix A), so the denominator behind Black Recall@P95 is 596; ground truth is the live disposition outcome plus a random human re-check.</p><p>A balanced set (n=4638, ∼200 per fine class) is a robustness check ( §4.5). Train/test split by time; data are de-identified with internal-ecosystem labels filtered out.</p><p>Metrics. The core metric is per-class Recall@P, a one-vs-rest sweep run independently per class rather than one global threshold: for class k we take the smallest score threshold t ⋆ k at which the samples predicted k with score ≥ t ⋆ k reach precision ≥ P , and report the fraction of all gold-k samples it recovers (formal definition in Appendix A). <ref type="foot" target="#foot_0">1</ref> We focus on Black Recall@P90/P95, plus Macro-F1 and Accuracy; general ability uses 10 public benchmarks ( §4.6) and efficiency uses time-to-first-token (TTFT), end-to-end latency, throughput (QPS) and KV-cache memory ( §4.4).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Statistical reporting.</head><p>A paired bootstrap with 1000 resamples gives ∆Black Recall@P95 = +15.1pp, 95% CI [+11.7, +18.5], positive in 1000/1000 resamples. Thresholds are fitted once on the full set and held fixed inside every resample, so the interval covers sampling variability of recall at a fixed operating point but not the variability of threshold selection. Two caveats follow. Thresholds are selected on the same n=1000 set on which recall is reported, which is optimistic; transferred unchanged to the independent balanced set they still hold Black precision ≥ 95% (SIRF 95.7%). And Recall@P95 is a step quantity at a steep cutoff, so a few boundary samples can move it; we therefore rest not on a single P95 point but on the whole sweep (Figure <ref type="figure" target="#fig_1">3</ref>), the balanced-set replication (Appendix C) and the multi-month deployment.</p><p>Compared models and fairness. We compare open-weight models (4B-400B) and closedsource models (GPT-5.4, Kimi-K2.6, Qwen3-Max, MiniMax-M2.7, DeepSeek-V4-Pro). All see the same prompt template and policy injection, use greedy decoding, and are thresholded on their own score distribution; the only interface difference is GPT-5.4's top_logprobs cap of 5 against 20 elsewhere. Models whose API returns no token logprobs (Claude, Doubao, GLM) are excludedan interface limitation, not a capability judgment. Granularity also differs: distinct first-token probability values are 17.5% for GPT-5.4 versus 66-76% elsewhere, so GPT-5.4's identical B@P90 and B@P95 reflect a coarse interface, whereas for Kimi-K2.6 and Qwen3.5-397B the same pattern reflects a real ceiling on high-confidence purity. Crossmodel results corroborate but are not the central claim.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.2">Main Results</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>SIRF-8B-SFT reaches 71.</head><p>3 Black Recall@P95, +15.1 points over the same-source, verdict-only baseline Qwen3-8B-SFT (56.2), with Macro-F1 and Accuracy on par (Table <ref type="table">1</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Main findings. (i) Highest high-precision Black recall.</head><p>Black Recall@P95 reaches 71.3, +15.1pp over Qwen3-8B-SFT and above every included logprob-available model -Kimi-K2.6 at 66.9, the 400B Qwen3.5-397B at 55.4 (Figure <ref type="figure">1</ref>). (ii) The tighter the threshold, the larger the advantage. Black recall is flat over P80-P90 and only engages past ∼P93 (Figure <ref type="figure" target="#fig_1">3</ref>): SIRF's high-confidence samples are purer and hold recall under stricter precision, so the gap peaks at P95. (iii) The gain is from what was trained, not how much. 70M is ∼0.0002% of pretraining at LR 1e-5 and general ability is nearly unchanged (Figure <ref type="figure" target="#fig_2">4</ref>); §4.3 shows policy-free in-domain tokens buy nothing, and Logit Lens corroborates the mechanism (Appendix F).</p><p>(iv) No loss of basic classification; the White regression is confined to the extreme cutoff. Macro- F1 (80.4 vs 81.9) and Accuracy (83.5 vs 84.0) are on par. White Recall@P95 drops (20.1 vs 27.3), in apparent tension with the release path of §5.1; sweeping the White operating point resolves this as a mismatch, not a conflict. At matched precision White recall is 68.2 vs 59.1 at P85 and 54.5 vs 46.8 at P90 (White precision 85.4/85.0, 90.3/90.0), so SIRF is the better White judge across the release band and loses only at the steepest cutoff -the same right-shift mechanism as (ii). Human-review load does not grow, since SIRF acts only on the two confident ends.</p><p>Confidence is higher and more usable as a threshold. SIRF's top-1 score distribution shifts right of the baseline's (mean 0.788→0.814), is higher on 662/1000 samples, and the lift concentrates where SIRF is correct rather than spreading as indiscriminate overconfidence (Appendices B and D). This underpins finding (ii) and the extreme online cutoffs ( §5.1).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.3">Where Does the Gain Come From?</head><p>Per-Component CPT Ablation</p><p>Table 1 varies CPT as a single block, which supports "CPT helps" but not "the spec was internalized": since account-level CoT dominates the corpus by token count, the gain could equally come from distilled in-domain reasoning. We therefore replaced the CPT corpus component by component, holding the base, the SFT data and schedule, and the evaluation set fixed. Black Recall@P95 is 56.2 with no CPT, 55.7 for domainonly (fraud plus general corpus, no policy), 64.6 for EntiGraph+MAGA only, 69.5 for CoT only, 70.6 without CoT and 71.3 for the full corpus; across arms B@P90 stays within 81.2-84.7 and Macro-F1 within 79.7-81.9 (Appendix G). Model B@P90 B@P95 W@P90 W@P95 G@P90 G@P95 M-F1 Acc GPT-5.4 52.5 52.5 6.5 3.9 0.4 0.4 63.7 65.7 Kimi-K2.6 66.9 66.9 27.2 25.2 0.0 0.0 70.0 73.3 Qwen3-Max 49.5 49.5 1.9 1.9 2.4 2.4 61.6 63.3 MiniMax-M2.7 55.2 43.3 0.6 0.6 10.8 6.0 63.8 65.4 DeepSeek-V4-Pro 31.5 20.5 6.5 6.5 7.6 2.0 42.1 41.5 Qwen3.5-397B-A17B 55.4 55.4 39.2 30.1 3.6 2.0 66.2 68.1 Qwen3-VL-8B-Inst. (0-shot) 48.3 38.9 14.3 13.0 0.0 0.0 55.4 56.5 Qwen3-8B-SFT 83.4 56.2 46.8 27.3 32.8 18.0 81.9 84.0 SIRF-8B-SFT 84.7 71.3 54.5 20.1 32.4 19.2 80.4 83.5 Table 1: Main results (n=1000, Recall@P %). B/W/G = Black/White/Gray, M-F1 = Macro-F1; bold = best in column. Upper block: closed-source APIs and very large open-weight models; lower block: the 8B same-source comparison, all three arms starting from the same Qwen3-VL-8B-Instruct checkpoint ( §3.2) and differing only in what training is applied. Only logprob-available models are included ( §4.1). The central claim is the same-source Qwen3-8B-SFT vs. SIRF-8B-SFT comparison (differing only in CPT); cross-model numbers are corroboration under this interface, not a leaderboard.</p><p>This separates "what was trained" from "how much". In-domain tokens on their own buy nothing: domain-only is indistinguishable from no CPT, although that is exactly the arm the "in-domain reasoning distillation" reading predicts should capture most of the gain. They are not inert once policy content is present (w/o CoT sits 6.0pp above EntiGraph+MAGA alone), but that difference is within the step-noise of the metric and we do not build on it. Both policy-carrying arms improve over no CPT -declarative (EntiGraph+MAGA) and procedural (account-level CoT, whose chains ground each verdict in policy clauses) -and the full corpus is highest, though the ablation does not order the two carriers. A mechanism check agrees: the CPT-only model (no SFT) emits policy codes such as "P-0" and cannot classify at all (100% non-classification first tokens), i.e., CPT installs policy knowledge and SFT the output routing (Appendix F).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.4">Inference Efficiency</head><p>Internalization means the online prompt no longer needs the full policy to invoke the rules. We deploy a conservative reduced policy: trimming redundant phrasing while keeping all rule details, cutting the prompt by 13% (10.7k→9.0k characters of policy). B@P90 (84.7→84.6) and Accuracy (83.5→83.3) are essentially unchanged, while the strictest operating point costs 71.3→66.9 -stated plainly rather than as slight, since -4.4pp is about 30% of the headline gain.</p><p>Since the KV footprint is almost entirely the prompt, this maps directly to high-concurrency speedups: median end-to-end latency improves ↓8.8%/↓12.6%/↓18.2% at concurrency 16/32/100, QPS rises +14%-+23% for concurrency ≥16, and per-request KV cache drops ∼13%, raising the maximum concurrency from 381 to 436 (Appendix E). </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.5">Per-Class Diagnosis</head><p>Deployment also depends on per-subclass behavior, which sets operators' disposition confidence per risk class. On the balanced set's 24 fine classes, SIRF gains ∆ ≥ +3 on 6, loses on 4 and is flat on the rest, with class-average recall on par with the baseline; gains concentrate on high-risk classes (infant conditioning +8.8, qualification documents +6.6, debt relief and fund recovery +6.5) while drops are mostly low-risk types (per-class table in Appendix C). With ∼200 samples per class the claim is consistency of direction, not per-class significance: deltas of +4 to +6.6 are within sampling noise and only the largest are individually meaningful.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="4.6">General-Knowledge Retention</head><p>Does domain CPT harm general knowledge? We evaluate before/after CPT at 8B / 14B / 32B on 10 public benchmarks: C-Eval <ref type="bibr">(Huang et al., 2023)</ref>, CMMLU <ref type="bibr" target="#b18">(Li et al., 2024)</ref>, AGIEval-CN <ref type="bibr" target="#b35">(Zhong et al., 2024)</ref>, MMLU <ref type="bibr" target="#b11">(Hendrycks et al., 2020)</ref>, MMLU-Pro <ref type="bibr" target="#b25">(Wang et al., 2024)</ref>, GSM8K <ref type="bibr" target="#b4">(Cobbe et al., 2021)</ref>, HellaSwag <ref type="bibr" target="#b32">(Zellers et al., 2019)</ref>, WinoGrande <ref type="bibr" target="#b20">(Sakaguchi et al., 2021)</ref>, ARC-Challenge <ref type="bibr" target="#b3">(Clark et al., 2018)</ref>, TriviaQA <ref type="bibr" target="#b14">(Joshi et al., 2017)</ref>. The radars overlap almost fully at every scale (Figure <ref type="figure" target="#fig_2">4</ref>): at 8B most benchmarks are flat or slightly up (AGIEval-CN +4.8, GSM8K +2.2, HellaSwag +2.9) and only MMLU-Pro drops (-3.6); this holds at 14B / 32B. Targeted internalization at this budget therefore costs little general ability, which is what makes the base transferable. Text-only CPT does weaken instruction-following (see Limitations), which matters little for a verdictonly deployment.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5">Production Deployment Evidence</head><p>SIRF is deployed in two online domains: (a) flow control (SIRF as a tree-model adjudication layer) and (b) freezing (cross-domain transfer), both running for multiple months with no degradation of the high-precision gains. For compliance we report relative magnitudes, the order of magnitude of affected traffic, the runtime in months and the randomization scheme, but not absolute volumes, business impact, exact thresholds, per-channel breakdowns or confidence intervals. This section corroborates that the system works in production rather than measuring an effect size; the quantitative claims rest on §4.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.1">Flow Control: Adjudication Layer</head><p>After a coarse hit by the tree model, SIRF adjudicates again (Figure <ref type="figure" target="#fig_0">2</ref>) under ultra-conservative per-class cutoffs, routing hit traffic three waysauto-escalate high-confidence Black, release highconfidence White, keep the rest under the original flow control. Each cutoff is set on its own class's score distribution (Black at the τ 99 percentile of the Black scores, White analogously), so the two autohandled arms come from different sub-populations, not from one top-1% slice of all hits. On hit traffic at the hundred-thousand-user scale, auto-escalation covers about 10% of all hits and release recovers good samples equivalent to +20% of the tree model's original false positives.</p><p>Why Gray is never auto-disposed. Gray recall at strict precision is low for every model in Table <ref type="table">1</ref> (0-19.2 at P95). This is a property of the class, not a defect: Gray is the "undecided" bucket, so its score mass sits mid-distribution and no useful threshold exists. Gray therefore stays in the original tree-model flow -practitioners should route a Gray-like class, not threshold it.</p><p>Which White operating point the release path uses. The release arm needs high White precision and runs in the P85-P90 band, not at the P95 cutoff -exactly the band where SIRF beats the baseline on White recall at matched precision. That is the mechanism behind the +20% release figure, and why the White Recall@P95 regression adds no human-review volume: mid-confidence White cases were never in the auto-release path.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="5.2">Freezing: Cross-Domain Transfer</head><p>We transfer the same SIRF base to the freezing domain with only light in-domain SFT and no CPT rerun: mis-penalization drops by about 70% relatively, releasing a cumulative million-user scale online.</p><p>An online A/B experiment validates these released users: a random split into treatment (SIRF adjudication with high-confidence releases) and control (original policy) over the same population and window, with no other model or policy change rolled out and no significant between-arm shift in traffic mix, upstream thresholds or seasonal events. The treatment group is significantly better on core metrics such as weekly active penetration (a relative lift in the high-single-digit to low-double-digit range), showing SIRF recovers mis-frozen highvalue active users. This is a first validation of SIRF as a risk foundation model (multi-domain transfer is future work), confirming the introduction's motivation: fewer false positives directly improve normal users' experience and activity.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Conclusion</head><p>SIRF internalizes a platform's risk-control policies into the weights with only 70M synthesized tokens, so that under second-level latency and verdict-only output it recalls more risk at the high-precision operating point (+15.1pp Black Recall@P95 over the same-source baseline) while preserving general knowledge, with a per-component ablation attributing the gain to policy content rather than extra in-domain tokens. A spec-internalized base fits industrial risk control better than pursuing average accuracy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>Sensitivity of the operating-point metric. Black Recall@P95 is a steep-cutoff quantity and is therefore sensitive to a few boundary samples at n=1000. We consequently do not rest on that single point but on combined evidence: consistent dominance across P80-P95, the fixedthreshold paired difference (+15.1pp, 95% CI [+11.7, +18.5]), the balanced-set replication (Ap-pendix C) and the multi-month deployment. The thresholds are also fitted and evaluated on the same set; transferred unchanged to the independent balanced set they still hold Black precision ≥ 95%. A larger, multi-period evaluation set remains future work.</p><p>Supervision. CPT uses no additional human annotation, but the SEADA chains terminate in verdicts that act as a self-generated, quality-gated weak supervision signal ( §3.1); the ground-truth disposition never enters the data or the teacher's context.</p><p>The score is a ranking, not a probability. Recall@P is invariant to any strictly monotone recalibration, so absolute calibration was never the design target; diagnostics are reported in Appendix B for completeness. A post-hoc calibrator, or a marginal aggregation over label strings, is an orthogonal enhancement rather than a prerequisite for the deployed operating point.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Costs of the deployed stance.</head><p>Text-only CPT preserves knowledge and reasoning but weakens instruction-following ( §4.6); this is tolerable because deployment emits a single verdict. The reduced policy trades -4.4pp at P95 (71.3→66.9, roughly 30% of the same-source gain) for a 13% prompt cut.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Scope and reproducibility.</head><p>Comparison coverage is interface-limited: Claude, Doubao and GLM return no token logprobs and could not be included. All experiments use the policies of a single Chineselanguage platform, and the foundation-model claim rests on a first transfer scenario ( §5.2). The data are proprietary and no code or model is released; we document the prompt structure and serialization conventions instead (Appendix H).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Ethical Considerations</head><p>Content risk control directly affects users' speech and account rights, and a misjudgment may wrongly penalize a legitimate user, so the boundary and accountability of automated decisions are especially important. SIRF adopts ultra-conservative thresholds online, concentrating automatic execution on the samples the model is most confident about, to reduce false-positive risk. On data, the account data used for training and evaluation are anonymized and used only for risk assessment, with no individual profiling or secondary use. We also note that policies and labels may carry the value judgments and preferences of a specific platform, so the model may perform unevenly across populations or content types; when transferring SIRF to other platforms or scenarios, its fairness should be re-examined and the policy re-calibrated. Finally, a risk-control system faces the dual risks of over-enforcement that harms legitimate users and under-blocking that harms the ecosystem; the trade-off should be decided jointly by the specific business's value orientation and human oversight, rather than left entirely to the model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Evaluation Protocol and Set Composition</head><p>Formal definition of Recall@P. Let ŷi be the predicted label, y i the gold label and c i the decision score ( §3.3) of sample i. For class k and target precision P , let A k (t) = {i : ŷi = k, c i ≥ t} be the accepted set at threshold t, with precision</p><formula xml:id="formula_0">prec k (t) = |{i ∈ A k (t) : y i = k}|/|A k (t)|.</formula><p>Then</p><formula xml:id="formula_1">t ⋆ k = min{t : prec k (t) ≥ P }, Recall@P (k) = |{i ∈ A k (t ⋆ k ) : y i = k}| |{i : y i = k}| .</formula><p>Taking the smallest feasible t makes the accepted set as large as the precision constraint allows. Each class is thresholded on its own score distribution, and each model on its own; no threshold is shared across classes or transferred across models. The main set (n=1000) is a productiondistribution sample from a single time window. Its three-way composition is Black 596 / Gray 250 / White 154, so the denominators of the Recall@P columns in Table <ref type="table">1</ref> are 596, 250 and 154 respectively; its ground truth is the live disposition outcome plus a random human re-check. Under the mapping used throughout, the single undisclosedmerchant subclass forms Gray, the benign class forms White, and the remaining 23 fine-grained subclasses form Black.</p><p>Because that production distribution is heavily long-tailed, the smaller Black subclasses carry too few samples for per-subclass conclusions on this set, so we make none: all per-subclass analysis ( §4.5) uses the balanced set instead, which holds ∼200 samples per fine class by construction. The three-way supports above are what the headline metrics depend on, and they are large enough for the Black and Gray columns; the White column rests on 154 samples and should be read with that in mind.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Calibration and Confidence Variants</head><p>This appendix reports calibration diagnostics for the decision score and compares it against equally cheap alternatives (Table <ref type="table">2</ref>). The result is worth stating bluntly: SIRF is less well calibrated in absolute terms than its same-source baseline, and this does not affect the operating point.</p><p>Three findings. (i) SIRF is more over-confident: its ECE rises from 0.128 to 0.176, because CPT raises confidence across the board while accuracy</p><p>Score Model ECE Brier first-token prob. Qwen3-8B-SFT 0.128 0.197 SIRF-8B-SFT 0.176 0.214 + Platt scaling Qwen3-8B-SFT 0.038 -SIRF-8B-SFT 0.029 -+ isotonic Qwen3-8B-SFT 0.033 -SIRF-8B-SFT 0.034 marginal over labels Qwen3-8B-SFT 0.081 0.123 SIRF-8B-SFT 0.086 0.131 Table 2: Calibration of the decision score (n=1000, 10 equalwidth bins, correctness of the emitted fine-grained label). Posthoc calibrators are fitted on one random half and evaluated on the other. Temperature scaling behaves like Platt scaling and is omitted. stays flat. (ii) Monotone recalibration is free but useless here: Platt and temperature scaling reduce ECE by 3.4× for the baseline and 6.1× for SIRF, yet they are strictly increasing functions of the raw score and therefore leave Recall@P at every precision level exactly unchanged -a re-thresholdable operating point depends on the ranking, not on the probability values, which is why we keep the raw score online and why a low ECE was never the design target. (iii)</p><p>The aggregation matters more than the calibrator: summing the first-token probability mass over all label strings of a class ("marginal over labels") is equally cheap, better calibrated, and changes the ranking, unlike the monotone calibrators. We did not use it in the deployed system, whose thresholds were calibrated on the first-token score, but we recommend it as the default for anyone reusing this recipe.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Balanced-Set Replication</head><p>The balanced set (n=4638, ∼200 per fine class) is a complementary robustness check. Table <ref type="table">3</ref> gives its numbers. The direction of the same-source comparison is reproduced (SIRF above Qwen3-8B-SFT, both far above the zero-shot base) with a much smaller margin than on the production-distribution set, and Recall@P90 equals Recall@P95 for every model here, i.e., the precision constraint is not binding on this distribution. Thresholds fitted on the main set and transferred unchanged to this set still hold Black precision ≥ 95% (SIRF 95.7%), which is the cross-dataset check referenced in §4.1. Table <ref type="table">4</ref> lists the six most-improved fine classes referenced in §4.5.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Confidence-Reliability Analysis</head><p>This appendix gives the full first-token confidence analysis summarized in §4.2. Against the  (a) Throughput (QPS). (b) Peak GPU memory (per card). Overall, the five figures consistently corroborate the §4.4 conclusion from four dimensions (prompt distribution, latency, throughput, memory capacity): a mere 13% token reduction, with a quantified 4.4pp B@P95 trade-off while preserving B@P90 and accuracy ( §4.4), yields stable high-concurrency latency and throughput gains, and leaves headroom for scaling concurrency.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F Interpretability via Logit Lens</head><p>Sections 4.2-4.4 argue SIRF's effectiveness from external metrics (Black recall, latency and throughput); this appendix gives mechanism-level evidence from internal representations, answering: where exactly does CPT "learn" the policy into the model? Our conclusion: CPT not only fixes the behavior at the final output, but injects policy-clausecorresponding semantic signals into mid-to-late representation layers; SFT builds the routing for "emitting the decision label at the output position." Neither alone suffices; combined, SFT's learned routing lands on CPT's injected, policy-aligned representations.</p><p>Method: Logit Lens. We probe the model with Logit Lens: project the residual stream (at the position about to predict the next token, after each transformer block) back to the vocabulary through the model's own final LayerNorm and lm_head, obtaining that layer's vocabulary distribution. Reading the probability of the "decision-label first-character" token shows in how many layers and with what strength the correct decision signal emerges. We use the same dialogue template as in training/inference and set the probe at the first token of the decision label, ensuring samedistribution with deployment. To verify reliability, we checked the last-layer prediction against the model's actual inference output, with a 97.6% agreement on the decision-label first character, indicating Logit Lens faithfully reflects the model's real computation path.</p><p>2 × 2 factorial model matrix. To cleanly separate the contributions of CPT and SFT, we probe four models the same way: Base (the shared checkpoint Qwen3-VL-8B-Instruct, §3.2), CPT (Base+CPT), SFT (Base+SFT), SIRF (Base+CPT+SFT, main model). The target tokens for decision labels and the policy-keyword list are pre-registered in a config before the experiment, forbidden to be adjusted post-hoc, to rule out cherry-picking.</p><p>Figure <ref type="figure" target="#fig_6">10</ref> reveals three key phenomena:</p><p>1. CPT improves signal "strength," not "earlier appearance." In the Gray and Black rows, the correct-label signal for both SFT and SIRF emerges near L30, but SIRF's final-layer probability is markedly higher (Gray: 0.66 vs 0.40; Black: 0.50 vs 0.35). So CPT's contribution is not earlier emergence but stronger, more robust signal after emergence, consistent with the intuition that CPT injects more stable semantic representations.</p><p>2. CPT alone does not emit labels ("knowledge but no routing"). The CPT column has nearzero correct-label probability throughout, with its final prediction often on irrelevant tokens such as markdown title symbols. This shows CPT changed the model's knowledge and expression preferences but did not build the structural mapping of "outputting the decisionlabel first character at the assistant start"; this routing is learned only by SFT.</p><p>3. SFT builds routing but is easily hijacked by surface cues; CPT+SFT is stable. The SFT column gives the correct label at the end but with lower probability and is sometimes biased to a wrong label by surface cues; the SIRF column (CPT+SFT) gives the highest, cleanest correct signal on all three classes. This is the internal mechanism corresponding to SIRF recalling more risk than SFT at the high-precision operating point in §4.2.</p><p>Caveats. Logit Lens reflects only the token probability after projecting the residual to the vocabulary; it is evidence of CPT-induced layer-wise emergence rather than a strict "feature localization," and the decision signal is approximated by the label first character (a few labels sharing a first character have slight confusion). These do not affect the above cross-model relative comparison, but validation with larger scale and stronger causal methods is future work. Training details. All arms in Table <ref type="table" target="#tab_0">6</ref> use the identical recipe: CPT with next-token prediction, full-parameter, 1 epoch, LR 1e-5, cosine schedule, warmup 0.03, cutoff 4096 with packing; then SFT, full-parameter, 3 epochs, LR 1e-5, cutoff 16384, on the same 40,989-sample set, with an effective batch size of 512 in both stages. The CPT blocks are: account-level CoT 22,674 documents (∼51M characters), EntiGraph+MAGA 10,041 (∼17.5M), public fraud corpus 59,104 (∼7.1M), general antiforgetting corpus 9,850 (∼10.5M).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>G Per-Component CPT Ablation</head></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>H Prompt and Feature Serialization</head><p>The account data are proprietary and cannot be released, and the exact feature schema is businessconfidential, so we specify the input structure rather than the individual fields. The prompt is {policy}\n{features} and the target is the verdict label alone. The feature block serializes a heterogeneous account view into a fixed sequence of bracketed sections, one per signal domain -account profile, published content and media, interaction traces, and abuse-report signals -and within each section one line per field, in a fixed order, of the form -&lt;field&gt;: &lt;value&gt;. Recent content is rendered as a title/body pair per item, with explicit markers for missing or restricted items. Three conventions matter more for reproduction than the field list itself. Empty domains are rendered explicitly as empty rather than dropped, so the section layout is identical across accounts and the model can distinguish "no signal" from "field absent". The recent-content window is fixedlength (the most recent 10 items) rather than tokenbudgeted, which is what keeps prompt length roughly stable (mean ∼12.1k characters with the full policy, of which ∼10.7k is the policy). All identifiers are removed or pseudonymized before serialization, and internal-ecosystem labels are stripped so that no system label can leak through the feature block ( §3.1).</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: The SIRF pipeline: Spec-Internalized CPT → Domain SFT → Selective Risk Deployment. probability quality, but any strictly monotone recalibrator leaves Recall@P unchanged ( §3.3, Appendix B): a re-thresholdable operating point needs a good ranking, not a low ECE. Hence SIRF's use of the verbalizer first-token probability as the decision score.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 3 :</head><label>3</label><figDesc>Figure 3: Black recall vs. precision constraint for the three same-source 8B arms (Qwen3-VL-8B-Inst. → Qwen3-8B-SFT → SIRF-8B-SFT); the gap is largest at P95 (+15.1pp).</figDesc><graphic coords="5,306.14,70.86,218.27,148.11" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Anti-forgetting radars at 8B, 14B, and 32B: general ability before/after CPT almost fully overlaps.</figDesc><graphic coords="6,306.14,232.63,72.02,69.60" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><figDesc>(a) TTFT vs. concurrency. (b) End-to-end latency vs. concurrency.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 8 :</head><label>8</label><figDesc>Figure 8: Latency vs. concurrency (p50/p90). (a) In the highconcurrency range (≥16) the reduced tier's TTFT is stably lower, with the p90 gap exceeding p50 (larger gains on tail latency). (b) End-to-end latency improvement grows monotonically with concurrency, reaching ∼↓18% p50 at 100.</figDesc><graphic coords="13,182.18,225.85,106.95,64.17" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 9 :</head><label>9</label><figDesc>Figure 9: Throughput and memory vs. concurrency. (a) In the high-concurrency range the reduced tier's QPS is stably higher (+14%-+23%); the single-concurrency point is reference only. (b) Memory is not the bottleneck in this range; the value of reduction shows up as a higher concurrency ceiling under the same budget.</figDesc><graphic coords="13,70.87,235.81,106.95,64.17" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Figure 10 :</head><label>10</label><figDesc>Figure 10: Ground-truth label probability across layers for three representative samples and four models. Rows: true label (White, Gray, Black); columns: model (Base, CPT, SFT, SIRF). Each subplot plots the "correct-label first character" probability under Logit Lens per layer; the dashed line is the emergence threshold 0.1, and the title's P(groundtruth) is the final-layer probability.</figDesc><graphic coords="13,306.14,70.86,218.27,122.51" type="bitmap" /></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 6 :</head><label>6</label><figDesc>Table6is the full version of the ablation summarized in §4.3, together with the training recipe shared by all arms.Per-component CPT ablation (n=1000): the CPT corpus is varied while the 8B base, the SFT data and schedule, and the evaluation set are held fixed. End rows are the Table1runs. Since Recall@P95 is a step quantity ( §4.1), adjacent middle rows are not a precise ranking.</figDesc><table><row><cell>CPT corpus</cell><cell cols="2">B@P95 B@P90 M-F1</cell></row><row><cell>no CPT (Qwen3-8B-SFT)</cell><cell>56.2</cell><cell>83.4 81.9</cell></row><row><cell>domain-only (no policy)</cell><cell>55.7</cell><cell>83.6 80.4</cell></row><row><cell>EntiGraph+MAGA only</cell><cell>64.6</cell><cell>83.2 80.7</cell></row><row><cell>CoT only</cell><cell>69.5</cell><cell>83.6 80.9</cell></row><row><cell>w/o CoT</cell><cell>70.6</cell><cell>81.2 79.7</cell></row><row><cell>full CPT (SIRF-8B)</cell><cell>71.3</cell><cell>84.7 80.4</cell></row></table></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="1" xml:id="foot_0"><p>E.g., Black Recall@P95 is the recall on risky accounts at a threshold where Black precision is at least 95%.</p></note>
+		</body>
+		<back>
+
+			
+			<div type="acknowledgement">
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Acknowledgments</head><p>We thank the anonymous reviewers for their constructive comments. We also thank our colleagues on the risk-control engineering and operations teams for supporting the online deployment and the A/B evaluation.</p></div>
+			</div>
+
+
+			<div type="contribution">
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>≫ ≫ Domain Corpus Platform Risk-control Rules EntiGraph +MAGA High-conf. CoT Risk Reasoning Filtering &amp; Mixture Continual Pretraining Training Data Instruction Output: Risk Label Supervised Fine-Tuning learn risk identification from labeled training data Model Output Risk Label Confidence Risk-Control Outcome General Corpus Anti-forget Fraud Hard Negatives Risk Definition Policy</p></div>
+			</div>
+
+			<div type="annex">
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Model B@P90 B@P95 Qwen3-VL-8B-Inst. (0-shot) 42.0 42.0 Qwen3-8B-SFT 78.1 78.1 SIRF-8B-SFT 79.5 79.5 SIRF-14B-SFT 78.8 78.8 SIRF-32B-SFT 79.1 79.1  <ref type="table" target="#tab_1">C1 C2 C3 C4 C5 C6</ref> Qwen3-8B-SFT 4.1 6.7 11.0 0.0 35.0 70.5 SIRF-8B-SFT 12.9 13.3 17.5 6.5 40.0 74.5 ∆ +8.8 +6.6 +6.5 +6.5 +5.0 +4.0</p><p>Table 4: Per-class Recall@P95 on the balanced set, the 6 most-improved classes, ∆ = SIRFbaseline. C1-C6: infant conditioning, qualification documents, debt relief, fund recovery, counterfeit marketing, fortune-telling.</p><p>(a) Top-1 probability ECDF. (b) Per-sample scatter. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E Efficiency Curves</head><p>This appendix gives the per-concurrency numbers (Table <ref type="table">5</ref>) and the full curves of the §4.4 efficiency experiments.</p><p>The main text reports only a few representative concurrency points; here we show the full prompt-length distribution (Figure <ref type="figure" target="#fig_12">7</ref>) and</p><p>(a) Top-1 probability histogram. (b) Per-label mean confidence.  the absolute curves of each efficiency metric vs. concurrency (Figures <ref type="figure">8</ref> and <ref type="figure">9</ref>), to let readers verify the trend and robustness of the gains.</p><p>Concurrency TTFT E2E lat. (p50) QPS 1 ↓5.6% ↓2.6% ↑78.5% 16 ↓26.8% ↓8.8% ↑18.9% 32 ↓3.6% ↓12.6% ↑22.5% 64 ↓10.3% ↓12.5% ↑14.3% 100 ↓17.0% ↓18.2% ↑23.2%</p><p>Table 5: Relative inference-performance improvement of reduced vs. full policy at different concurrency. TTFT and endto-end latency are medians (p50). The stable gain of prompt reduction appears in the production-relevant high-concurrency range (≥16); the single-concurrency QPS is noisy and for reference only.</p><p>Setup. We compare two online tiers: full policy (full policy, mean single-prompt 8122 tokens) and reduced policy (reduced tier, trimming only redundant phrasing while keeping all rule details, mean 7093 tokens, ↓13%). Both use the same SIRF-8B model and the same evaluation set (n=1000). Stress testing runs on SGLang <ref type="bibr" target="#b34">(Zheng et al., 2024)</ref>, hardware 8×L20Y, tensor parallel TP=8, max_running_requests=400, classification output ≈4-5 tokens; concurrency ∈ {1, 4, 16, 32, 64, 100}, 200 requests per tier per concurrency with 5 warmup. Unless noted, TTFT and end-to-end latency are medians (p50); we also report p90 to reflect the tail. The singleconcurrency tier is noisy, so its QPS is for reference only; production cares about the ≥16 highconcurrency range.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>Figure 5 :</head><label>5</label><figDesc>First-token top-1 confidence: (a) SIRF's ECDF is right-shifted over the whole range; (b) per-sample scatter (quadrant-colored), most points above the diagonal. same-source baseline Qwen3-8B-SFT, we observe four consistent signals. (i) Overall right-shift: SIRF's top-1 probability mean 0.788→0.814, median 0.851→0.900, with the empirical cumulative distribution function (ECDF) to the right over the whole range (Figure5a) and more mass in the highconfidence bins (Figure6a). (ii) Per-sample dominance: SIRF exceeds the baseline on 662/1000 samples, with most points above the diagonal (Figure5b). (iii) The lift aligns with reliability: it is largest where SIRF alone is correct (+0.045) and modest when both are correct (+0.020), not indiscriminate overconfidence. (iv) Cross-label consistency: SIRF's mean confidence exceeds the baseline on most high-frequency labels (Figure6b), with only a very few classes flat or slightly lower. Together these underpin finding 2 and the extreme percentile cutoff used online ( §5.1).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 6 :</head><label>6</label><figDesc>(a) SIRF has more mass in high-confidence bins; (b) per-label mean top-1 confidence with SIRF's advantage consistent across labels.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><head>Figure 7 :</head><label>7</label><figDesc>Prompt token-length distribution (full vs. reduced): the distributions have the same shape and only shift left, i.e., reduction is an approximately proportional trim per prompt.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 3 :</head><label>3</label><figDesc>Black Recall@P on the balanced set (n=4638).</figDesc><table><row><cell>Model</cell></row></table></figure>
+			</div>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<author>
+			<persName><forename type="first">Yuntao</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Saurav</forename><surname>Kadavath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sandipan</forename><surname>Kundu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanda</forename><surname>Askell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jackson</forename><surname>Kernion</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andy</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anna</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anna</forename><surname>Goldie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Azalia</forename><surname>Mirhoseini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cameron</forename><surname>Mckinnon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carol</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Catherine</forename><surname>Olsson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Olah</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Danny</forename><surname>Hernandez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dawn</forename><surname>Drain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Deep</forename><surname>Ganguli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dustin</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eli</forename><surname>Tran-Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ethan</forename><surname>Perez</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2212.08073</idno>
+		<title level="m">Constitutional AI: Harmlessness from AI feedback</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+			<biblScope unit="page">32</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m" type="main">Does your data spark joy? performance gains from domain upsampling at the end of training</title>
+		<author>
+			<persName><forename type="first">Cody</forename><surname>Blakeney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mansheej</forename><surname>Paul</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brett</forename><forename type="middle">W</forename><surname>Larsen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sean</forename><surname>Owen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Frankle</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2406.03476</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">On optimum recognition error and reject tradeoff</title>
+		<author>
+			<persName><forename type="first">Chao</forename><surname>Chow</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Transactions on information theory</title>
+		<imprint>
+			<biblScope unit="volume">16</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="41" to="46" />
+			<date type="published" when="1970">1970</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<monogr>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Clark</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Isaac</forename><surname>Cowhey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oren</forename><surname>Etzioni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tushar</forename><surname>Khot</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ashish</forename><surname>Sabharwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Carissa</forename><surname>Schoenick</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oyvind</forename><surname>Tafjord</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:1803.05457</idno>
+		<title level="m">Think you have solved question answering? Try ARC, the AI2 reasoning challenge</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<author>
+			<persName><forename type="first">Karl</forename><surname>Cobbe</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vineet</forename><surname>Kosaraju</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammad</forename><surname>Bavarian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mark</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heewoo</forename><surname>Jun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lukasz</forename><surname>Kaiser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthias</forename><surname>Plappert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jerry</forename><surname>Tworek</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Hilton</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Reiichiro</forename><surname>Nakano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Hesse</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Schulman</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2110.14168</idno>
+		<title level="m">Training verifiers to solve math word problems</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Calibration of pre-trained transformers</title>
+		<author>
+			<persName><forename type="first">Shrey</forename><surname>Desai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Greg</forename><surname>Durrett</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</title>
+		<meeting>the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP)</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="295" to="302" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">On the foundations of noise-free selective classification</title>
+		<author>
+			<persName><forename type="first">Ran</forename><surname>El-Yaniv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yair</forename><surname>Wiener</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Journal of Machine Learning Research</title>
+		<imprint>
+			<biblScope unit="volume">11</biblScope>
+			<biblScope unit="issue">5</biblScope>
+			<date type="published" when="2010">2010</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<analytic>
+		<title level="a" type="main">Selective classification for deep neural networks</title>
+		<author>
+			<persName><forename type="first">Yonatan</forename><surname>Geifman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ran</forename><surname>El-Yaniv</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in neural information processing systems</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page">30</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">On calibration of modern neural networks</title>
+		<author>
+			<persName><forename type="first">Chuan</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geoff</forename><surname>Pleiss</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kilian</forename><forename type="middle">Q</forename><surname>Weinberger</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">International conference on machine learning</title>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1321" to="1330" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Don&apos;t stop pretraining: Adapt language models to domains and tasks</title>
+		<author>
+			<persName><forename type="first">Suchin</forename><surname>Gururangan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ana</forename><surname>Marasović</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swabha</forename><surname>Swayamdipta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyle</forename><surname>Lo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Iz</forename><surname>Beltagy</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Doug</forename><surname>Downey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><forename type="middle">A</forename><surname>Smith</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 58th annual meeting of the association for computational linguistics</title>
+		<meeting>the 58th annual meeting of the association for computational linguistics</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="8342" to="8360" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<author>
+			<persName><forename type="first">Xintong</forename><surname>Hao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruijie</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ge</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ke</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenggang</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2502.04235</idno>
+		<title level="m">Reformulation for pretraining data augmentation</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<monogr>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Hendrycks</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Collin</forename><surname>Burns</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Steven</forename><surname>Basart</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andy</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mantas</forename><surname>Mazeika</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dawn</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jacob</forename><surname>Steinhardt</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2009.03300</idno>
+		<title level="m">Measuring massive multitask language understanding</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Maosong Sun, and Junxian He. 2023. C-Eval: A multi-level multi-discipline Chinese evaluation suite for foundation models. Advances in neural information processing systems</title>
+		<author>
+			<persName><forename type="first">Yuzhen</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuzhuo</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhihao</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junlei</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinghan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tangjun</forename><surname>Su</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junteng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuancheng</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yikai</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiayi</forename><surname>Lei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yao</forename><surname>Fu</surname></persName>
+		</author>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="62991" to="63010" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<monogr>
+		<author>
+			<persName><forename type="first">Hakan</forename><surname>Inan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kartikeya</forename><surname>Upasani</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianfeng</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rashi</forename><surname>Rungta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Krithika</forename><surname>Iyer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuning</forename><surname>Mao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michael</forename><surname>Tontchev</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qing</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Brian</forename><surname>Fuller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Davide</forename><surname>Testuggine</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Madian</forename><surname>Khabsa</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2312.06674</idno>
+		<title level="m">Llama Guard: LLMbased input-output safeguard for human-AI conversations</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">TriviaQA: A large scale distantly supervised challenge dataset for reading comprehension</title>
+		<author>
+			<persName><forename type="first">Mandar</forename><surname>Joshi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eunsol</forename><surname>Choi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><forename type="middle">S</forename><surname>Weld</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 55th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 55th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<publisher>Long Papers</publisher>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1601" to="1611" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<monogr>
+		<author>
+			<persName><forename type="first">Saurav</forename><surname>Kadavath</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Conerly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amanda</forename><surname>Askell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tom</forename><surname>Henighan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dawn</forename><surname>Drain</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ethan</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nicholas</forename><surname>Schiefer</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zac</forename><surname>Hatfield-Dodds</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nova</forename><surname>Dassarma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eli</forename><surname>Tran-Johnson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Scott</forename><surname>Johnston</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sheer</forename><surname>El-Showk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andy</forename><surname>Jones</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nelson</forename><surname>Elhage</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tristan</forename><surname>Hume</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anna</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuntao</forename><surname>Bai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sam</forename><surname>Bowman</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2207.05221</idno>
+		<title level="m">Stanislav Fort, and 17 others. 2022. Language models (mostly) know what they know</title>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<analytic>
+		<title level="a" type="main">Retrieval-augmented generation for knowledgeintensive NLP tasks</title>
+		<author>
+			<persName><forename type="first">Patrick</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ethan</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aleksandra</forename><surname>Piktus</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fabio</forename><surname>Petroni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vladimir</forename><surname>Karpukhin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Naman</forename><surname>Goyal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Heinrich</forename><surname>Küttler</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mike</forename><surname>Lewis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wen-Tau</forename><surname>Yih</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Rocktäschel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sebastian</forename><surname>Riedel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Douwe</forename><surname>Kiela</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in neural information processing systems</title>
+		<imprint>
+			<biblScope unit="volume">33</biblScope>
+			<biblScope unit="page" from="9459" to="9474" />
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<monogr>
+		<author>
+			<persName><forename type="first">Chloe</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nevan</forename><surname>Wichers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sara</forename><surname>Price</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Marks</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jon</forename><surname>Kutasov</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2605.02087</idno>
+		<title level="m">Model spec midtraining: Improving how alignment training generalizes</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">CMMLU: Measuring massive multitask language understanding in Chinese</title>
+		<author>
+			<persName><forename type="first">Haonan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yixuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fajri</forename><surname>Koto</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifei</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hai</forename><surname>Zhao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: ACL 2024</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="11260" to="11285" />
+		</imprint>
+	</monogr>
+	<note>Yeyun Gong, Nan Duan, and Timothy Baldwin</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">On calibration of LLMbased guard models for reliable content moderation</title>
+		<author>
+			<persName><forename type="first">Hongfu</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hengguan</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiangming</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ye</forename><surname>Wang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="volume">2025</biblScope>
+			<biblScope unit="page" from="67808" to="67829" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<monogr>
+		<title level="m" type="main">WinoGrande: An adversarial Winograd schema challenge at scale. Communications of the</title>
+		<author>
+			<persName><forename type="first">Keisuke</forename><surname>Sakaguchi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Le</forename><surname>Ronan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chandra</forename><surname>Bras</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Bhagavatula</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Choi</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<publisher>ACM</publisher>
+			<biblScope unit="volume">64</biblScope>
+			<biblScope unit="page" from="99" to="106" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<monogr>
+		<author>
+			<persName><forename type="first">Team</forename><surname>Olmo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pete</forename><surname>Walsh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luca</forename><surname>Soldaini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dirk</forename><surname>Groeneveld</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyle</forename><surname>Lo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shane</forename><surname>Arora</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Akshita</forename><surname>Bhagia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuling</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shengyi</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matt</forename><surname>Jordan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nathan</forename><surname>Lambert</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dustin</forename><surname>Schwenk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oyvind</forename><surname>Tafjord</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Taira</forename><surname>Anderson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">David</forename><surname>Atkinson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Faeze</forename><surname>Brahman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><surname>Clark</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2501.00656</idno>
+		<title level="m">Pradeep Dasigi, Nouha Dziri, and 24 others. 2024. 2 OLMo 2 Furious</title>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Just ask for calibration: Strategies for eliciting calibrated confidence scores from language models fine-tuned with human feedback</title>
+		<author>
+			<persName><forename type="first">Katherine</forename><surname>Tian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Mitchell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Allan</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Archit</forename><surname>Sharma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rafael</forename><surname>Rafailov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huaxiu</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chelsea</forename><surname>Finn</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christopher</forename><forename type="middle">D</forename><surname>Manning</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2023 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="page" from="5433" to="5442" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Language models don&apos;t always say what they think: Unfaithful explanations in chain-ofthought prompting</title>
+		<author>
+			<persName><forename type="first">Miles</forename><surname>Turpin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julian</forename><surname>Michael</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ethan</forename><surname>Perez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Samuel</forename><surname>Bowman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="74952" to="74965" />
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Self-Instruct: Aligning language models with self-generated instructions</title>
+		<author>
+			<persName><forename type="first">Yizhong</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yeganeh</forename><surname>Kordi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Swaroop</forename><surname>Mishra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alisa</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><forename type="middle">A</forename><surname>Smith</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Daniel</forename><surname>Khashabi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hannaneh</forename><surname>Hajishirzi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 61st annual meeting of the association for computational linguistics</title>
+		<meeting>the 61st annual meeting of the association for computational linguistics</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+			<biblScope unit="volume">1</biblScope>
+			<biblScope unit="page" from="13484" to="13508" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<analytic>
+		<title level="a" type="main">MMLU-Pro: A more robust and challenging multi-task language understanding benchmark</title>
+		<author>
+			<persName><forename type="first">Yubo</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xueguang</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ge</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuansheng</forename><surname>Ni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Abhranil</forename><surname>Chandra</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiguang</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiming</forename><surname>Ren</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Aaran</forename><surname>Arulraj</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuan</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ziyan</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tianle</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Max</forename><surname>Ku</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alex</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rongqi</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Yue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenhu</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="95266" to="95290" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">DoReMi: Optimizing data mixtures speeds up language model pretraining</title>
+		<author>
+			<persName><forename type="first">Sang</forename><surname>Michael Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hieu</forename><surname>Pham</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xuanyi</forename><surname>Dong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanxiao</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifeng</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Percy</forename><forename type="middle">S</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Quoc</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tengyu</forename><surname>Le</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Adams</forename><forename type="middle">Wei</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Yu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<biblScope unit="volume">36</biblScope>
+			<biblScope unit="page" from="69798" to="69818" />
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Can LLMs express their uncertainty? an empirical evaluation of confidence elicitation in LLMs</title>
+		<author>
+			<persName><forename type="first">Miao</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiyuan</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyang</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yifei</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jie</forename><surname>Fu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junxian</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bryan</forename><surname>Hooi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="volume">2024</biblScope>
+			<biblScope unit="page" from="23650" to="23678" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<monogr>
+		<author>
+			<persName><forename type="first">An</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Anfeng</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Baosong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Beichen</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chang</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengen</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chenxu</forename><surname>Lv</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chujie</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dayiheng</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fan</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fei</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Feng</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Ge</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haoran</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Huan</forename><surname>Lin</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2505.09388</idno>
+		<title level="m">Jialong Tang, and 41 others. 2025a. Qwen3 technical report</title>
+		<imprint/>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Emmanuel Candes, and Tatsunori Hashimoto. 2025b. Synthetic continued pretraining</title>
+		<author>
+			<persName><forename type="first">Zitong</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Neil</forename><surname>Band</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuangping</forename><surname>Li</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">International Conference on Learning Representations</title>
+		<imprint>
+			<biblScope unit="volume">2025</biblScope>
+			<biblScope unit="page" from="44379" to="44421" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Transforming classifier scores into accurate multiclass probability estimates</title>
+		<author>
+			<persName><forename type="first">Bianca</forename><surname>Zadrozny</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charles</forename><surname>Elkan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the eighth ACM SIGKDD international conference on Knowledge discovery and data mining</title>
+		<meeting>the eighth ACM SIGKDD international conference on Knowledge discovery and data mining</meeting>
+		<imprint>
+			<date type="published" when="2002">2002</date>
+			<biblScope unit="page" from="694" to="699" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<monogr>
+		<author>
+			<persName><forename type="first">Urchade</forename><surname>Zaratiana</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mary</forename><surname>Newhauser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">George</forename><surname>Hurn-Maloney</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ash</forename><surname>Lewis</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2605.07982</idno>
+		<title level="m">GLiGuard: Schemaconditioned classification for LLM safeguard</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">HellaSwag: Can a machine really finish your sentence?</title>
+		<author>
+			<persName><forename type="first">Rowan</forename><surname>Zellers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ari</forename><surname>Holtzman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yonatan</forename><surname>Bisk</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ali</forename><surname>Farhadi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Choi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 57th annual meeting of the association for computational linguistics</title>
+		<meeting>the 57th annual meeting of the association for computational linguistics</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="4791" to="4800" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<author>
+			<persName><forename type="first">Wenjun</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuchi</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ryan</forename><surname>Mullins</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ludovic</forename><surname>Peran</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joe</forename><surname>Fernandez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hamza</forename><surname>Harkous</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Karthik</forename><surname>Narasimhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Drew</forename><surname>Proud</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piyush</forename><surname>Kumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bhaktipriya</forename><surname>Radharapu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Olivia</forename><surname>Sturman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Oscar</forename><surname>Wahltinez</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2407.21772</idno>
+		<title level="m">Shield-Gemma: Generative AI content moderation based on Gemma</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">SGLang: Efficient execution of structured language model programs</title>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liangsheng</forename><surname>Yin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhiqiang</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chuyue</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><forename type="middle">H</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shiyi</forename><surname>Cao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Christos</forename><surname>Kozyrakis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Clark</forename><forename type="middle">W</forename><surname>Barrett</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Advances in neural information processing systems</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="page" from="62557" to="62583" />
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">AGIEval: A human-centric benchmark for evaluating foundation models</title>
+		<author>
+			<persName><forename type="first">Wanjun</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruixiang</forename><surname>Cui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yiduo</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yaobo</forename><surname>Liang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Lu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yanlin</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amin</forename><surname>Saied</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Duan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the association for computational linguistics: NAACL 2024</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="2299" to="2314" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

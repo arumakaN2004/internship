@@ -1,0 +1,1458 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Distilling Small Query Planners for Catalog Search: What Should the Training Data Contain?</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability status="unknown"><licence/></availability>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Tamas</forename><surname>Madl</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="laboratory">Austrian Research Institute for Artificial Intelligence (OFAI)</orgName>
+								<address>
+									<settlement>Vienna</settlement>
+									<country key="AT">Austria</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Stephanie</forename><surname>Gross</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="laboratory">Austrian Research Institute for Artificial Intelligence (OFAI)</orgName>
+								<address>
+									<settlement>Vienna</settlement>
+									<country key="AT">Austria</country>
+								</address>
+							</affiliation>
+						</author>
+						<author>
+							<persName><forename type="first">Brigitte</forename><surname>Krenn</surname></persName>
+							<affiliation key="aff0">
+								<orgName type="laboratory">Austrian Research Institute for Artificial Intelligence (OFAI)</orgName>
+								<address>
+									<settlement>Vienna</settlement>
+									<country key="AT">Austria</country>
+								</address>
+							</affiliation>
+						</author>
+						<title level="a" type="main">Distilling Small Query Planners for Catalog Search: What Should the Training Data Contain?</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date/>
+						</imprint>
+					</monogr>
+					<idno type="MD5">77B2E2F6AAD861232E7C9B66743614BF</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:59+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>Catalog search needs natural-language requests translated into executable queries in a proprietary query language, and operators often prefer a small planner they can host themselves. We distill teacher queries into 9B and 27B planners for a commercial accommodation catalog and test the frozen training recipes on a sealed test set of 400 new requests with sourcebacked labels. Distillation raises exact resultset accuracy by 9.4 percentage points (95 % CI [6.0, 12.8]) at 9B and 6.1 [3.6, 8.7] at 27B, and per-request F1 by 13.2 and 9.3 points. The improvement at 9B remains significant after adjusting for multiple comparisons in a preregistered test, is consistent across three training seeds and holds after an expert-adjudicated label audit. The 27B student is within half a point of a frontier API model, and the 9B student needs 3.75× fewer GPU-seconds per request than the 27B student; a ternary 27B student matches the 16-bit one with 6.9 GiB of weights. We then ask what the training data should contain and how distillation combines with deterministic rewrite rules. Training queries that spell out catalog-specific alternatives do not help by themselves: the student copies, for example, the expanded location alternatives but omits the conditions that restrict them. Deleting them before the rewrite rules recovers most of its losses and makes it the most accurate 27B student. Adding the alternatives with deterministic rules at serving time instead complements distillation, widening the lead of the 9B student over its base by a further 4.6 points [2.1, 7.2].</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="1">Introduction</head><p>This work comes from an industry-research collaboration with a hospitality software provider that builds catalog search for its customers. The provider plans to integrate a distilled query planner into its product to lower cost and improve data privacy and control. The planner must produce ex-ecutable queries for the existing search interface, return complete result sets and be adaptable to future customer catalogs. One query lets the search engine evaluate the whole catalog without requiring an LLM to process each record. Before integration, we measure the accuracy and serving cost of candidate planners on an accommodation catalog of the provider.</p><p>Distillation from a stronger teacher is the natural way to build such a planner. It raises a design question that public text-to-SQL benchmarks rarely expose: what should the training data contain? A teacher query can be compact and leave catalogspecific alternatives, such as searching every field that may hold a place name, to deterministic rules applied at serving time. Or it can spell these alternatives out so that the student learns them. Spelling them out carries a risk: a student that imitates a correct query only in part may learn an alternative without the condition that makes it valid. Other additions, such as hard negatives or targets for a second schema, raise the same question.</p><p>We study these questions on a commercial accommodation catalog of 781 records, queried through a proprietary language. We distill 9B and 27B planners from teacher queries and confirm the frozen recipes on 400 sealed test requests (Figure <ref type="figure">1</ref>). We contribute (i) evidence from a preregistered test, three training seeds and an expertadjudicated label audit that distillation gives small, self-hostable planners reliable gains ( §3); (ii) a tested explanation of why training queries that spell out alternatives do not help by themselves ( §4); and (iii) the serving trade-offs between 9B, 27B, 4-bit and ternary students ( §5). Appendix Table <ref type="table" target="#tab_2">6</ref> lists the main claims with their evidence.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>arXiv:2612.21192v1 [cs.</head><p>LG] <ref type="url" target="https://arxiv.org/abs/2612.21192v1">13 Dec 2026</ref> </p><p>35 40 45 50 55 60 65 70 9B 27B 39.0 +9.4 48.2 +6.1 Sol (API) 54.8 (a) Raw queries base model distilled student 48.4 54.3 35 40 45 50 55 60 65 70 9B 27B 46.0 +14.0 61.5 +4.5 Sol (API) 69.2 (b) With the same rewrite layer 60.0 66.0</p><p>Exact result-set accuracy, 400 sealed test requests (%)</p><p>Figure <ref type="figure">1</ref>: Distillation improves both planners. Exact accuracy on 400 sealed test requests, raw and with the rewrite layer (+layer, §2.4); students are five-fold means. At 9B the layer widens the distillation gain from 9.4 to 14.0 points (pre-registered interaction +4.6 [+2.1, +7.2]); at 27B the two partly overlap. Dashed: frontier API model.</p><p>2 Task, data and evaluation</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.1">Planners and supervision</head><p>The planner translates each request into one query in the catalog search DSL, which is executed over an Elasticsearch index of property records with structured fields and free-text descriptions. Queries combine exact filters on structured fields and lexical phrase matches on text fields. The DSL also has embedding-based predicates; the shared prompt excludes them, so that result sets do not depend on a retrieval threshold, and the students almost never use them (at most 2 of 400 test queries per checkpoint; 9B base: 83). The executor is frozen across all systems. For example, "Are there any chalets in Méribel Village with 2 bathrooms?" becomes a conjunction of a building-type filter, a sub-resort phrase match and a bathroom filter (Appendix C.2). Students are LoRA adapters <ref type="bibr" target="#b14">(Hu et al., 2022</ref>) on Qwen3.5-9B and Qwen3.8-27B (Qwen <ref type="bibr">Team, 2026)</ref>, trained to generate the query for a request under a shared system prompt. Training targets are teacher queries, mainly from Kimi-K3 <ref type="bibr" target="#b16">(Kimi Team, 2026)</ref>, chosen for accuracy and cost in an 89-request pilot; Kimi-K3 wrote 97 % of the 27B targets, and GPT-OSS-120B (OpenAI, 2025) wrote the rest, for requests where no Kimi-K3 query passed. A teacher query enters the training data only if its execution reproduces the labeled result set of the training request, a form of rejection sampling <ref type="bibr" target="#b43">(Zelikman et al., 2022;</ref><ref type="bibr" target="#b34">Singh et al., 2024)</ref>. Because the filter checks a single index, it can admit queries that are right for the wrong reason <ref type="bibr" target="#b10">(Guu et al., 2017;</ref><ref type="bibr" target="#b47">Zhong et al., 2020)</ref>. Failed training requests were retried up to six times with feedback summarizing missed and extra records; labels of held-out requests were never used. The 27B student ends with a short correction stage: Sol (OpenAI, 2026a), a frontier API model, rewrote targets for 130 training requests with feedback on missed and extra records, and the student is trained for 32 more updates on the 35 that passed the filter. We call the training data, prompt and hyperparameters of a student its recipe. Table <ref type="table" target="#tab_0">1</ref> names the configurations; Appendix D records full exposure.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.2">Development and test sets</head><p>Both sets contain English requests with explicit, checkable conditions, for example "40-65 m 2 " rather than "about 50 m 2 ". Gemini 2.5 Flash <ref type="bibr" target="#b2">(Comanici et al., 2025)</ref> generated the 457 development requests from one prompt with per-category quotas, for example needs of user groups, synonyms, spelling variants, negations, optional properties (labeled as required) and combinations of up to six conditions. To find the reference set for each request, Astra (OpenAI, 2026b) translated the request into explicit requirements and extracted facts, with verbatim quotes and source fields, from all 781 cat-alog records. A deterministic evaluator applied the requirements to these facts for all 457 × 781 pairs, so a corrected fact or rule updates every affected label. The 321 requests without unresolved evidence or interpretation (243 nonempty and 78 empty reference sets) form the development set. Related requests, such as paraphrases of one source request, form a family (249 families); the five folds keep families together, so no checkpoint predicts a request whose family it trained on.</p><p>Because the development requests were reused for selection, we froze all recipes and tested them on a sealed test set of 400 new requests, none related to another (each forms its own family), with 300 nonempty and 100 empty reference sets. Astra generated 988 candidate requests with a new prompt and a seeded coverage plan: 60 % follow the frequency of condition types in the development requests and 40 % are harder cases, such as alternatives, exclusions and numeric boundaries. Candidates were checked for duplicates against all 44,278 earlier request texts. Two independent interpreters (Claude Sonnet 5, <ref type="bibr">Anthropic, 2026b;</ref><ref type="bibr">DeepSeek V4 Pro, DeepSeek, 2026)</ref> translated each request into explicit requirements, and Claude Opus 5.5 <ref type="bibr">(Anthropic, 2026a</ref>) adjudicated disagreements; where a request introduced a condition that the existing facts did not cover, DeepSeek V4 Pro and Gemini 3.8 Flash extracted the missing facts from the records. None of these models, nor Astra, is evaluated as a teacher or comparator on the test set. Of the 988 candidates, 658 could be resolved under the label policy, and the 400 were drawn from these with a fixed quota of 300 nonempty and 100 empty requests. The test set therefore measures new, resolvable requests on the same catalog and label policy; it is not a sample of live traffic.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.3">Evaluation</head><p>Metrics. The primary, pre-registered metric is exact result-set accuracy: a prediction counts only if its result set equals the reference exactly, with no top-k cutoff, and queries that fail to parse or execute count as wrong. As in text-to-SQL execution accuracy, a result with ten of eleven correct records scores zero. We therefore also report mean per-request F1 between the returned and reference sets, assigning a score of 1 when both sets contain identical record IDs, including when both are empty. Differences are in percentage points.</p><p>Pre-registration and statistics. We fixed the data protocol before generating the test requests, and the analysis plan before any system was scored on them <ref type="bibr">(van Miltenburg et al., 2021;</ref><ref type="bibr" target="#b31">Recht et al., 2019;</ref><ref type="bibr" target="#b44">Zhang et al., 2024)</ref>. Five tests were registered, with Holm correction over the five: the 9B distillation gain (H1), its interaction with the rewrite layer (H2), and three tests of the placeexpanded student ( §4), which is trained on queries that spell out every place alternative: against the 27B student with the layer (H3a), and against the compact continuation, a control trained in the same way on the original compact queries, on the first fold (fold 0), raw (H3b) and with the layer (H3c). A test-set student score is the mean accuracy of its five fold checkpoints, each a complete planner that predicts every request (not an ensemble). Intervals are 95 % paired bootstrap intervals over requests (10,000 resamples); they describe request sampling, and training-seed variation is reported separately. Further comparisons form a separate secondary family (Appendix Table <ref type="table" target="#tab_1">4</ref>).</p><p>Label audit. We audited the 152 request-record judgments that could lower the measured 9B gains (H1, H2). An independent LLM review, blind to model predictions, resolved 137 and confirmed five reference corrections; nine depend on a fact that the records do not state. Two domain experts judged the remaining six independently, agreeing on five and disagreeing on one (Appendix C.4). Applying the agreed corrections does not change system scores by more than 0.5 points or alter any confirmatory conclusion.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="2.4">Rewrite layer</head><p>A catalog can store the same fact in several places: a village may appear in a structured location field, in an address or only in a text description. Between planner and executor we place a frozen, deterministic rewrite layer with no learned component. It only adds alternatives to a query: further ways in which a condition can be met in this catalog, joined to it by OR, to cover variation in fields, listing types, descriptions, amenities and spelling. For example, it searches a place name in every field that may hold it and includes Studio listings in apartment requests. Some added alternatives need a guard, a condition that stops them from matching records outside the requested scope; for example, a description that mentions a village counts only if the structured location in the record does not contra-</p><p>Exact % F1 System Raw +layer Raw +layer 9B base 39.0 46.0 58.9 64.1 9B student 48.4 60.0 72.1 80.5 9B SQL adapter 33.2 39.2 51.6 56.7 27B base 48.2 61.5 71.3 79.4 27B student 54.3 66.0 80.7 86.8 27B SQL adapter 51.8 64.8 75.4 83.8 Place-expanded 53.5 64.5 80.4 88.1 Compact cont. (fold 0) 52.5 66.8 78.3 87.8 Sol (API) 54.8 69.2 82.2 90.2 Kimi-K3 teacher (API) 54.5 69.8 --GPT-OSS-120B (local) 49.5 63.0 75.1 85.1 Registered test pts [95 %] Holm p H1 9B studentbase +9.4 [+6.0, +12.8] 0.0005 H2 9B student × layer +4.6 [+2.1, +7.2] 0.0012 H3a 27Bexpanded, +layer +1.4 [-0.7, +3.6] 0.41 H3b expandedcompact -0.2 [-3.5, +3.0] 1.00 H3c expandedcompact, +layer -3.5 [-6.5, -0.8] 0.09</p><p>Table 2: Test-set exact accuracy, per-request F1 and the five registered tests; students are five-checkpoint means. +layer F1 covers 398 requests (Appendix A.1). H3b/H3c use the fold-0 checkpoints, as registered; tests are raw unless marked +layer. Intervals are unadjusted, so H3c excludes zero while its Holm-adjusted p does not pass. More comparisons: Appendix Table 4. dict it. Candidate alternatives come from catalog text and from paraphrases generated by Sol, which also judged every candidate offline; every newly matched record was checked in context. The rules were developed on the development requests (Appendix F.2). They combine field mappings for this schema with alternatives derived from the catalog. All planners use the same layer version, and we report each result both on the original query of the planner (raw) and after applying the layer (+layer). We call a query compact if it states each condition once, leaving the alternatives to the layer, and expanded if it already spells them out.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="3">Distillation results</head><p>Distillation improves both planners. On test requests the 9B student reaches 48.4 %, up from 39.0 % for its base, a gain of +9.4 points [+6.0, +12.8] (H1). The 27B student gains +6.1 [+3.6, +8.7] over its base. Per-request F1, which credits partially correct result sets, shows larger gains: the 9B student rises from 58.9 to 72.1 and the 27B student from 71.3 to 80.7 (Appendix A.1).</p><p>Most of the improvement of the 27B student comes from ordinary distillation, which brings it to 52.4 % before the correction stage. The correction stage mainly helps on requests whose correct result set is empty: on the 100 such test requests it beats a control that trains the same 32 updates on origi-nal targets by +3.8 points [+1.4, +7.0] (Appendix Table <ref type="table">7</ref>).</p><p>Public SQL transfers unevenly. Training on public Spider SQL <ref type="bibr" target="#b42">(Yu et al., 2018)</ref> instead of catalog queries (the SQL adapter) raises the 27B base by 3.5 points but lowers the 9B base by 5.8. Distillation on catalog queries thus leads by 15.2 points at 9B, although the 9B SQL adapter had four times the updates, and by 2.6 at 27B (Appendix C.6). On BIRD, the same recipe trained on its own SQL adds +1.24 points [-0.52, +3.06] to the 27B base (Appendix H): training pays off mainly where the base model does not already know the query language.</p><p>The rewrite layer adds to distillation. The frozen layer improves exact accuracy by 6 to 15 points for every system in Table <ref type="table">2</ref>, for most by more on test requests than on the development requests it was built from (27B student: 11.7 against 9.0 points; Appendix Table <ref type="table" target="#tab_3">8</ref>).</p><p>At 9B distillation and the layer are complementary. The layer increases the advantage of the 9B student over its base from 9.4 to 14.0 points, an interaction of +4.6 [+2.1, +7.2] (H2). This is not simply the repair of queries that fail to run: 3.80 of the 4.60 points arise on requests where the queries of both models execute (Appendix G). Two additional seeds, run on different hardware, reproduce both effects (SD of the gain across seeds 0.13 points; Appendix</p><p>Table 13): across three seeds the gain is +8.73 [+5.52, +12.07] and the interaction +3.98 [+1.50, +6.58] (intervals resample requests and seeds). With the six audited label corrections ( §2.3) they are +8.65 [+5.30, +12.05] and +5.10 [+2.60, +7.70] for the original seed. The interaction is smaller in F1 (+3.0 points) but remains positive (Appendix A.1). At 27B the effects overlap instead: the layer narrows the advantage of the student over its base from 6.1 to 4.5 points, so part of what the 27B student learns the layer would have supplied anyway.</p><p>4 What fails when the planner is trained on expanded queries?</p><p>If the rewritten queries provided by the layer are correct, a student trained on the rewritten queries might learn them and make the layer unnecessary. We tested this for place-name search, the largest component in the rewrite layer during development.</p><p>Design. Starting from the 27B student, we trained for 64 more updates on its own training rows, with every location predicate expanded to all fields that may hold the place, applying type and description templates of the layer, a guard wherever the catalog needs one, and each target re-verified to return exactly its reference set. The compact continuation trains the same rows for the same 64 updates on the original compact queries, so the two differ only in their targets; it was registered for fold 0, the expanded student for all folds (H3a-c).</p><p>The student adopts the expansion, but accuracy does not improve. The place-expanded student writes the expanded form in 255 of 400 testset queries; the compact continuation never does. Yet raw accuracy does not change (-0.2 points [-3.5, +3.0] on fold 0, H3b; +0.2 [-2.0, +2.5] over five folds), and with the layer the expanded student is 3.5 points lower (H3c; Table <ref type="table">2</ref>). Asking for the expanded form in the prompt makes it more frequent but not more accurate (Appendix Table <ref type="table" target="#tab_4">9</ref>).</p><p>Expansions without guards defeat an additive layer. In 199 of the 255 expanded queries, the place needs a guard, as in the training targets. Only 72 of these queries include one (71 exactly as in the targets); the other 127 do not, and they include 20 of the 25 losses of the student against the compact continuation. An unguarded expansion matches every record whose text mentions the place, including records located elsewhere. The layer cannot repair this: it adds the correct, guarded alternative, but adding an alternative never removes a broader one (Figure <ref type="figure">2</ref>). We tested this explanation by editing the queries of the two fold-0 checkpoints with a labelfree rule that deletes the text-field alternatives of a place wherever a structured field already matches it.</p><p>Removing the expansions of the student before applying the layer recovers 19 of its 25 losses against the compact continuation and loses none of its 11 wins; with two further requests that also become correct, it rises from 253 to 274. Inserting the same expansions into the queries in the compact continuation causes exactly those 19 losses. Reweighting the loss does not fix this in a fold-0 development pilot: upweighting the guard tokens lowers guard use, and upweighting the token that opens a guard raises it (8 of 27 required guards) but suppresses needed place alternatives (Appendix F.3).</p><p>The problem is the interface, not expansion as such. With its expansions removed, the expanded</p><p>Request: accommodation in place x. S: structured location matches x; T : text mentions x; C: structured location contradicts x. Expanded target: S ∨(T ∧¬C) Student emits: S ∨T Layer adds its guarded alternative: S ∨ T ∨ (T ∧ ¬C) = S ∨ T A record that mentions x but lies elsewhere still matches. 60 65 70 Exact accuracy, with rewrite layer (%) Place-expanded student, emitted routes removed Compact continuation, those routes inserted 63.2 62.0 27B student 64.5 as generated after intervention 68.5 66.8 Figure 2: An additive rewrite cannot repair an unguarded expansion. Top: schematic with one text field. Bottom: the edited fold-0 queries. Removing the expansions of the place-expanded student recovers 19 of its 25 losses against the compact continuation; inserting those expansions into the compact continuation causes the same 19 losses. 27B student 9B 16-bit 4-bit ternary Sol Exact, +layer (%) 60.0 66.0 66.0 66.9 69.2 Exact, raw (%) 48.4 54.3 53.9 53.7 54.8 Weights (GiB) 17.7 51.2 15.7 6.9 -Latency, 1 req. (s) 3.3 10.9 4.4 -4.1 GPU-s, vLLM, 16 req. 0.31 1.18 ---GPU-s, llama.cpp, 1 req. --4.62 2.31 -API cost (USD/req.) ----0.0024 Table 3: Serving on one NVIDIA GB10 workstation (Sol: API, with network); model time only. 16-bit models under vLLM, 4-bit and ternary under llama.cpp (Appendix Tables 10, 16, 18).</p><p>student scores 68.45 % on test requests, above the 27B student with the layer (66.0 %) at all five checkpoints. It also beats the compact continuation trained for the same number of updates (66.85 %). Instead of discarding expanded targets, one can thus reduce the queries to compact form before the layer: whether a learned behavior helps depends on how it combines with the serving rules.</p><p>5 Deployment trade-offs Accuracy and cost. The 9B student needs 3.75× fewer GPU-seconds per request than the 16-bit 27B student, at a cost of 6 points with the layer, and loses 3.0 points raw and 4.9 with the layer when quantized to 4 bits (Appendix E.1). The 27B student is level with Sol (-0.4 points [-2.7, +1.9])</p><p>and ahead of GPT-OSS-120B (+4.8 [+2.5, +7.3]); with the layer, whose lexical variants Sol judged, Sol leads by 3.2 [+1.3, +5.3].</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Distillation on a ternary base preserves task accuracy.</head><p>The same recipe on Bonsai-2 27B (Pris-mML, 2026) reaches 66.9 % with the layer from a 6.7 GiB base plus a 0.2 GiB adapter, level with the 4-bit student (-0.20 points [-1.45, +1.00] raw) and +5.40 [+3.00, +7.75] above the untrained 16bit model it was converted from. The adapter is trained on a 16-bit copy of the ternary weights and used with the ternary file. In the same runtime it halves GPU-seconds per request and needs 9.6 instead of 17.6 GiB of memory (Appendix E.2).</p><p>Transfer varies by model and catalog. On the catalogs of two other providers, the 27B student is -13.8 [-20.0, -7.6] points below its base on the larger one (200 requests), and -10.4 [-16.0, -4.6] once a syntax error that the parser rejects is removed, so most of the loss is semantic. The 9B student gains +16.4 [+8.4, +25.1] on the smaller one (110 requests). The rules of the layer read fields these catalogs lack, so a new catalog needs its own distillation data and a port of the rules (Appendix A).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="6">Lessons for practitioners</head><p>Specify the planner-rule contract. Checking a teacher query by execution shows that the query is right as a whole, not that a student learns its interdependent parts together. Here the student learned place alternatives without their guards, and a layer that only adds alternatives cannot remove one that is too broad. Either keep the alternatives out of the planner output, so the rules expand an atomic predicate, or normalize the query before rewriting it; and test the planner together with the rules.</p><p>Not every addition to the training data helps.</p><p>In development experiments, preference training on hard negatives (execution-checked wrong queries made by editing correct ones) never beat a supervised continuation with the same number of updates, and in a five-fold run on an earlier request pool it lowered accuracy by 3.9-4.8 points. Adding targets written for a second, renamed schema of the same catalog left every outcome on 61 heldout development requests unchanged, under both schemas. Targets with verified spelling variants produced incomplete queries and repetition loops <ref type="bibr" target="#b13">(Holtzman et al., 2020;</ref><ref type="bibr" target="#b38">Welleck et al., 2020)</ref> (Appendices B and F.5). Here, effort was better spent on verified targets for the catalog at hand.</p><p>Re-test on sealed requests. Several development effects, including the expanded-target advantage, did not survive the sealed test set, which an LLM pipeline with source-backed labels made practical to build.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="7">Related work</head><p>Distillation for query generation. Sequencelevel distillation <ref type="bibr" target="#b15">(Kim and Rush, 2016)</ref> and verified self-training <ref type="bibr" target="#b43">(Zelikman et al., 2022;</ref><ref type="bibr" target="#b34">Singh et al., 2024)</ref> underlie our training. In text-to-SQL, execution-filtered teacher or self-generated queries train smaller models <ref type="bibr" target="#b40">(Yang et al., 2024;</ref><ref type="bibr" target="#b29">Pourreza and Rafiei, 2024;</ref><ref type="bibr" target="#b21">Li et al., 2024;</ref><ref type="bibr" target="#b46">Zhong et al., 2024;</ref><ref type="bibr" target="#b11">He et al., 2025;</ref><ref type="bibr" target="#b45">Zhang et al., 2025;</ref><ref type="bibr">Li et al., 2025a)</ref>, and small fine-tuned models already emit executable API or Elasticsearch queries <ref type="bibr" target="#b3">(Daiber et al., 2025;</ref><ref type="bibr" target="#b39">Xue et al., 2025)</ref>. Text-to-SQL work mostly uses public, multi-database benchmarks <ref type="bibr" target="#b42">(Yu et al., 2018;</ref><ref type="bibr">Li et al., 2023b;</ref><ref type="bibr" target="#b47">Zhong et al., 2020;</ref><ref type="bibr" target="#b35">Stoisser et al., 2025)</ref>; we study one proprietary language and vary how much catalog-specific behavior the training queries spell out. Output representation changes parsing accuracy <ref type="bibr" target="#b9">(Guo et al., 2019</ref><ref type="bibr" target="#b8">(Guo et al., , 2020;;</ref><ref type="bibr" target="#b6">Gan et al., 2021;</ref><ref type="bibr" target="#b12">Herzig et al., 2021)</ref>, and target complexity must suit the student <ref type="bibr" target="#b48">(Zhou et al., 2020;</ref><ref type="bibr">Li et al., 2025b)</ref>. Unlike schema-linking and repair methods <ref type="bibr" target="#b24">(Lin et al., 2020;</ref><ref type="bibr">Li et al., 2023a;</ref><ref type="bibr" target="#b28">Pourreza and Rafiei, 2023;</ref><ref type="bibr" target="#b36">Talaei et al., 2024;</ref><ref type="bibr" target="#b33">Shen et al., 2025;</ref><ref type="bibr" target="#b18">Lee et al., 2026)</ref>, our layer is held fixed; we ask how it combines with distilled planners and whether its behavior can move into their targets <ref type="bibr" target="#b41">(Yu et al., 2024)</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head n="8">Conclusion</head><p>Distilling teacher queries gives small, self-hostable planners reproducible gains on sealed test requests, and the 27B student matches a frontier API model.</p><p>Training targets and serving rules must be designed together: a student trained on expanded targets learned the alternatives but not their guards, yet with its expansions deleted before the rules it is the most accurate 27B student. Combined with these rules, the 9B student answers 60.0 % of test requests exactly at about a quarter of the GPU time used by the 27B student, and the ternary 27B student answers 66.9 % from 6.9 GiB of weights, so both serve on a single workstation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Limitations</head><p>Scope. We study one commercial catalog and one proprietary query language. The distilled planner is intended for product integration but has not yet been evaluated in production. Test requests are LLM-generated and labels are LLM-adjudicated against the source records of the catalog, under the same policy and fact base as the development set; neither is a sample of live traffic. Against 124 manually labeled control pairs, the development labels agree on 114 and disagree on 2 (Appendix C.5).</p><p>Other catalogs need their own distillation data ( §5).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Selection and seeds.</head><p>The 321 development requests were reused for model and rule development, and the 27B student was the best of nine named configurations compared on them; a retrospective analysis estimates that this selection inflates its development score by about 3-8 requests. The test set addresses this directly: the 27B student gains +6.1 points [+3.6, +8.7] over its base, against +5.3 on development. The 9B recipe was retrained at three seeds (seed SD 0.13 points for the gain of H1 and 0.33 for the interaction); for the 27B student, a second seed of its final stage reproduced its test-set contrasts (+7.0 against +6.1 points over the base), but full training was not repeated (Appendix C.3).</p><p>Design choices behind the labels. Reference sets and training targets also depend on choices we did not vary: the DSL specification (for example, a negation must sit inside a conjunction with a positive condition, because a standalone negation would return almost the whole catalog unranked), the catalog schema, how requests were generated and labeled, the label policy that treats every stated preference as required, the planning system prompt, the teacher and the training recipes. Other choices could change both the targets and the measured accuracies.</p><p>The rewrite layer. The rules were designed after inspecting misses on the development requests. Sol judged the lexical variants (and paraphrased some of them), so comparisons with Sol under the layer are not neutral. Reconfigured only for new field names, the layer raises the 27B student from 54.2 to 64.8 % on a copy of the same catalog with every field renamed; porting its catalog-specific rules to other catalogs is future work.</p><p>Controls. The 9B and 27B students differ in more than size: they build on different Qwen re-leases (3.5 and 3.8), and the 27B student has four times the updates (256 against 64), translated training requests and a correction stage. Neither the size comparison nor the public-SQL interaction therefore shows the effect of model size alone; with the same number of updates, the 27B student still leads by 3.2 points. The mechanism of §4 rests on query edits for one matched pair of fold-0 checkpoints (Appendix F.4).</p><p>Timings. Timings cover model serving only, mix vLLM and llama.cpp runtimes, and include network delay for API models (Appendix E).</p><p>Ethics and Data Statement</p><p>Data and permissions. The accommodation catalog and the development request texts are the proprietary data of an accommodation-catalog provider, used under agreement for this research; they are not released. The records describe accommodation properties, and the requests are LLMgenerated or were written by a project team member for evaluation; no user logs or personal data are involved, which we checked by inspecting the record fields and the request sources. An anonymous supplement accompanies the manuscript with aggregate results, analysis artifacts and provenance. The complete code, trained adapters, prompts, request texts and labels are retained in a private project archive; no public code or model release is authorized. The experiment descriptions, configuration records and statistical specification document the procedure; access to proprietary artifacts requires the owner's permission. Licences and intended use. Qwen3.8-27B and Qwen3.5-9B are released under Apache-2.0, GPT-OSS-120B under Apache-2.0 and Kimi-K3 under its own licence; Spider is CC BY-SA 4.0; vLLM is Apache-2.0 and llama.cpp MIT. Teacher outputs from Kimi-K3 and from the frontier API model Sol (which wrote the correction stage) were used to train a task-specific student under the providers' terms. The work and the archived adapters are intended for research on catalog search over this DSL (accommodation requests), not as generalpurpose models. Risks. A deployed student returns wrong or incomplete result sets without warning (exact-set accuracy 48-66 % for the 9B and 27B students on the test set; per-request F1 72-87), which in a booking context can hide suitable accommodation or show unsuitable ones; the rewrite layer, monitoring and a human-in-the-loop booking step are the mitigations we assume. Distilling from API models depends on provider terms, and the compute is reported in Appendix D.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Human annotation.</head><p>No annotators were recruited and no crowd or paid annotation was collected; the labels are LLM-adjudicated as described in §2. Two of the authors, as domain experts, judged the six interpretation cases of the label audit. Two small label sets annotated earlier by one of the authors are used for evaluation: 20 requests on a second provider's catalog (Appendix A.2) and the 124 control pairs of Appendix C.5.</p><p>AI assistance. AI assistants were used for coding and writing support under the authors' direction.</p><p>The authors designed the study, verified all results and take full responsibility for the content.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A Additional results and experimental details</head><p>The anonymous supplement contains an extended appendix with the full experimental record. This shorter appendix keeps the tables and details that the main text cites. Throughout, "+layer" is the full rewrite layer of §2.4 (called layer v3 in the tables); layer v2 is an earlier version without the syntax normalizer and the verified spelling variants.</p><p>The development set has 321 requests and the test set 400; development results are in requests and test-set results in percentage points unless stated. Further terms: a fold-k checkpoint is the student trained without fold k and scored on the held-out requests of that fold; rows are training examples; an arm is a trained variant under test and its control the matched comparison; RAW and raw both mean without the layer; empty-answer requests have an empty reference set; SFT-256 (supervised fine-tuning, 256 updates) is the 27B student before its correction stage.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.1 Per-request F1</head><p>Per-request F1 between the returned and reference record sets credits partially correct answers; it is 1 when both sets are empty and 0 for a query that fails to parse or execute. It is computed from the same cached executions as exact accuracy. +layer F1 uses the 398 requests whose rewritten queries have cached executions. Intervals are paired request bootstraps (2,000 resamples), unadjusted.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A.2 Cross-catalog transfer</head><p>Two catalogs from other providers were used during development for error analysis: catalog A (110 requests) and catalog B (200 requests). All transfer results are raw, with the shared prompt and students as means of their five fold checkpoints; intervals resample request families of each catalog.</p><p>27B student. On catalog B the 27B student is -27.6 [-40.0, -15.2] below the untrained base. Between 7 and 44 of its queries per fold fail to parse, against 22 for the base. The parser normalizer of the layer, which removes boolean_and/boolean_or wrappers with a single argument that the grammar rejects, lifts the 27B student from 140.4 to 150.2 when applied to both sides and cuts its parse failures from 20.0 to 8.4 per fold, with 0 correct answers broken. The gap narrows to -20.8 [-32.0, -9.2]: syntax explains about a quarter of the catalog-B loss, and the rest comes from wrong conditions</p><p>. The base model wraps its catalog-A queries in Markdown triple backticks (```), which the parser rejects. On catalog A, the raw lead of +9.0 [-0.4, +19.2] of the 27B student becomes -2.0 [-10.3, +7.3] once the Markdown backticks of the base are stripped, and +4.4 [-4.1, +13.5] with the normalizer on both sides. 9B student. The 9B student scores 87.0 on catalog A against 69 for the untrained 9B, +18.0 [+9.2, +27.6], and +18.2 [+9.3, +27.8] with the normalizer on both sides. The 9B base adds no backticks; parse failures fall from 13 (base) to 4.8 per fold (student). On catalog B it is level with its base: 105.2 against 104, +1.2 [-11.4, +13.2].</p><p>Reserved sets and the layer. Two reserved sets, held back from all development, were scored exactly once (20 requests on catalog A; 70 on a copy of the main catalog with every field renamed). The 27B student is +0.4 [-1.8, +3.0] against the base on the first once the backticks of the base are stripped, and -1.0 [-3.6, +0.4] on the second. The layer without its normalizer rewrote 0 queries on either set, because neither catalog has a field the layer reads.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B Additional interventions</head><p>Each row names what was changed, what it measured and on which requests; pp = percentage points of that set. Rows marked "earlier labels" were scored on all 457 development requests under an earlier labeling, or on an earlier 165-request subset; they predate the verified benchmark and are not directly comparable with the 321-request numbers of the main text. Uptake is the share of queries that use the form the targets teach.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C Benchmark and statistics</head><p>The pre-registration and the supplement call the sealed test Table <ref type="table">5</ref>: Exact and F1 contrasts on the test set. The exact column recomputes the exact-match contrasts with this bootstrap (+layer rows on the 398 covered requests), so it differs slightly from Tables <ref type="table" target="#tab_1">4</ref> and <ref type="table" target="#tab_2">6</ref>, which use all 400 requests. On nonempty requests, the raw precision and recall of the 27B student are 85.5 and 76.0 (89.3 and 90.4 with the layer).</p><p>claim development (321; requests, pts) test set (400; pts) status on test set H1 9B student -9B base, raw +40 [+27, +55] (12.5) +9.4 [+6.0, +12.8] confirmatory, supported 27B student -27B base, raw / +layer +17 [+7, +28] / +11 [0, +22] +6.1 [+3.6, +8.7] / +4.5 [+1.6, +7.5] secondary 27B student -GPT-OSS-120B, raw / +layer +12 [+1, +23] / +8 [-2, +18] +4.8 [+2.5, +7.3] / +3.0 [+0.1, +6.0] secondary 27B student -Sol, raw +9 [-1, +21] -0.4 [-2.7, +1.9] secondary 27B student -Sol, +layer +1 [-10, +12] (0.3) -3.2 [-5.3, -1.3] secondary SQL adapterbase, 9B / 27B, raw -5 / +3 (-1.6 / 0.9) -5.8 [-9.5, -2.0] / +3.5 [+1.5, +5.8] secondary distilled -SQL adapter, 9B / 27B, raw +45 [+30, +60] / +15 [+5, +26] +15.2 [+11.7, +18.8] / +2.6 [+0.8, +4.5] exploratory difference 9B -27B, raw / +layer +30 [+11, +48] / +46 [+26, +67] +12.6 [+8.5, +16.7] / +19.5 [+14.9, +24.3] exploratory H2 9B layer interaction (v3) +16 (5.0) +4.6 [+2.1, +7.2] confirmatory, supported layer gain (v3raw), per system +19 to +38 (5.9 to 11.8) +6.0 to +14.5 secondary H3a 27B studentplace-expanded student, +layer +16 [+5, +28] (5.0) +1.4 [-0.7, +3.6] confirmatory, not supported H3b place-expandedcompact continuation, fold 0, raw +7 [0, +15] (11.5) -0.2 [-3.5, +3.0] confirmatory, not supported H3c place-expandedcompact continuation, fold 0, +layer -1 [-4, +2] (-1.6) -3.5 [-6.5, -0.8] confirmatory, not supported (Holm p = 0.09) Table <ref type="table">7</ref>: Exact count and percentage on the 321 development requests (test-set confirmation: Table <ref type="table" target="#tab_1">4</ref>). SFT-256 is the 27B student before its correction stage; the seed-620 row re-runs only that stage. The +v2 and +v3 columns apply layers v2 and v3 to the same queries. The 9B base row uses the current executor (Appendix F.1).</p><p>On development the 27B student gains +17 [+7, +28] over its base and the 9B student +40 [+27, +55]; full paired contrasts are in the extended appendix (Supplement).</p><p>request bootstraps (10,000 resamples, seed 619), in points unless stated; registered test-set tests use a two-sided paired sign-flip randomization test (10,000 draws) with Holm correction. Some testset analyses report differences in requests (of 400) with the development bootstrap, treating each test request as its own family.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.1 Inference settings</head><p>All systems receive the same system prompt and one request per call, and produce one sample. Table 12 lists the decoding settings.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.2 Worked example</head><p>One development request (Figure <ref type="figure" target="#fig_0">3</ref>), as the 27B student (fold 0 checkpoint, which held the request out) and the frozen layer handle it. Request: "Are there any chalets in Méribel Village with 2 bathrooms?"</p><p>The reference set has 11 records. The missed record, "Modern compact chalet for six" (a chalet with two bathrooms), has an empty sub_resort field and names Méribel Village only in its address, so the single-field place predicate of the student cannot reach it. The place component searches the place name in the four fields that can hold it; the other two conjuncts are untouched. On the 321, the layer moves 36 of the 27B student requests from wrong to exact (net +29 with its breaks, 208 to 237; Table <ref type="table">7</ref>).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.3 Training seeds</head><p>In a pre-registered seed experiment the 9B student recipe was retrained at seeds 620 and 621, five folds each, on an H100 rather than the GB10 that trained seed 619; the seed-619 adapters were re-scored on the H100 (193.4 of 400 against 193.6 on the GB10; the 9B base scores 159 there against 156). Table <ref type="table" target="#tab_6">13</ref> lists each seed. Seed variation (SD 0.13 points) is small against request sampling (half-width about 3.3 points). The only other model fully retrained with a second seed is SFT-256 (seed 620 minus 619: +0.4 points [-0.1, +0.9] raw on the test set; -1 request on the 321). The 27B student seed-620 twin re-seeds only its 32-update correction stage: it is +0.9 [+0.1, +1.7] above the seed-619 student raw and +7.0 [+4.3, +9.7] over the 27B base (+6.0 at seed 619).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.4 Test-set label validation</head><p>Targeted source audit of the 9B results. A paired contrast can change only where the result sets of the two systems differ. We therefore took every predicted result set of the two 9B models for which a wrong label could have lowered H1 or H2 (244 sets), collected the 152 request-record labels that decide them, and reviewed each against the full catalog records and the annotation policy, without showing model predictions. An LLM source review resolved 137 decisions from the evidence, found nine that depend on a fact the records do not state, and left six interpretation questions for domain experts; a second LLM review confirmed five reference corrections. Two experts then judged the six cases independently, with the original records. They agreed on five, four of which confirm the sealed label and one of which corrects it; the case on which the expert reviewers disagreed stays unresolved. With the six confirmed corrections applied equally to every system, the seed-619 five-checkpoint contrasts become +8.65 points [5.30, 12.05] for H1 and +5.10 [2.60, 7.70] for H2 (unadjusted paired request bootstrap). Rescoring every test-set system under the six corrections moves each score by at most 0.5 points and changes none of the five confirmatory conclusions; on the 100 registered empty-answer requests, the lead of the 27B student over its pre-correction-stage checkpoint becomes significant after Holm correction (+2.8 points [0.6, 5.8], p = 0.049).</p><p>Automated checks and coverage. The frozen evaluator of the labeler re-derives every sealed label (0 mismatches). Substituting every alternative fact extraction changes exactly one sealed label, the label the experts corrected above; it moves H1 by -0.05 points and the 27B student by +0.25. Of 988 labeled candidates, 658 were resolved; the</p><p>27B student Sol component (added to) 321, req. test, req. test, pts [95 %] 321, req. test, req. test, pts [95 %] P, place (raw query) +14 +6.4 +1.6 [-0.2, +3.5] +13 +6.0 +1.5 [-0.2, +3.5] A, amenity (raw + P) -1 +18.4 +4.6 [+2.7, +6.8] +5 +23.0 +5.8 [+3.2, +8.5] A2 guards (instead of A, raw + P) +5 +0.4 -+3 0 -T1+T2 (raw + P) +4 +6.2 +1.6 [+0.6, +2.8] +4 +8.0 +2.0 [+0.8, +3.5] L, lexical (layer v2) +7 +15.8 +4.0 [+1.9, +6.1] +12 +19.0 +4.8 [+2.8, +6.8]  <ref type="bibr">-3 [-8, +2]</ref>, two gains and five losses). Timings exclude the rewrite layer (on CPU) and database execution. Panel C puts all four configurations on one runtime (llama.cpp fork 3b19c377, same 64 prompts, one server at a time, memory measured once the server is ready), where the 16-bit 27B/9B ratio is 3.52 (concurrency 1) and 3.49 (concurrency 4). * The 4-bit 9B loses 9 of 321 development requests [-18, -1] (Appendix E.1). Full conditions and API costs: Table <ref type="table" target="#tab_2">16</ref>.</p><p>raw query (27B student) boolean_and(filter(building_type == "Chalet"), match_phrase(sub_resort, "Méribel Village"), filter(bathrooms &gt;= 2)) -&gt; 10 records; precision 1.0, recall 10/11; not exact layered query (only the place component changes it) boolean_and(filter(building_type == "Chalet"), boolean_or(match_phrase(sub_resort, "Méribel Village"), match_phrase(address, "Méribel Village"), match_phrase(name, "Méribel Village"), match_phrase(description, "Méribel Village")), filter(bathrooms &gt;= 2)) -&gt; 11 records = reference set; exact change what was tried result requests More exposure 440 training examples in the teacher's style 24.9 % of queries (114/457) take up the style, against 87-90 % for other target sets at 256 updates; vs control -0.66 pp [-3.57, +2.20] 457, earlier labels Adapter rank LoRA rank 8 → 64, same targets +0.44 pp [-1.53, +2.33]; uptake unchanged 457, earlier labels Whole-query imitation distil queries of a frontier model whose prompt asks for defensive, fully specified queries 277 vs 274 exact, +0.66 pp [-2.02, +3.31]; the student takes up the style in 5.5 % of queries, the teacher uses it in 80 % 457, earlier labels Distilling the layer train on the queries produced by the rewrite layer share of queries that parse falls from 0.996 to 0.729 / 0.764 (two seeds) 457, earlier labels Self-training fine-tune on the exactly correct queries the student sampled itself (391 rows); repeated rounds (expert iteration) -1.21 pp [-3.33, 0.00] vs the weight-averaged model; further rounds solve no new requests 165, earlier labels GRPO reinforcement learning rewarded by execution, 40 of 150 planned steps greedy outputs identical to the starting model at steps 10-40, ∆ 0.00 [0, 0] 165, earlier labels Hard negatives (DPO) DPO on 276 execution-checked wrong queries (AND/OR swaps, dropped conditions, wrong fields, flipped comparisons of 104 correct training queries), added to 32 supervised updates; control: the same 32 updates without negatives 32 vs 33 of 86 exact, -1.2 pp [-7.7, +4.9]; in the five-fold run on all 457 requests, DPO -4.81 pp [-7.27, -2.54] and ORPO -3.94 pp [-6.88, -1.11] vs the supervised checkpoints they started from 86-request early screen; 457, earlier labels Retrieved facts about 8 retrieved groups of catalog terms (≈130 tokens) added to each request, at inference and in training at inference only: -3 requests on every label set; also trained, five folds: 277 vs 280, -0.66 pp [-1.78, +0.44] 165 and 457, earlier labels Facts in weights first train on 6,351 catalog facts read from the index, then on queries fact-recall test 0.04 → 0.34; vs control trained on raw catalog text +0.00 pp [-3.26, +3.26], vs control with equal compute -1.09 pp [-5.00, +2.44] fold 0 (92), earlier labels Evidence cards a 174-token summary of the catalog wording relevant to the request contains the missing wording for 7 of the 23 misses (with the layer) that need it (earlier card: 4); not trained 99 layered misses Fully expanded targets targets with every alternative written out by a compiler, 256 updates 203/321, +12 [-2, +26] vs base; 18 queries fail to parse 321 Start from SQL start from the Spider SQL adapter, then train on catalog targets plus translations, 256 updates 201 raw; vs 27B student -7 [-22, +9], vs base +10 [-6, +26]; 214 with the layer 321 Re-checked targets same requests and updates, targets re-checked against the current labels 199 vs 201 for SFT-256 (seed 620: 194 vs 200) 321 Second schema 64 more updates of the 27B student (fold 0) on 146 requests with Sol-written targets under the original and a renamed schema (128+128 examples seen) vs 256 original-schema examples seen identical outcomes on all 61 held-out requests under both schemas, raw and with the layer (0 fixed, 0 broken) fold 0 (61) More targets additional verified targets plus corrected targets fold 0: 34 of 61, as the control; fold 1: 44 vs 45 of 74 folds 0-1 Building corrections three rounds in which a teacher rewrote failed targets after seeing the records its query returned 16 passing targets from 146 requests (all already solved); 35 from 130 (trained as the correction stage); 28 from 94 misses (not trained) -SQL-to-DSL curriculum 9B started from the public-SQL adapter, then trained on catalog queries fold 0: 34 vs 33 of 61 when started from the untrained model fold 0 (61) Choosing among samples pick one of 8 sampled queries by majority vote, by features of their results, or with a model that reads them +2 to +4, every interval containing zero; reading model -1 [-10, +8]; always picking the right one, if any (upper bound) +20 [+12, +29] 321 Self-review a second call reviews the query, without and with its results 202 / 203 vs 205: -0.93 pp [-2.37, +0.31], -0.62 pp [-1.96, +0.61] 321 Ternary 27B, untrained ternary build of the same base family 167/321, -24 [-36, -13] vs the 16-bit base; distillation recovers the loss (Appendix E.2) 321 Reworded absence targets "no X" targets reworded to "without X" (2 of 21 rows) same as the 27B student on empty-answer requests; raw 36 vs 35 fold 0 (61) Table 12: Inference settings. API model identifiers: openai/gpt-5.6-sol, openai/gpt-5.6-terra, moonshotai/kimi-k3.</p><p>other 330 were excluded, mainly for conflicting source values (223) and for requests that ask for a ski room, ski locker or boot room where the record mentions only a related facility, such as unspecified ski storage, which the label policy cannot decide (62).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.5 Manual control pairs for the development labels</head><p>To check the development labels against human judgment, we built 124 request-accommodation pairs from 33 manually annotated requests with exact answers: up to two relevant accommodations per request, drawn at random, and the two nonrelevant accommodations that share the most words with the request, as hard cases. Each pair takes its label from the annotated result set. The development labels agree with 114 pairs, disagree with 2 and leave 8 unresolved.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C.6 Supervision source by configuration</head><p>The contrast is the difference-in-differences (9B student -9B public SQL) -(27B student -27B public SQL), paired per request and bootstrapped as one statistic. The "both execute" row is the part of it that arises on requests where both raw queries execute, as in Appendix G. Most of the raw test-set difference is the SQL adapter hurting the 9B (-5.8) while helping the 27B (+3.5). The 9B SQL adapter had four times the 9B student updates, which favors the SQL side; the two sizes also differ in model generation, and the 27B student adds a correction stage (the SFT-256 rows remove it).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D Training exposure and compute</head><p>Every trained model shares the same settings: QLoRA <ref type="bibr" target="#b5">(Dettmers et al., 2023)</ref> NF4, LoRA <ref type="bibr" target="#b14">(Hu et al., 2022)</ref> r = 8, α = 16, micro-batch 1, gradient accumulation 4, constant learning rate 5×10 -5 . The models differ in rows, updates, tokens and initialization (Table <ref type="table" target="#tab_8">15</ref>). Epochs (passes per row) = updates × 4 (rows per update) × pool share / rows, where the pool share is the in-domain fraction of the training pool: 0.5 when the German, French and Italian translations of the same catalog requests are mixed in, and 1 otherwise.</p><p>Compute and software. The base checkpoints are Qwen3.8-27B revision 1d4bf0f and Qwen3.5-9B revision c2022362 <ref type="bibr" target="#b30">(Qwen Team, 2026)</ref>. All reported configurations share one fixed recipe; apart from the update count, no hyperparameters were tuned, and the exploratory variants (such as adapter rank) are listed in Appendix B. Training and scoring used an HPC allocation of A100 GPUs, 6,383 A100 GPU-hours over the whole project including exploratory runs (the SFT-256 recipe over five folds takes 51 of them); one NVIDIA GB10 workstation (at most 392 GPU-hours, an upper bound from wall-clock time); and a rented H100 for the registered loss arms and the seed replication (about 5.7 GPU-hours). Software: transformers 5.10.1 for training and 5.17.0 for serving, PEFT 0.19.1, bitsandbytes 0.49.2, TRL 0.24.0, vLLM 0.29.0 <ref type="bibr" target="#b17">(Kwon et al., 2023)</ref>, llama.cpp (Gerganov and llama.cpp contributors, 2023) (a fork at commit 3b19c37) and Elasticsearch 9.2.3 (Elastic, 2025) with Python client 9.2.0.</p><p>Exposure differences. At 9B the public-SQL adapter had 4× the updates of the distilled student (256 vs 64), so the two are not matched in training amount; the smaller amount is on the winning side. The 27B distilled students had 4× the updates of the 9B student, a training pool that is half translations and about 6.2 against 1.07 epochs per request, so the 27B-vs-9B contrast varies size, model generation and training amount at once. The lexical arm (Appendix F.5) has 76.0k supervised tokens against 13.8k for its matched control.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E Detailed serving measurements</head><p>Table <ref type="table" target="#tab_2">16</ref> gives the serving measurements behind the cost ratios (vLLM at concurrency 1 and 16, the 4-bit 27B on llama.cpp, frontier API latency and price); the common-runtime llama.cpp comparison is panel C of Table <ref type="table" target="#tab_0">10</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.1 4-bit students against their 16-bit references</head><p>Both students were merged per fold, quantized to Q4_K_M with llama.cpp and compared with the same adapters served in 16 bits by vLLM. Table 16: Serving measurements; generation stops at the end of sequence (at most 1,536 new tokens). One run per configuration. TTFT: time to first token; TPOT: time per output token. b Q4_K_M (4.92 bits/weight) of the merged 27B student of each fold against the vLLM 16-bit 27B student, same scorer: 2 gains and 5 losses, -3 [-9, +2] under the full layer, none separated. Merged: the adapter is folded into the model weights. Weights, memory and latency: fold 0 only, so not comparable with the vLLM rows; on fold 0 the 16-bit llama.cpp build reproduces the vLLM result sets on 61/61, so we attribute the Q4 differences to the 4-bit rounding. c Client-measured wall time per HTTPS request, including network and provider queueing; not comparable with the local-GPU rows. Costs are OpenRouter usage.cost with the shared system prompt cached. gpt-oss-120b (local, GB10, sequential): 9.37 / 15.59 s, 366 output tokens including thinking, no API cost.</p><p>lost requests. On the test set, runtime and quantization are not separated, because no 16-bit llama.cpp run was made. Of the 145 test-set cases where the 16-bit 9B is exact under the layer and the 4-bit copy is not, 66 are invalid 4-bit queries (unbalanced parentheses, execution errors such as an invented field, other parse failures).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E.2 Ternary 27B student</head><p>Bonsai-2 27B (PrismML, 2026) is a ternary (three-valued weights) conversion of Qwen3.8-27B (7.2 GB file). We unpacked it into a dense 16bit checkpoint, trained the recipe of the 27B student on it unchanged (SFT-256 and the correction stage), and served the unchanged ternary file plus a 0.23 GB adapter in llama.cpp; on fold 0 the ternary file and the dense checkpoint return identical result sets on all 61 development requests. Fold 0 was trained on the GB10 and folds 1-4 on an H100. Holm correction runs over the eight comparisons per metric (raw or +layer).</p><p>Hardware and development set. Replacing the GB10 fold-0 checkpoint with its H100 retrain changes the layered mean from 267.6 to 268.6 of 400. On the 321 the ternary student scores 204 raw against 167 for the untrained ternary model (+37 [+24, +51]) and is -4 [-15, +6] against the 16bit 27B student.</p><p>Serving cost. In the same llama.cpp build on the GB10 (fold 0, 64 prompts), the ternary student uses 2.31 GPU-seconds per request against 4.62 for the 4-bit 27B student at one request in flight (0.50×), and 0.68× at four. Its server needs 9.6 instead of 17.6 GiB once loaded (four parallel slots of 8,192 tokens), and it uses 109 instead of 190 J of GPU energy per request at one request in flight. Its 95th-percentile latency at four requests in flight is slightly worse (23.8 against 21.9 s). At 16 requests in flight with a 256-token output cap, the ternary student needs 0.65× the GPU time of the 4-bit model.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F Additional diagnostic details F.1 Executor replay</head><p>The stored development scores of the 9B base give 158; re-executing the same 321 queries with the current executor gives 149. All nine differing requests are hybrid queries, which rank records with a neural cross-encoder; device, scorer, configuration, model weights and code are ruled out as causes. We report 149, as for every other system. On the test set, re-executing the 81 base queries that use the cross-encoder reproduces all 81 result sets.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F.2 Rewrite-layer components</head><p>The layer components are: P, place search (search a place name in every field that may hold it, with a guard where the structured location could contradict it); A, amenity phrase variants, and A2, the same with five guards (A2g2 narrows one of them); C, capacity; T1, include Studio listings in apartment requests; T2, restore description text truncated from the consolidated search_text field; U, a parser normalizer; and L, verified spelling variants. A2 drops amenity phrasings that fail one of five guards: a negation ("no dishwasher"), a match inside a longer word, an alternative value, an ill-formed inflection or a plural with a different sense ("bars"). A2g2, the version used in the layer, narrows the plural guard. T2 searches the full description where the combined search_text field cuts it off. Layer v2 is P+T1+T2+A2g2; layer v3, the "+layer" of the main text, adds U and L.</p><p>Place search is the largest component on the development set. On the 321, P is worth +12 to +14, and its 95 % interval excludes zero for every planner that writes each place in a single field; test-set values are in Table <ref type="table" target="#tab_3">8</ref>. For the 27B student it turns 16 requests correct and 2 wrong. It rewrites 277 queries of the fully-expanded student and changes no outcome, because that student already writes the expanded form.</p><p>Amenity variants are the largest component on the test set (Table <ref type="table" target="#tab_3">8</ref>). On the development set, unguarded amenity variants (A) also broke emptyanswer requests, for example by expanding "no dishwasher" into "Dishwasher"; the guards of A2 keep every fix of A and cut the breaks of the 27B student from 7 to 2.</p><p>Two templates whose sign depends on the label policy. T1 and T2 address two frequent patterns in a census of the layered misses of the 27B student (extended appendix, Supplement). T1+T2 is +4 [+1, +8] on the 27B student, with zero breaks, but the older labels, which exclude Studio listings from apartment requests, flip it on the same 321 to -4 [-8, -1]. The sign is set by the label policy, not by the sample. system (Q4_K_M vs bf16, five folds) 321 raw Q4 -bf16 raw Q4 -bf16 +layer identical result sets test-set Q4 -bf16 raw / +layer 27B student 205 / 208 -3 [-8, +2] -3 [-9, +2] 308/321 -1.8 [-5.0, +1.2] / -0.2 [-3.6, +3.4] 9B student 180 / 189 -9 [-18, -1] -9 [-17, -1] 286/321 -12.0 [-18.0, -6.0] / -19.6 [-27.2, -12.2] Table 18: Test-set contrasts of the ternary 27B student (requests of 400). Test-set means: ternary student 214.6 raw / 267.6 with the layer; 4-bit 27B student 215.4 / 263.8. After Holm correction, the ternary student is not distinguishable from the 16-bit or 4-bit student, is above the untrained models and GPT-OSS-120B, and with the layer is below Sol (Holm p = 0.045) and Kimi-K3 (p = 0.026).</p><p>The syntax normalizer has no effect on the main catalog. U removes boolean_and/boolean_or wrappers that have one argument, which the grammar rejects. It is the identity on every grammar-valid query (checked on 5,896 queries) and changes no total on the main catalog. It matters only on other catalogs (Appendix A.2).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Spelling variants verified by execution.</head><p>Wording mismatches are the largest category among the 99 remaining misses (33). Candidate forms come from catalog text and Sol paraphrases that occur in the catalog, and Sol judges them per concept; no labels are used. A first pilot verified forms item by item and broke about as many requests as it fixed (27B student 230 to 229), mostly because a phrase also matched inside longer phrases: "Dryer" also matches "Hair dryer". The adopted version executes each accepted (concept, field, form) as match_phrase(field, form), and the judge sees every newly matched document in context; a form survives only if every new document passes (2,870 of 3,383 predicates kept). The 27B student reaches 237 (+7 [0, +15]; 10 fixes / 3 breaks), Sol 236. This acceptance rule was checked on the 321.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F.3 Loss reweighting on the place-expanded rows (registered arms)</head><p>The place-expanded student writes place expansions without the guard that its targets carried ( §4). These registered arms test whether the training loss gives the guard too little weight. All continue the fold-0 checkpoint of the 27B student for 64 updates on the same 187 place-expanded rows, with the same initialization, batches and seed, and differ only in how much each target token counts in the loss; each is scored on the 61 held-out fold-0 requests. Token cross-entropy (CE) is the reference; decision-normalized cross-entropy (L dec ) equalizes the loss across the decisions each target token originates from; the placebo permutes its weights; other arms up-weight the guard tokens. A decision is, for example, which field to search; L dec gives each the same total weight, however many tokens it spans. The placebo shuffles the L dec weights randomly among the tokens of each row, to test whether any reweighting helps rather than this one. The token that opens a guard (the one opening boolean_and(&lt;alternative&gt;, not(...))) is merged by the tokenizer with the preceding comma, so weighting the guard tokens missed it. Guard use tracks the weight of the token: 0, 3, 6, 10 and 17 guarded held-out queries at weights ×0.23, ×0.26, ×0.61, ×1 and ×9.25. Up-weighting it teaches the guard (8 of 27 required guards, against 4 for CE) but drops five required place alternatives, so exact accuracy with the layer does not rise (42 against 44).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F.4 Five-fold compact continuation for the place-expanded student</head><p>The fold-0 compact continuation (same number of updates, original targets) is the pre-registered control behind H3b/H3c; folds 1-4 extend it to all five folds (test E9a).</p><p>arm (64 updates, fold 0, 61 requests) weight of guard-opening token required guards learned /27 alternatives dropped raw +layer v3 training prompts guarded token CE ×1.00 4 1 41 44 30/88 decision-normalized (Ldec) ×0.23 0 12 38 43 0/46 placebo ×0.87 5 8 39 42 39/83 other guard tokens ×3 ×0.61 2 4 39 42 27/90 other guard tokens ×10 ×0.26 0 10 37 41 9/78 guard-opening + other guard tokens ×10 ×2.66 3 7 39 43 15/55 guard-opening token only ×10 ×9.25 8 5 40 42 79/90 guard-opening + alternative-opening token ×10 ×8.61 8 6 38 42 69/77 Table 20: Place-expanded student minus compact continuation (same number of updates), per fold. 321: requests, family-clustered bootstrap; place-expanded 202/221 and compact continuation 199/235 (raw / v3). Test set: requests of 400, request bootstrap; place-expanded 214.0/258.2, compact continuation 213.0/267.4 five-checkpoint means. E9a, the registered test-set test, is the raw five-checkpoint mean: +0.2 points [-2.0, +2.5] (Holm p = 1.0); with the layer it is -2.3 [-4.3, -0.3].</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F.5 Targets with verified spelling variants (fold-0 pilot)</head><p>The verified spelling variants of the layer also yield supervision. We passed the training rows of the 27B student through the layer and kept only rows still exact under the verified labels. The lexical arm trains 187 such rows on fold 0 for 64 updates from the 27B student (76k supervised tokens against 13.8k for the compact continuation, so the same number of updates but more supervised tokens).</p><p>On the 61 fold-0 development requests the arm answers 31 exactly, against 35 for the 27B student, 33 for the compact continuation and 40 for the place-expanded student ( §4). Against the 27B student it makes 9 gains and 13 losses, 12 of them syntactically incomplete queries. 17 of 61 queries are malformed: 8 reached the 2,048-token cap and 9 ended below it while still incomplete; the median output is 102 tokens against a mean of 511, a long tail rather than uniform lengthening, and several malformed outputs end in repetition loops <ref type="bibr" target="#b13">(Holtzman et al., 2020)</ref>; grammar-constrained decoding <ref type="bibr" target="#b32">(Scholak et al., 2021)</ref> is a natural remedy.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>G Decomposition of the 9B layer interaction (H2)</head><p>The test-set H2 interaction (9B student layer gain minus the 9B base, +4.60 points) is decomposed exactly over joint raw-validity cells (a query is valid if it executes; generation errors and truncations are invalid). The four cells are defined by whether the raw queries of student and base are valid. </p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>H Public SQL as a contrast</head><p>We applied the same LoRA recipe (QLoRA NF4, rank 8, learning rate 5 × 10 -5 , one pass of 250 updates) to 1,000 human-written gold queries from the BIRD training split <ref type="bibr">(Li et al., 2023b</ref>) that run without error, and scored execution accuracy on all 1,534 questions of the BIRD development split (release dev_20240627, with the provided evidence, greedy decoding; training and development databases are disjoint). These targets are human SQL rather than teacher queries, from one seed and one checkpoint, so they test the recipe, not distillation.</p><p>BIRD dev, execution accuracy (%) Base + LoRA Qwen3.8-27B (16-bit) 63.6 64.8 Bonsai-2 27B (ternary) 53.0 60.8 Sol (API, separate run) 59.2 -</p><p>On the 16-bit base the gain is small and not distinguishable from zero (+1.24 points [-0.52, +3.06]). On the ternary base it recovers most of the conversion loss (+7.82 [+5.67, +9.91], the one pre-registered test of this run) but stays below the untrained 16-bit model it was converted from (-2.74 [-4.69, -0.72]), the reverse of the catalog DSL, where the ternary student exceeds that model by 5.4 points. Neither tripling the training rows (3,000 rows, 750 updates) nor training on the SQL of a stronger teacher, where its result matched the gold result, changed this: every trained ternary student stays 2.7-3.7 points below the untrained 16-bit base, and the 16-bit base gains +0.72 <ref type="bibr">[-1.11, +2.54</ref>] from 3,000 rows. The untrained 16-bit base already scores above Sol here. Where the base model already writes the target language, the recipe mainly restores what compression removed; its large gains come where the language is proprietary.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 3 :</head><label>3</label><figDesc>Figure3: Worked example (one development request): raw 27B-student query, layered query and executed result sets.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_0"><head>Table 1 :</head><label>1</label><figDesc>Configurations named in the main text. Students are trained in five family-grouped folds, on the requests of the other four folds whose teacher query passed the filter; SQL adapters are single checkpoints.</figDesc><table><row><cell>Name</cell><cell>Training data per fold</cell><cell>Updates</cell></row><row><cell>Base</cell><cell>none (shared prompt)</cell><cell>0</cell></row><row><cell>9B student</cell><cell>241-250 catalog requests</cell><cell>64</cell></row><row><cell>27B student</cell><cell>162-171 catalog requests plus</cell><cell>256 + 32</cell></row><row><cell></cell><cell>translations; then 18-24 cor-</cell><cell></cell></row><row><cell></cell><cell>rected targets</cell><cell></cell></row><row><cell>Place-</cell><cell>27B student rows (177-186 re-</cell><cell>+64</cell></row><row><cell>expanded</cell><cell>quests), place-expanded targets</cell><cell></cell></row><row><cell>student</cell><cell></cell><cell></cell></row><row><cell>Compact con-</cell><cell>the same rows, compact targets</cell><cell>+64</cell></row><row><cell>tinuation</cell><cell></cell><cell></cell></row><row><cell>SQL adapter</cell><cell>1,024 Spider requests</cell><cell>256</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_1"><head>Table 4 :</head><label>4</label><figDesc>set the fresh set and its requests fresh requests; file names keep that term. The supplement records the seal time of the test set (28 September 2026) with SHA-256 hashes of the protocol, the freeze records and the labels (results/fresh/ Complete test-set results: 400 sealed requests with source-backed LLM labels (construction in §2.3; main-text summary in Table2). H1 and H2 pass the family-wise 0.05 threshold. Intervals are unadjusted 95 % intervals; H3b/H3c use fold 0, as pre-registered (five folds: Appendix F.4). Checkpoint ranges (raw / +layer): 9B student 47.0-49.8 / 56.5-61.8; 27B student 54.0-54.8 / 63.8-69.0. SFT-256 is the 27B student before its 32-update correction stage; the correction control applies the same 32 updates to original-target rows; the 64-update 27B rows match the number of updates of the 9B student; Terra is a frontier API model. E2a-E9a are secondary comparisons (p unadjusted; after Holm correction over these five tests only E2b, p = 0.015, and E3a, p = 0.0095, are significant). E2a/E2b use the 100 empty-answer requests (correct answer is the empty set).</figDesc><table><row><cell>System (test set N = 400)</cell><cell cols="3">Raw % +layer v3 %</cell><cell>Pre-registered test</cell><cell></cell><cell>Points [95 % CI]</cell><cell>Holm p</cell></row><row><cell>9B base 9B student (5 checkpoints) 9B SQL adapter</cell><cell>39.0 48.4 33.2</cell><cell></cell><cell>46.0 60.0 39.2</cell><cell>H1 9B student -9B base, RAW H2 9B layer interaction</cell><cell></cell><cell>+9.4 [+6.0, +12.8] +4.6 [+2.1, +7.2]</cell><cell>0.0005 0.0012</cell></row><row><cell>27B base</cell><cell>48.2</cell><cell></cell><cell>61.5</cell><cell cols="2">H3a 27B student -place-exp., +layer</cell><cell>+1.4 [-0.7, +3.6]</cell><cell>0.41</cell></row><row><cell>27B SQL adapter 27B student (5 checkpoints) place-expanded student (5 checkpoints)</cell><cell>51.8 54.3 53.5</cell><cell></cell><cell>64.8 66.0 64.5</cell><cell cols="2">H3b place-exp. -compact cont., fold 0, RAW H3c place-exp. -compact cont., fold 0, +layer</cell><cell>-0.2 [-3.5, +3.0] -3.5 [-6.5, -0.8]</cell><cell>1.00 0.09</cell></row><row><cell>compact continuation (fold 0) Sol</cell><cell>52.5 54.8</cell><cell></cell><cell>66.8 69.2</cell><cell>Secondary family</cell><cell></cell><cell>Points [95 % CI] Unadjusted p</cell></row><row><cell>GPT-OSS-120B additional rows SFT-256 (5 checkpoints) 27B student, correction stage re-run with seed 620 (5 checkpoints)</cell><cell>49.5 52.4 55.2</cell><cell></cell><cell>63.0 65.6 66.4</cell><cell cols="2">E2a 27B student -SFT-256, empty-answer, RAW E2b 27B student -corr. control, empty-answer, RAW E3a 27B -9B student, both 64 updates, RAW</cell><cell>+2.2 [0.0, +5.2] +3.8 [+1.4, +7.0] +3.2 [+1.3, +5.3]</cell><cell>0.16 0.0038 0.0019</cell></row><row><cell>SFT-256, seed 620 (5 checkpoints)</cell><cell>52.8</cell><cell></cell><cell>66.1</cell><cell cols="2">E4a 27B student -Kimi-K3 teacher, RAW</cell><cell>-0.2 [-2.35, +2.05]</cell><cell>0.89</cell></row><row><cell>correction control (5 checkpoints) Kimi-K3 teacher, run as a planner like the API models</cell><cell>52.6 54.5</cell><cell></cell><cell>65.4 69.8</cell><cell cols="2">E9a place-exp. -compact cont., five folds, RAW</cell><cell>+0.2 [-2.0, +2.5]</cell><cell>0.87</cell></row><row><cell>Terra</cell><cell>53.0</cell><cell></cell><cell>67.5</cell><cell></cell><cell></cell></row><row><cell>27B, 64 updates, seed 619 / 620 (5 checkpoints each)</cell><cell>51.7 / 51.6</cell><cell cols="2">64.8 / 64.9</cell><cell></cell><cell></cell></row><row><cell>Contrast (test set)</cell><cell></cell><cell></cell><cell></cell><cell>exact, pts</cell><cell></cell><cell>F1, pts</cell></row><row><cell cols="2">9B student -base, raw</cell><cell></cell><cell cols="4">+9.40 [+6.10, +12.90] +13.18 [+9.58, +16.85]</cell></row><row><cell>9B interaction (398)</cell><cell></cell><cell></cell><cell cols="2">+4.42 [+1.86, +6.98]</cell><cell cols="2">+2.98 [+1.17, +4.87]</cell></row><row><cell cols="2">27B student -base, raw</cell><cell></cell><cell cols="2">+6.05 [+3.60, +8.65]</cell><cell cols="2">+9.34 [+6.50, +12.20]</cell></row><row><cell cols="2">27B student -Sol, raw</cell><cell></cell><cell cols="2">-0.45 [-2.65, +1.80]</cell><cell cols="2">-1.52 [-3.58, +0.69]</cell></row><row><cell cols="3">27B student -Sol, +layer (398)</cell><cell cols="2">-3.27 [-5.18, -1.26]</cell><cell cols="2">-3.45 [-5.26, -1.66]</cell></row></table><note><p>S77/seal-summary.json).</p><p>Intervals. Development intervals (321 requests) are paired family-clustered percentile bootstraps over the 249 request families (2,000 resamples, seed 619), in requests. Test-set intervals are paired</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_2"><head>Table 6 :</head><label>6</label><figDesc>Development and test-set evidence for each claim. Development column: differences in requests on the 321 development requests, with points in parentheses and family-clustered intervals; +layer is layer v3, and the</figDesc><table><row><cell cols="2">Model Supervision</cell><cell>RAW</cell><cell>+v2 +v3</cell></row><row><cell>9B</cell><cell>Base</cell><cell cols="2">149 (46.4%) 164 (51.1%) 170</cell></row><row><cell>9B</cell><cell>Public SQL</cell><cell cols="2">144 (44.9%) 163 (50.8%) 174</cell></row><row><cell>9B</cell><cell>Distilled DSL</cell><cell cols="2">189 (58.9%) 214 (66.7%) 226</cell></row><row><cell>27B</cell><cell>Base</cell><cell cols="2">191 (59.5%) 217 (67.6%) 226</cell></row><row><cell>27B</cell><cell>Public SQL</cell><cell cols="2">194 (60.4%) 221 (68.8%) 232</cell></row><row><cell>27B</cell><cell>SFT-256</cell><cell cols="2">201 (62.6%) 225 (70.1%) 234</cell></row><row><cell>27B</cell><cell>27B student</cell><cell cols="2">208 (64.8%) 230 (71.7%) 237</cell></row><row><cell>27B</cell><cell cols="3">27B student, correction stage seed 620 204 (63.6%) 226 (70.4%) 233</cell></row></table><note><p>9B base scores 149 after re-execution (Appendix F.1); the layer-gain row covers the systems also scored on the test set. Test-set column: points on the 400 sealed requests with 95 % request-bootstrap intervals; the two sets are never pooled. Confirmatory: pre-registered, Holm over H1-H3c. Secondary: pre-specified, reported with intervals. Accuracy levels are not comparable across the two sets.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_3"><head>Table 8 :</head><label>8</label><figDesc>Gain from adding each layer component to the query in parentheses: on the 321 development requests (in requests) and on the 400 test requests (in requests, and in points with a 95 % request-bootstrap interval). The 27B student is the five-checkpoint mean, so test-set request counts can be fractional. Components are defined in Appendix F.2. The decomposition for all ten test-set systems is in the extended appendix (Supplement).</figDesc><table><row><cell cols="2">model (all continue the 27B student for 64 updates) requests</cell><cell>raw difference (gains/losses)</cell><cell>uptake</cell><cell cols="2">parse failures +v2 / +v3</cell></row><row><cell>27B student (reference)</cell><cell>fold 0 (61)</cell><cell>35 -</cell><cell>0 %</cell><cell>0</cell><cell>43 / 45</cell></row><row><cell>compact continuation: same rows, original targets</cell><cell>fold 0 (61)</cell><cell>33 -</cell><cell>0 %</cell><cell>0</cell><cell>41 / 44</cell></row><row><cell cols="2">place-expanded: same rows, place-expanded targets fold 0 (61)</cell><cell>40 arm-control +7 [0, +15] (9/2)</cell><cell>48 % (27/56)</cell><cell>1</cell><cell>41 / 43</cell></row><row><cell>compact continuation, seed 620 (same 61 requests)</cell><cell>fold 0 (61)</cell><cell>35 -</cell><cell>0 %</cell><cell>0</cell><cell>43 / 45</cell></row><row><cell>place-expanded, seed 620 (same 61 requests)</cell><cell>fold 0 (61)</cell><cell>42 arm-control +7 (8/1)</cell><cell>48 % (27/56)</cell><cell>0</cell><cell>42 / 44</cell></row><row><cell>fold 0, arm -control with layer v3 (seed 619 / 620)</cell><cell></cell><cell>-1 [-4, +2] / -1 [-3, 0]</cell><cell></cell><cell></cell><cell></cell></row><row><cell>place-expanded, five folds</cell><cell>321</cell><cell cols="2">202 arm-27B student -6 [-20, +8] (17/23); arm-SFT-256 +1 [-12, +15] 43 % (123/287)</cell><cell>5</cell><cell>209 / 221</cell></row><row><cell>27B student, five folds</cell><cell>321</cell><cell>208 -</cell><cell>0 %</cell><cell>0</cell><cell>230 / 237</cell></row><row><cell>with layer, five folds</cell><cell></cell><cell>arm-27B student: v2 -21 [-32, -10]; v3 -16 [-28, -5]</cell><cell></cell><cell></cell><cell></cell></row><row><cell>aligned prompt: 27B student</cell><cell>321</cell><cell>203 vs original prompt -5 [-19, +9]</cell><cell>36 % (103/287)</cell><cell>3</cell><cell>-</cell></row><row><cell>aligned prompt: place-expanded, folds 0-3</cell><cell>258</cell><cell>162 vs original prompt +3 [-7, +12]</cell><cell>50 % (115/229)</cell><cell>5</cell><cell>-</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_4"><head>Table 9 :</head><label>9</label><figDesc>Place-expanded stage on development ( §4). Arm: place-expanded student; control: compact continuation.</figDesc><table><row><cell>A. Size comparison: BF16, vLLM</cell><cell cols="2">9B student 27B student</cell><cell>B. Quantization: 27B, llama.cpp, fold 0</cell><cell cols="4">C. Common runtime: llama.cpp, fold 0, GPU-s/query conc. 1 conc. 4 GiB</cell></row><row><cell>RAW exact /321 +layer v3 exact /321 Weights (GiB) Model latency p50 (s), concurrency 1 GPU-s/query, concurrency 16</cell><cell>189 226 17.72 3.28 0.31</cell><cell>208 237 51.23 10.86 1.18</cell><cell>F16 Q4_K_M 50.91 15.66 Model latency p50 (s), concurrency 1 10.5 Weights (GiB) 4.4</cell><cell>9B student, F16 9B student, Q4_K_M  *  27B student, Q4_K_M 27B student, F16</cell><cell>3.18 1.20 4.67 11.19</cell><cell>1.36 0.61 2.11 4.75</cell><cell>16.3 6.2 17.6 50.7</cell></row><row><cell cols="8">Table 10: Deployment comparisons on one NVIDIA GB10 workstation (128 GB unified memory); development</cell></row><row><cell cols="8">requests. BF16/F16: 16-bit weights; Q4_K_M: llama.cpp 4-bit format. Across five folds, Q4 scores 205 RAW</cell></row><row><cell cols="4">versus 208 for the vLLM BF16 reference (</cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table><note><p>Uptake: share of held-out queries with a place condition that use the expanded form. Gains/losses: requests only the arm, or only the control, answers exactly. Raw exact per fold, arm/27B student/SFT-256: 40/35/34, 43/46/45, 34/41/36, 42/43/42, 43/43/44. Folds 1-4 have a per-fold compact continuation (Appendix F.4); test-set tests are in Table4</p><p>. The seed-620 pair repeats the fold-0 arm and control from the same checkpoint and rows with another training seed. Aligned prompt: the system-prompt line that describes the compact place form is replaced by the expanded form; this raises uptake (27B student from 0 to 36 %, place-expanded student from 43 to 50 %) but not exactness; arm aligned -27B student aligned -1[-11, +9]</p><p>.</p></note></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_5"><head>Table 11 :</head><label>11</label><figDesc>Additional interventions (shortened; full rows in the extended appendix, Supplement). The aligned prompt, the first spelling-variant pilot and the loss-reweighting arms are in Table9and Appendices F.2 and F.3.</figDesc><table><row><cell>systems</cell><cell>serving</cell><cell>decoding</cell><cell>output limit</cell></row><row><cell cols="2">Qwen bases, students, SQL adapters vLLM, bf16, LoRA</cell><cell>greedy, seed 619, no thinking</cell><cell>1,536 tokens</cell></row><row><cell>4-bit and ternary 27B students</cell><cell>llama.cpp</cell><cell>greedy, seed 619, no thinking</cell><cell>1,536 tokens</cell></row><row><cell>GPT-OSS-120B</cell><cell cols="3">Ollama, MXFP4, GB10 T = 0, seed 619, reasoning medium 4,096 tokens</cell></row><row><cell>Sol, Terra, Kimi-K3</cell><cell>OpenRouter API</cell><cell cols="2">T = 0, seed 619, reasoning medium 1,200 tokens</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_6"><head>Table 13 :</head><label>13</label><figDesc>9B student recipe across training seeds (pre-registered). Test-set gains in points against the 9B base run on the same host; per-seed intervals are request bootstraps, the three-seed interval a two-way bootstrap over requests and seeds. Seeds 620 and 621 were trained on different hardware from seed 619.</figDesc><table><row><cell>For the</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_7"><head>Table 14 :</head><label>14</label><figDesc>Supervision source by configuration. Paired family-clustered percentile bootstrap (seed 619, 2,000 resamples); each test request is its own family. Distilled models are five-checkpoint means on the test set and cross-validated fold models on the 321; the SQL adapters are single checkpoints.</figDesc><table><row><cell>system</cell><cell>rows (in-domain +</cell><cell>source request</cell><cell cols="2">updates epochs</cell><cell>supervised</cell><cell>initialized</cell><cell>seed</cell></row><row><cell></cell><cell>translated)</cell><cell>IDs</cell><cell></cell><cell></cell><cell>tokens</cell><cell>from</cell><cell></cell></row><row><cell>SFT-256</cell><cell>166/161/169/170/</cell><cell>162-171</cell><cell>256</cell><cell>3.0-3.2</cell><cell cols="2">f0 26.8k + 27.1k 27B base</cell><cell>619</cell></row><row><cell></cell><cell>170 + 437-465</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>fully-expanded</cell><cell>701-741 (≈77 %</cell><cell>164-175</cell><cell>256</cell><cell>0.69-0.73</cell><cell>f0 96.9k +</cell><cell>27B base</cell><cell>619</cell></row><row><cell></cell><cell>synthetic) +</cell><cell>catalog +</cell><cell></cell><cell></cell><cell>103.0k; f1-4</cell><cell></cell><cell></cell></row><row><cell></cell><cell>488-518</cell><cell>536-566</cell><cell></cell><cell></cell><cell>unknown</cell><cell></cell><cell></cell></row><row><cell></cell><cell></cell><cell>synthetic</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>correction stage</cell><cell>21/22/18/24/23</cell><cell>21/22/18/24/23</cell><cell>+32</cell><cell>5.3-7.1</cell><cell>6.8-7.3k</cell><cell cols="2">SFT-256 s619 619</cell></row><row><cell></cell><cell></cell><cell>(12-15 new)</cell><cell>(288)</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>stage control (5</cell><cell>21/22/18/24/23</cell><cell cols="2">21/22/18/24/23 +32</cell><cell>5.3-7.1</cell><cell>6.4-8.4k</cell><cell cols="2">SFT-256 s619 619</cell></row><row><cell>folds)</cell><cell>original-target rows</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>place-expanded</cell><cell>187/183/187/194/</cell><cell>177-186</cell><cell>+64</cell><cell>1.32-1.40</cell><cell>30.3-31.8k</cell><cell cols="2">27B student 619</cell></row><row><cell>@64</cell><cell>193</cell><cell></cell><cell>(352)</cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>compact</cell><cell>187</cell><cell>178</cell><cell>+64</cell><cell>1.37</cell><cell>13.8k</cell><cell cols="2">27B student 619</cell></row><row><cell>continuation @64</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>(f0)</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>lexical arm @64</cell><cell>187</cell><cell>178</cell><cell>+64</cell><cell>1.37</cell><cell>76.0k</cell><cell cols="2">27B student 619</cell></row><row><cell>(f0)</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell cols="3">27B SQL adapter 2,000 Spider rows 1,024</cell><cell>256</cell><cell>0.51</cell><cell>32.1k</cell><cell>27B base</cell><cell>619</cell></row><row><cell></cell><cell></cell><cell>presented, 0</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell></cell><cell>catalog</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>9B SQL adapter</cell><cell cols="2">2,000 Spider rows 1,024</cell><cell>256</cell><cell>0.51</cell><cell>32.1k</cell><cell>9B base</cell><cell>619</cell></row><row><cell></cell><cell></cell><cell>presented, 0</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell></cell><cell></cell><cell>catalog</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row><row><cell>9B student</cell><cell>239/240/242/244/</cell><cell>241-250</cell><cell>64</cell><cell>1.04-1.07</cell><cell>13.0-13.8k</cell><cell>9B base</cell><cell>619</cell></row><row><cell></cell><cell>247</cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell><cell></cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_8"><head>Table 15 :</head><label>15</label><figDesc>Exposure per trained system, from the trainer manifests. Per-fold values are f0/f1/f2/f3/f4. Tokens are supervised tokens, in-domain + translated; s619: seed 619. "unknown": not recorded on disk. Seed-620 repeats use the same rows and counts. Bold: the 9B SQL adapter had four times the updates of the 9B student, which nonetheless leads it by 15.2 points on the test set. Source request IDs count the original requests behind the training rows; a few near-identical requests share one row, so the 9B student trains on 239-247 rows that cover 241-250 requests (27B: 161-170 rows, 162-171 requests).</figDesc><table><row><cell cols="2">9B student</cell><cell cols="2">27B student 27B/9B, or 9B-27B</cell></row><row><cell>exact /321, +layer v2</cell><cell>214</cell><cell>230</cell><cell>-16 [-28, -4]</cell></row><row><cell>exact /321, +layer v3</cell><cell>226</cell><cell>237</cell><cell>-11 [-23, +1]</cell></row><row><cell>weights (GiB)</cell><cell>17.72</cell><cell>51.23</cell><cell>2.89×</cell></row><row><cell>TTFT p50, conc. 1 (ms)</cell><cell>208</cell><cell>644</cell><cell>3.1×</cell></row><row><cell>TPOT p50, conc. 1 (ms)</cell><cell>82.0</cell><cell>235.2</cell><cell>2.87×</cell></row><row><cell>end-to-end p50, conc. 1 (s)</cell><cell>3.28</cell><cell>10.86</cell><cell>3.31×</cell></row><row><cell>GPU-s/query, conc. 16</cell><cell>0.31</cell><cell>1.18</cell><cell>3.75×</cell></row><row><cell>requests/s, conc. 16</cell><cell>3.19</cell><cell>0.85</cell><cell>0.27×</cell></row><row><cell>27B student, 4-bit (Q4_K_M) on llama.cpp b</cell><cell></cell><cell></cell><cell></cell></row><row><cell>exact /321, raw (+v2, +v3): vLLM / Q4</cell><cell cols="2">-208 (230, 237) / 205 (227, 234)</cell><cell>-3 [-8, +2]</cell></row><row><cell>fold 0 only: 16-bit / 4-bit, both on llama.cpp</cell><cell></cell><cell></cell><cell></cell></row><row><cell>weights (GiB)</cell><cell>-</cell><cell>50.91 / 15.66</cell><cell>3.25×</cell></row><row><cell>memory at ready (GiB)</cell><cell>-</cell><cell>49.4 / 16.3</cell><cell>3.0×</cell></row><row><cell>TTFT / e2e p50, conc. 1 (s)</cell><cell>-</cell><cell>0.57 / 10.5 → 0.27 / 4.4</cell><cell>2.4× e2e</cell></row><row><cell>requests/s, conc. 4</cell><cell>-</cell><cell>0.21 / 0.46</cell><cell>2.2×</cell></row><row><cell cols="4">frontier planners via OpenRouter, 321 requests, one in flight: wall p50 / p95 (s), USD per request c</cell></row><row><cell>gpt-6-astra</cell><cell></cell><cell cols="2">2.06 / 5.06, $0.0090 ($2.89 total), 56 output tokens</cell></row><row><cell>gpt-5.6-sol</cell><cell></cell><cell cols="2">4.07 / 9.82, $0.0024 ($0.76 total), 109 output tokens</cell></row><row><cell>gpt-5.6-terra</cell><cell></cell><cell cols="2">2.15 / 5.30, $0.0021 ($0.69 total), 64 output tokens</cell></row><row><cell>kimi-k3 (teacher)</cell><cell></cell><cell cols="2">2.71 / 32.78, $0.0052 ($1.67 total), 119 output tokens</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_9"><head>Table 17 :</head><label>17</label><figDesc>4-bit students (llama.cpp Q4_K_M) against their 16-bit (bf16) vLLM references with the same adapters. 321: requests, family-clustered bootstrap. Test set: requests of 400, five-checkpoint means (181.6 vs 193.6 raw, 220.4 vs 240.0 with the layer, i.e. 3.0 points raw), each request its own family; the 27B entry is the 4-bit against 16-bit row of Table18.</figDesc><table><row><cell>Ternary student (five checkpoints) -</cell><cell>raw</cell><cell>+layer</cell></row><row><cell>untrained ternary model</cell><cell cols="2">+52.6 [+39.6, +66.8] +81.6 [+66.2, +99.0]</cell></row><row><cell>untrained 16-bit 27B base</cell><cell cols="2">+21.6 [+12.0, +31.0] +21.6 [+12.0, +32.0]</cell></row><row><cell>16-bit 27B student</cell><cell>-2.6 [-7.8, +2.2]</cell><cell>+3.6 [-2.2, +9.6]</cell></row><row><cell>4-bit 27B student</cell><cell>-0.8 [-5.8, +4.0]</cell><cell>+3.8 [-2.2, +9.6]</cell></row><row><cell cols="2">16-bit student adapter applied unchanged +1.6 [-5.0, +8.4]</cell><cell>+10.6 [+3.0, +18.4]</cell></row><row><cell>Sol</cell><cell>-4.4 [-13.0, +3.6]</cell><cell>-9.4 [-17.0, -2.2]</cell></row><row><cell>Kimi-K3</cell><cell>-3.4 [-12.0, +4.4]</cell><cell>-11.4 [-19.4, -3.8]</cell></row><row><cell>GPT-OSS-120B</cell><cell cols="2">+16.6 [+7.6, +26.2] +15.6 [+5.8, +26.0]</cell></row><row><cell>4-bit -16-bit 27B student</cell><cell>-1.8 [-5.0, +1.2]</cell><cell>-0.2 [-3.6, +3.4]</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_10"><head>Table 19 :</head><label>19</label><figDesc>Registered reweighting arms on the place-expanded rows (one seed, fold 0). Alternatives dropped: required place alternatives that the arm omits. Training prompts: guarded among emitting queries on the rows with guarded targets. That is, on the rows whose target has a guard, the queries of the arm that include the guard, out of those that expand the place. Contrasts against CE (paired family bootstrap, 48 families): L dec -1 [-3, 0] with the layer; guard-opening token only -2 [-5, 0] with the layer, -1 [-3, 0] raw. pooled / five-checkpoint mean 321 +3 [-11, +17] -14 [-25, -4] +1.0 [-8.2, +10.2] -9.2 [-17.2, -1.4]</figDesc><table><row><cell>fold</cell><cell>n</cell><cell>321 raw</cell><cell>321 +layer v3</cell><cell>test-set raw</cell><cell>test set +layer v3</cell></row><row><cell>0</cell><cell>61</cell><cell>+7 [0, +15]</cell><cell>-1 [-4, +2]</cell><cell>-1 [-14, +12]</cell><cell>-14 [-26, -3]</cell></row><row><cell>1</cell><cell>74</cell><cell>0 [-8, +8]</cell><cell>-1 [-7, +4]</cell><cell>+6 [-5, +17]</cell><cell>-3 [-13, +7]</cell></row><row><cell>2</cell><cell cols="2">62 -1 [-5, +3]</cell><cell>-4 [-8, -1]</cell><cell>-4 [-14, +6]</cell><cell>-1 [-10, +7]</cell></row><row><cell>3</cell><cell>61</cell><cell>0 [-5, +5]</cell><cell>-2 [-6, +2]</cell><cell>+4 [-9, +17]</cell><cell>-20 [-33, -8]</cell></row><row><cell>4</cell><cell>63</cell><cell>-3 [-7, 0]</cell><cell>-6 [-12, -2]</cell><cell>0 [-13, +13]</cell><cell>-8 [-20, +3]</cell></row></table></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" type="table" xml:id="tab_11"><head>Table 21 :</head><label>21</label><figDesc>Each cell is weighted by its share of (checkpoint, request) pairs, the cells sum to the total, and the intervals resample requests with all checkpoints kept together (2,000 resamples, seed 619).Decomposition of the test-set H2 interaction (+4.60 points [+2.15, +7.20]). The student-valid / base-invalid share is 26.8 % on folds 1-4 alone and 12.5 % for the development interaction on the 321. The layer rewrites 91-100 % of queries in every cell, so whether it rewrote a query does not explain the split.</figDesc><table><row><cell cols="3">raw query valid? (student / base) weight contribution, pts [95 %]</cell><cell>share of H2 [95 %]</cell></row><row><cell>valid / valid</cell><cell>0.842</cell><cell>+3.80 [+1.75, +6.05]</cell><cell>82.6 % [56, 116]</cell></row><row><cell>valid / invalid</cell><cell>0.098</cell><cell>+1.40 [+0.25, +2.75]</cell><cell>30.4 % [6, 62]</cell></row><row><cell>invalid / valid</cell><cell>0.041</cell><cell cols="2">-0.60 [-1.25, -0.15] -13.0 % [-43, -3]</cell></row><row><cell>invalid / invalid</cell><cell>0.020</cell><cell>0.00</cell><cell>0 %</cell></row></table></figure>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">2026a</title>
+		<author>
+			<persName><surname>Anthropic</surname></persName>
+		</author>
+		<ptr target="https://www.anthropic.com/claude-opus-5-5" />
+		<imprint/>
+	</monogr>
+	<note>Introducing Claude Opus 5.5.</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<monogr>
+		<title level="m">Anthropic. 2026b. Introducing Claude Sonnet</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<monogr>
+		<title level="m" type="main">Gemini 2.5: Pushing the frontier with advanced reasoning, multimodality, long context, and next generation agentic capabilities</title>
+		<author>
+			<persName><forename type="first">Gheorghe</forename><surname>Comanici</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2507.06261</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">DispatchQA: A benchmark for small function calling language models in e-commerce applications</title>
+		<author>
+			<persName><forename type="first">Joachim</forename><surname>Daiber</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Victor</forename><surname>Maricato</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ayan</forename><surname>Sinha</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Andrew</forename><surname>Rabinovich</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of EMNLP: Industry Track</title>
+		<meeting>EMNLP: Industry Track</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="2221" to="2233" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<monogr>
+		<title level="m" type="main">DeepSeek-V4 preview: Entering the era of affordable million-token context</title>
+		<author>
+			<persName><surname>Deepseek</surname></persName>
+		</author>
+		<ptr target="https://deepseek.com/en/news/v4-preview/" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">QLoRA: Efficient finetuning of quantized LLMs</title>
+		<author>
+			<persName><forename type="first">Tim</forename><surname>Dettmers</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Artidoro</forename><surname>Pagnoni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ari</forename><surname>Holtzman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luke</forename><surname>Zettlemoyer</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<analytic>
+		<title level="a" type="main">Natural SQL: Making SQL easier to infer from natural language specifications</title>
+		<author>
+			<persName><forename type="first">Yujian</forename><surname>Gan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinyun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jinxia</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Matthew</forename><surname>Purver</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">R</forename><surname>Woodward</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><surname>Drake</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiaofu</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of EMNLP</title>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="2030" to="2042" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Georgi Gerganov and llama.cpp contributors. 2023. llama.cpp: LLM inference in C/C++. Open-source software, repository ggml</title>
+		<ptr target="-org/llama.cpp" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Benchmarking meaning representations in neural semantic parsing</title>
+		<author>
+			<persName><forename type="first">Jiaqi</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qian</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian-Guang</forename><surname>Lou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhenwen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xueqing</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Xie</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ting</forename><surname>Liu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of EMNLP</title>
+		<meeting>EMNLP</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="1520" to="1540" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<analytic>
+		<title level="a" type="main">Towards complex text-to-SQL in cross-domain database with intermediate representation</title>
+		<author>
+			<persName><forename type="first">Jiaqi</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zecheng</forename><surname>Zhan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yan</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yan</forename><surname>Xiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian-Guang</forename><surname>Lou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ting</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongmei</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics</title>
+		<meeting>the 57th Annual Meeting of the Association for Computational Linguistics</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="page" from="4524" to="4535" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<analytic>
+		<title level="a" type="main">From language to programs: Bridging reinforcement learning and maximum marginal likelihood</title>
+		<author>
+			<persName><forename type="first">Kelvin</forename><surname>Guu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Panupong</forename><surname>Pasupat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Evan</forename><forename type="middle">Zheran</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Percy</forename><surname>Liang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ACL</title>
+		<meeting>ACL</meeting>
+		<imprint>
+			<date type="published" when="2017">2017</date>
+			<biblScope unit="page" from="1051" to="1062" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">STaR-SQL: Self-taught reasoner for text-to-SQL</title>
+		<author>
+			<persName><forename type="first">Mingqian</forename><surname>He</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongliang</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Wenqi</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qiuying</forename><surname>Peng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weiming</forename><surname>Lu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ACL</title>
+		<meeting>ACL</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="24365" to="24375" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Unlocking compositional generalization in pre-trained models using intermediate representations</title>
+		<author>
+			<persName><forename type="first">Jonathan</forename><surname>Herzig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><surname>Shaw</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ming-Wei</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kelvin</forename><surname>Guu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Panupong</forename><surname>Pasupat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2104.07478</idno>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">The curious case of neural text degeneration</title>
+		<author>
+			<persName><forename type="first">Ari</forename><surname>Holtzman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jan</forename><surname>Buys</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Li</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Maxwell</forename><surname>Forbes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yejin</forename><surname>Choi</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ICLR</title>
+		<meeting>ICLR</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">LoRA: Low-rank adaptation of large language models</title>
+		<author>
+			<persName><forename type="first">Edward</forename><forename type="middle">J</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yelong</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Phillip</forename><surname>Wallis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zeyuan</forename><surname>Allen-Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuanzhi</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shean</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weizhu</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ICLR</title>
+		<meeting>ICLR</meeting>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Sequencelevel knowledge distillation</title>
+		<author>
+			<persName><forename type="first">Yoon</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Alexander</forename><forename type="middle">M</forename><surname>Rush</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of EMNLP</title>
+		<meeting>EMNLP</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<author>
+			<persName><forename type="first">Kimi</forename><surname>Team</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2607.24653</idno>
+		<title level="m">Kimi K3: Open frontier intelligence</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Efficient memory management for large language model serving with PagedAttention</title>
+		<author>
+			<persName><forename type="first">Woosuk</forename><surname>Kwon</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhuohan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Siyuan</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ying</forename><surname>Sheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lianmin</forename><surname>Zheng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cody</forename><forename type="middle">Hao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Joseph</forename><forename type="middle">E</forename><surname>Gonzalez</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hao</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ion</forename><surname>Stoica</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the ACM SIGOPS Symposium on Operating Systems Principles (SOSP)</title>
+		<meeting>the ACM SIGOPS Symposium on Operating Systems Principles (SOSP)</meeting>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<monogr>
+		<title level="m" type="main">Bootstrapping semantic layer from execution for text-to-SQL</title>
+		<author>
+			<persName><forename type="first">Youngwon</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jaejin</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Seung-Won</forename><surname>Hwang</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2606.05634</idno>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">2025a. OmniSQL: Synthesizing highquality text-to-SQL data at scale</title>
+		<author>
+			<persName><forename type="first">Haoyang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shang</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaokang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xinmei</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fuxin</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shuai</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tieying</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jianjun</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Shi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hong</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cuiping</forename><surname>Li</surname></persName>
+		</author>
+		<idno type="DOI">10.14778/3749646.3749723</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the VLDB Endowment</title>
+		<meeting>the VLDB Endowment</meeting>
+		<imprint>
+			<biblScope unit="volume">18</biblScope>
+			<biblScope unit="page" from="4695" to="4709" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">2023a. RESDSQL: Decoupling schema linking and skeleton parsing for text-to-SQL</title>
+		<author>
+			<persName><forename type="first">Haoyang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cuiping</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hong</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of AAAI</title>
+		<meeting>AAAI</meeting>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">CodeS: Towards building open-source language models for text-to-SQL</title>
+		<author>
+			<persName><forename type="first">Haoyang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hanbing</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ju</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaokang</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jun</forename><surname>Zhu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Renjie</forename><surname>Wei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongyan</forename><surname>Pan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Cuiping</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hong</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Proceedings of the ACM on Management of Data</title>
+		<imprint>
+			<biblScope unit="volume">2</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">2023b. Can LLM already serve as a database interface? a big bench for largescale database grounded text-to-SQLs</title>
+		<author>
+			<persName><forename type="first">Jinyang</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ge</forename><surname>Qu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiaxi</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binhua</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bailin</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bowen</forename><surname>Qin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruiying</forename><surname>Geng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nan</forename><surname>Huo</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (Datasets and Benchmarks</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">Bill Yuchen Lin, Bhaskar Ramasubramanian, and Radha Poovendran. 2025b. Small models struggle to learn from strong reasoners</title>
+		<author>
+			<persName><forename type="first">Yuetai</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiang</forename><surname>Yue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhangchen</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Fengqing</forename><surname>Jiang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Luyao</forename><surname>Niu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of ACL</title>
+		<imprint>
+			<biblScope unit="page" from="25366" to="25394" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Bridging textual and tabular data for crossdomain text-to-SQL semantic parsing</title>
+		<author>
+			<persName><forename type="first">Victoria</forename><surname>Xi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Richard</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Caiming</forename><surname>Socher</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Xiong</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2020</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<biblScope unit="page" from="4870" to="4888" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<author>
+			<persName><surname>Openai</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2508.10925</idno>
+		<title level="m">gpt-oss-120b &amp; gpt-oss-20b model card</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<monogr>
+		<idno>OpenAI. 2026a. GPT-5.6</idno>
+		<ptr target="https://openai.com/index/gpt-5-6/" />
+		<title level="m">Frontier intelligence that scales with your ambition</title>
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<monogr>
+		<title level="m" type="main">GPT-6 Astra: A new generation of intelligence</title>
+		<ptr target="https://openai.com/index/gpt-6-astra/" />
+		<imprint>
+			<date type="published" when="2026">2026</date>
+		</imprint>
+		<respStmt>
+			<orgName>OpenAI</orgName>
+		</respStmt>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">DIN-SQL: Decomposed in-context learning of textto-SQL with self-correction</title>
+		<author>
+			<persName><forename type="first">Mohammadreza</forename><surname>Pourreza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Davood</forename><surname>Rafiei</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2023">2023</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">DTS-SQL: Decomposed text-to-SQL with small large language models</title>
+		<author>
+			<persName><forename type="first">Mohammadreza</forename><surname>Pourreza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Davood</forename><surname>Rafiei</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf" />
+	</analytic>
+	<monogr>
+		<title level="m">Findings of the Association for Computational Linguistics: EMNLP 2024. PrismML. 2026. Ternary Bonsai-2 27B</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<monogr>
+		<author>
+			<persName><forename type="first">Qwen</forename><surname>Team</surname></persName>
+		</author>
+		<ptr target="https://huggingface.co/Qwen/Qwen3.5-9B" />
+		<title level="m">Qwen3.8-27B and Qwen3.5-9B model cards</title>
+		<imprint>
+			<date type="published" when="2026">2026</date>
+			<biblScope unit="page" from="8" to="27" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">Do ImageNet classifiers generalize to ImageNet?</title>
+		<author>
+			<persName><forename type="first">Benjamin</forename><surname>Recht</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rebecca</forename><surname>Roelofs</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ludwig</forename><surname>Schmidt</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vaishaal</forename><surname>Shankar</surname></persName>
+		</author>
+		<idno>PMLR</idno>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ICML</title>
+		<meeting>ICML</meeting>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+			<biblScope unit="volume">97</biblScope>
+			<biblScope unit="page" from="5389" to="5400" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<analytic>
+		<title level="a" type="main">PICARD: Parsing incrementally for constrained auto-regressive decoding from language models</title>
+		<author>
+			<persName><forename type="first">Torsten</forename><surname>Scholak</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Nathan</forename><surname>Schucher</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dzmitry</forename><surname>Bahdanau</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing</title>
+		<meeting>the 2021 Conference on Empirical Methods in Natural Language Processing</meeting>
+		<imprint>
+			<date type="published" when="2021">2021</date>
+			<biblScope unit="page" from="9895" to="9901" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<monogr>
+		<title level="m" type="main">Understanding, detecting, and repairing real-world in-contextlearning-based text-to-SQL errors</title>
+		<author>
+			<persName><forename type="first">Jiawei</forename><surname>Shen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chengcheng</forename><surname>Wan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruoyi</forename><surname>Qiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiazhen</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hang</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuchen</forename><surname>Shao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yueling</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Weikai</forename><surname>Miao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Geguang</forename><surname>Pu</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2501.09310</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+	<note>Accepted to FSE 2026</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">Beyond human data: Scaling self-training for problem-solving with language models</title>
+		<author>
+			<persName><forename type="first">Avi</forename><surname>Singh</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">John</forename><forename type="middle">D</forename><surname>Co-Reyes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rishabh</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ankesh</forename><surname>Anand</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Piyush</forename><surname>Patil</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xavier</forename><surname>Garcia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Peter</forename><forename type="middle">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Harrison</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jaehoon</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kelvin</forename><surname>Xu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">Transactions on Machine Learning Research</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<monogr>
+		<title level="m" type="main">STRuCT-LLM: Unifying tabular and graph reasoning with reinforcement learning for semantic parsing</title>
+		<author>
+			<persName><forename type="first">Lia</forename><surname>Josefa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Marc</forename><forename type="middle">Boubnovski</forename><surname>Stoisser</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Lawrence</forename><surname>Martell</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Casper</forename><surname>Phillips</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Julien</forename><surname>Hansen</surname></persName>
+		</author>
+		<author>
+			<persName><surname>Fauqueur</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2506.21575</idno>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<monogr>
+		<title level="m" type="main">CHESS: Contextual harnessing for efficient SQL synthesis</title>
+		<author>
+			<persName><forename type="first">Shayan</forename><surname>Talaei</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Mohammadreza</forename><surname>Pourreza</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yu-Chen</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Azalia</forename><surname>Mirhoseini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Amin</forename><surname>Saberi</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2405.16755</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">Chris van der Lee, and Emiel Krahmer. 2021. Preregistering NLP research</title>
+		<author>
+			<persName><surname>Emiel Van Miltenburg</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of NAACL</title>
+		<meeting>NAACL</meeting>
+		<imprint>
+			<biblScope unit="page" from="613" to="623" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Neural text generation with unlikelihood training</title>
+		<author>
+			<persName><forename type="first">Sean</forename><surname>Welleck</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilia</forename><surname>Kulikov</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Stephen</forename><surname>Roller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Emily</forename><surname>Dinan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kyunghyun</forename><surname>Cho</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Weston</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ICLR</title>
+		<meeting>ICLR</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">Text-to-ES bench: A comprehensive benchmark for converting natural language to Elasticsearch query</title>
+		<author>
+			<persName><forename type="first">Dongge</forename><surname>Xue</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhili</forename><surname>Pu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zhentao</forename><surname>Xia</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Hongli</forename><surname>Sun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruihui</forename><surname>Hou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Guangya</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yupian</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yongqi</forename><surname>Fan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jingping</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tong</forename><surname>Ruan</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ACL</title>
+		<meeting>ACL</meeting>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="19767" to="19790" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Synthesizing text-to-SQL data from weak and strong LLMs</title>
+		<author>
+			<persName><forename type="first">Jiaxi</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Binyuan</forename><surname>Hui</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Min</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jian</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Junyang</forename><surname>Lin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Chang</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ACL</title>
+		<meeting>ACL</meeting>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="7864" to="7875" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">Distilling system 2 into system 1</title>
+		<author>
+			<persName><forename type="first">Ping</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jing</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jason</forename><surname>Weston</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ilia</forename><surname>Kulikov</surname></persName>
+		</author>
+		<idno type="arXiv">arXiv:2407.06023</idno>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+	<note type="report_type">arXiv preprint</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<analytic>
+		<title level="a" type="main">Spider: A large-scale human-labeled dataset for complex and cross-domain semantic parsing and text-to-SQL task</title>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Rui</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kai</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michihiro</forename><surname>Yasunaga</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dongxu</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zifan</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">James</forename><surname>Ma</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Irene</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qingning</forename><surname>Yao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Shanelle</forename><surname>Roman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Zilin</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dragomir</forename><surname>Radev</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of EMNLP</title>
+		<meeting>EMNLP</meeting>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">STaR: Bootstrapping reasoning with reasoning</title>
+		<author>
+			<persName><forename type="first">Eric</forename><surname>Zelikman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Yuhuai</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jesse</forename><surname>Mu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Noah</forename><forename type="middle">D</forename><surname>Goodman</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems</title>
+		<imprint>
+			<date type="published" when="2022">2022</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">A careful examination of large language model performance on grade school arithmetic</title>
+		<author>
+			<persName><forename type="first">Hugh</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jeff</forename><surname>Da</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dean</forename><surname>Lee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Vaughn</forename><surname>Robinson</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Catherine</forename><surname>Wu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">William</forename><surname>Song</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tiffany</forename><surname>Zhao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Pranav</forename><surname>Raja</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Charlotte</forename><surname>Zhuang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dylan</forename><surname>Slack</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Qin</forename><surname>Lyu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Sean</forename><surname>Hendryx</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Russell</forename><surname>Kaplan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Michele</forename><surname>Lunati</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Summer</forename><surname>Yue</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Advances in Neural Information Processing Systems (Datasets and Benchmarks</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<analytic>
+		<title level="a" type="main">ExeSQL: Self-taught text-to-SQL models with execution-driven bootstrapping for SQL dialects</title>
+		<author>
+			<persName><forename type="first">Jipeng</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Haolin</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kehao</forename><surname>Miao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Ruiyuan</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Renjie</forename><surname>Pi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiahui</forename><surname>Gao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Xiaofang</forename><surname>Zhou</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of EMNLP</title>
+		<imprint>
+			<date type="published" when="2025">2025</date>
+			<biblScope unit="page" from="24305" to="24326" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<analytic>
+		<title level="a" type="main">Learning from imperfect data: Towards efficient knowledge distillation of autoregressive language models for text-to-SQL</title>
+		<author>
+			<persName><forename type="first">Qihuang</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Kunfeng</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Liang</forename><surname>Ding</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Juhua</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Bo</forename><surname>Du</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dacheng</forename><surname>Tao</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Findings of EMNLP</title>
+		<imprint>
+			<date type="published" when="2024">2024</date>
+			<biblScope unit="page" from="6874" to="6885" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<analytic>
+		<title level="a" type="main">Semantic evaluation for text-to-SQL with distilled test suites</title>
+		<author>
+			<persName><forename type="first">Ruiqi</forename><surname>Zhong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Tao</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Dan</forename><surname>Klein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of EMNLP</title>
+		<meeting>EMNLP</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<analytic>
+		<title level="a" type="main">Understanding knowledge distillation in nonautoregressive machine translation</title>
+		<author>
+			<persName><forename type="first">Chunting</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Jiatao</forename><surname>Gu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Graham</forename><surname>Neubig</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of ICLR</title>
+		<meeting>ICLR</meeting>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>

@@ -1,0 +1,1546 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xml:space="preserve" xmlns="http://www.tei-c.org/ns/1.0" 
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
+xsi:schemaLocation="http://www.tei-c.org/ns/1.0 https://raw.githubusercontent.com/kermitt2/grobid/master/grobid-home/schemas/xsd/Grobid.xsd"
+ xmlns:xlink="http://www.w3.org/1999/xlink">
+	<teiHeader xml:lang="en">
+		<fileDesc>
+			<titleStmt>
+				<title level="a" type="main">Consistent SDNs through Network State Fuzzing</title>
+			</titleStmt>
+			<publicationStmt>
+				<publisher/>
+				<availability  status="unknown">
+					<licence/>
+				</availability>
+				<date type="published" when="2020-05-02">2 May 2020</date>
+			</publicationStmt>
+			<sourceDesc>
+				<biblStruct status="extracted">
+					<analytic>
+						<author>
+							<persName><forename type="first">Apoorv</forename><surname>Shukla</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">S</forename><forename type="middle">Jawad</forename><surname>Saidi</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Stefan</forename><surname>Schmid</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Marco</forename><surname>Canini</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Thomas</forename><surname>Zinner</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">Anja</forename><surname>Feldmann</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">T</forename><forename type="middle">U</forename><surname>Berlin</surname></persName>
+						</author>
+						<author>
+							<persName><surname>Mpi-Informatics</surname></persName>
+						</author>
+						<author>
+							<persName><forename type="first">University</forename><surname>Of Vienna</surname></persName>
+						</author>
+						<title level="a" type="main">Consistent SDNs through Network State Fuzzing</title>
+					</analytic>
+					<monogr>
+						<imprint>
+							<date type="published" when="2020-05-02">2 May 2020</date>
+						</imprint>
+					</monogr>
+					<idno type="MD5">72A149BA39CC45CD0D3AE9F2A4AD126B</idno>
+					<idno type="arXiv">arXiv:1904.08977v2[cs.NI]</idno>
+				</biblStruct>
+			</sourceDesc>
+		</fileDesc>
+		<encodingDesc>
+			<appInfo>
+				<application version="0.9.1" ident="GROBID" when="2026-12-23T21:48+0000">
+					<desc>GROBID - A machine learning software for extracting information from scholarly documents</desc>
+					<label type="revision">0.9.1</label>
+					<label type="parameters">startPage=-1, endPage=-1, consolidateCitations=0, consolidateHeader=1, consolidateFunders=0, includeRawAffiliations=false, includeRawCitations=false, includeRawCopyrights=false, generateTeiIds=false, generateTeiCoordinates=[], flavor=null, debugLabelingCollector=disabled</label>
+					<ref target="https://github.com/kermitt2/grobid"/>
+				</application>
+			</appInfo>
+		</encodingDesc>
+		<profileDesc>
+			<textClass>
+				<keywords>
+					<term>Consistency</term>
+					<term>Fuzzing</term>
+					<term>Network verification</term>
+					<term>Software defined networking</term>
+				</keywords>
+			</textClass>
+			<abstract>
+<div xmlns="http://www.tei-c.org/ns/1.0"><p>The conventional wisdom is that a software-defined network (SDN) operates under the premise that the logically centralized control plane has an accurate representation of the actual data plane state. Unfortunately, bugs, misconfigurations, faults or attacks can introduce inconsistencies that undermine correct operation. Previous work in this area, however, lacks a holistic methodology to tackle this problem and thus, addresses only certain parts of the problem. Yet, the consistency of the overall system is only as good as its least consistent part.</p><p>Motivated by an analogy of network consistency checking with program testing, we propose to add active probe-based network state fuzzing to our consistency check repertoire. Hereby, our system, PAZZ, combines production traffic with active probes to periodically test if the actual forwarding path and decision elements (on the data plane) correspond to the expected ones (on the control plane). Our insight is that active traffic covers the inconsistency cases beyond the ones identified by passive traffic. PAZZ prototype was built and evaluated on topologies of varying scale and complexity. Our results show that PAZZ requires minimal network resources to detect persistent data plane faults through fuzzing and localize them quickly while outperforming baseline approaches.</p></div>
+			</abstract>
+		</profileDesc>
+	</teiHeader>
+	<text xml:lang="en">
+		<body>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>I. INTRODUCTION</head><p>The correctness of a software-defined network (SDN) crucially depends on the consistency between the management, the control and the data plane. There are, however, many causes that may trigger inconsistencies at run time, including, switch hardware failures <ref type="bibr" target="#b0">[1]</ref>, <ref type="bibr" target="#b1">[2]</ref>, bit flips <ref type="bibr" target="#b2">[3]</ref>- <ref type="bibr" target="#b7">[8]</ref>, misconfigurations <ref type="bibr" target="#b8">[9]</ref>- <ref type="bibr" target="#b10">[11]</ref>, priority bugs <ref type="bibr" target="#b11">[12]</ref>, <ref type="bibr" target="#b12">[13]</ref>, control and switch software bugs <ref type="bibr" target="#b13">[14]</ref>- <ref type="bibr" target="#b15">[16]</ref>. When an inconsistency occurs, the actual data plane state does not correspond to what the control plane expects it to be. Even worse, a malicious user may actively try to trigger inconsistencies as part of an attack vector.</p><p>Figure <ref type="figure" target="#fig_0">1</ref> shows a visualization inspired by the one by Heller et al. <ref type="bibr" target="#b16">[17]</ref> highlighting where consistency checks operate. The figure illustrates the three network planes -management, control, and data plane -with their components. The management plane establishes the network-wide policy P , which corresponds to the network operator's intent. To realize this policy, the control plane governs a set of logical rules (R logical ) over a logical topology (T logical ), which yield a set of logical paths (P logical ). The data plane consists of the actual topology (T physical ), the rules (R physical ), and the resulting forwarding paths (P physical ).</p><p>Consistency checking is a complex problem. Prior work has tackled individual subpieces of the problem as high-</p><p>Policy (P) "Traffic A should take Path X" Control Plane Data Plane Logical Rules (R logical )</p><p>[26-42] (P ≣ R logical ) (P ≣ P logical ) <ref type="bibr" target="#b4">[5,</ref><ref type="bibr" target="#b20">[21]</ref><ref type="bibr" target="#b21">[22]</ref><ref type="bibr" target="#b22">[23]</ref><ref type="bibr" target="#b23">[24]</ref><ref type="bibr" target="#b24">[25]</ref> (P ≣ P physical ) <ref type="bibr" target="#b19">[20]</ref> (P logical ≣ P physical ) lighted by Figure <ref type="figure" target="#fig_0">1</ref>. Monocle <ref type="bibr" target="#b3">[4]</ref>, RuleScope <ref type="bibr" target="#b17">[18]</ref>, and RuleChecker <ref type="bibr" target="#b18">[19]</ref> use active probing to verify whether the logical rules R logical are the same as the rules R physical of the data plane. ATPG <ref type="bibr" target="#b1">[2]</ref> creates test packets based on the control plane rules to verify whether paths taken by the packets on the data plane P physical are the same as the expected path from the high-level policy P without giving attention to the matched rules. VeriDP <ref type="bibr" target="#b19">[20]</ref> in SDNs and P4CONSIST <ref type="bibr" target="#b20">[21]</ref> in P4 SDNs use production traffic to only verify whether paths taken by the packets on the data plane P physical are the same as the expected path from the control plane P logical . NetSight <ref type="bibr" target="#b21">[22]</ref>, PathQuery <ref type="bibr" target="#b22">[23]</ref>, CherryPick <ref type="bibr" target="#b23">[24]</ref>, and PathDump <ref type="bibr" target="#b24">[25]</ref> use production traffic whereas SDN Traceroute <ref type="bibr" target="#b25">[26]</ref> uses active probes to verify P ≡ P physical . Control plane solutions focus on verifying network-wide invariants such as reachability, forwarding loops, slicing, and black hole detection against high-level network policies both for stateless and stateful policies. This includes tools <ref type="bibr" target="#b26">[27]</ref>- <ref type="bibr" target="#b36">[37]</ref> that monitor and verify some or all of the network-wide invariants by comparing the high-level network policy with the logical rule set that translates to the logical path set at the control plane, i.e., P ≡ R logical or P ≡ P logical . These systems, however, only model the network behavior which is insufficient to capture firmware and hardware bugs as "modeling" and verifying the control-data plane consistency are significantly different techniques. Typically, previous approaches to consistency checking proceed "top-down," starting from what is known to the management and control planes, and subsequently checking whether the data plane is consistent. We claim that this is insufficient and underline this with several examples ( §II-C) wherein data plane inconsistencies would go undetected. This can be critical, as analogous to security, the overall system consistency is only as good as the weakest link in the chain.</p><note type="other">Logical</note><p>We argue that we need to complement existing topdown approaches with a bottom-up approach. To this end, we rely on an analogy to program testing. Programs can have a huge state space, just like networks. There are two basic approaches to test program correctness: one is static testing and the other is dynamic testing using fuzz testing or fuzzing <ref type="bibr" target="#b37">[38]</ref>. Hereby, the latter is often needed as the former cannot capture the actual run-time behavior. We realize that the same holds true for network state. Fuzz testing involves testing a program with invalid, unexpected, or random data as inputs. The art of designing an effective fuzzer lies in generating semi-valid inputs that are valid enough so that they are not directly rejected by the parser, but do create unexpected behaviors deeper in the program, and are invalid enough to expose corner cases that have not been dealt with properly. For a network, this corresponds to checking its behavior not only with the expected production traffic but with unexpected or abnormal packets <ref type="bibr" target="#b38">[39]</ref>. However, in networking, what is expected or unexpected depends not only on the input (ingress) port but also the topology till the exit (egress) port and configuration i.e., rules on the switches. Thus, there is a huge state space to explore. Relying only on production traffic is not sufficient because production traffic may or may not trigger inconsistencies. However, having faults that can be triggered at any point in time, due to a change in production traffic e.g., malicious or accidental, is undesirable for a stable network. Thus, we need fuzz testing for checking network consistency. Accordingly, this paper introduces PAZZ which combines such capabilities with previous approaches to verify SDNs against persistent data plane faults. Therefore, similar to program testing we ask: "How far to go with consistency checks?"</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Our Contributions:</head><p>• We identify and categorize the causes and symptoms of data plane faults which are currently unaddressed to provide some useful insights into the limitations of existing approaches by investigating their frequency of occurence. Based on our insights, we make a case for fuzz testing mechanism for campus and private datacenter SDNs ( §II);</p><p>• We introduce a novel methodology, PAZZ which detects and later, localizes faults by comparing control vs. data plane information for all three components, rules, topology, and paths. It uses production traffic as well as active probes (to fuzz test the data plane state) ( §III);</p><p>• We develop and evaluate PAZZ prototype 1 in multiple experimental topologies representative of multi-path/grid campus and private datacenter SDNs. Our results show that fuzzing through PAZZ outperforms baseline approach 1 PAZZ software and experiments with topologies and configs will be made public to the research community. in all experimental topologies while consuming minimal resources as compared to Header Space Analysis to detect and localize data plane faults ( §IV); II. BACKGROUND &amp; MOTIVATION This section briefly navigates the landscape of faults and reviews the symptoms and causes ( §II-A) to set the stage for the program testing analogy in networks ( §II-B). Finally, we highlight the scenarios of data plane faults manifesting as inconsistency ( §II-C).</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Landscape of Faults: Frequency, Causes and Symptoms</head><p>As per the survey <ref type="bibr" target="#b0">[1]</ref>, the top primary causes for abnormal network behaviour or failures in the order of their frequency of occurence are the following: 1) Software bugs: code errors, bugs, etc., 2) Hardware failures or bugs: bit errors or bitflips, switch failures, etc., 3) Attacks and external causes: compromised security, DoS/DDos, etc., and 4) Misconfigurations: ACL /protocol misconfigs, etc.</p><p>In SDNs, the above causes still exist and are persistent [2]- <ref type="bibr" target="#b3">[4]</ref>, <ref type="bibr" target="#b11">[12]</ref>- <ref type="bibr" target="#b15">[16]</ref>, <ref type="bibr" target="#b39">[40]</ref>- <ref type="bibr" target="#b41">[42]</ref>. We, however, realized that the symptoms <ref type="bibr" target="#b0">[1]</ref> of the above causes can manifest either as functional or performance-based problems on the data plane. To clarify further, the symptoms are either functional (reachability, security policy correctness, forwarding loops, broadcast/multicast storms) or performance-based (Router CPU high utilization, congestion, latency/throughput, intermittent connectivity). To abstract the analysis, if we disregard the performance-based symptoms, we realize the functional problems can be reduced to the verification of network correctness. Making the situation worse, the faults manifest in the form of inconsistency where the expected network state at control plane is different to the actual data plane state.</p><p>A physical network or network data plane comprises of devices and links. In SDNs, such devices are SDN switches connected through links. The data plane of the SDNs is all about the network behaviour when subjected to input in the form of traffic. Just like in programs, we need different test cases as inputs with different coverage to test the code coverage. Similarly, in order to dynamically test the network behaviour thoroughly, we need input in the form of traffic with different coverage <ref type="bibr" target="#b42">[43]</ref>. Historically, the network correctness or functional verification on the data plane has been either a path-based verification (network-wide) <ref type="bibr" target="#b19">[20]</ref>, <ref type="bibr" target="#b21">[22]</ref>- <ref type="bibr" target="#b25">[26]</ref>, <ref type="bibr" target="#b43">[44]</ref> or a rule-based verification (mostly switch-specific) <ref type="bibr" target="#b1">[2]</ref>, <ref type="bibr" target="#b3">[4]</ref>, <ref type="bibr" target="#b17">[18]</ref>, <ref type="bibr" target="#b18">[19]</ref>, <ref type="bibr" target="#b25">[26]</ref>, <ref type="bibr" target="#b44">[45]</ref>. A path-based verification can be endto-end or hop-by-hop whereas rule-based verification is a switch-by-switch verification. The network coverage brings us to the concept of Packet Header Space Coverage.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Packet Header Space Coverage: Active vs Passive</head><p>We observe that networks just as programs can have a huge distributed state space. Packets with their packet headers, including source IP, destination IP, port numbers, etc., are the inputs and the state includes all forwarding equivalence classes defined by the flow rules. Note, that every pair of ingress-egress ports (source-destination pair) can have different forwarding equivalence classes (FECs). We use the term covered packet header space to refer to it. Our motivation is that the forwarding equivalence classes refer to parts of the packet header space. For a given pair of ingress and egress ports (source-destination pair), when receiving traffic on the egress port from the ingress port, we can check if the packet is covered by the corresponding "packet header space". If it is within the space it is "expected", otherwise it is "unexpected" and, thus, we have discovered an inconsistency due to the presence of a fault on the data plane.</p><p>Consider the example topology in Figure <ref type="figure" target="#fig_1">2</ref>. It consists of four switches S0, S1, S2, and S3. Let us focus on two ingress ports i and i and one egress port e. The figure also includes possible packet header space coverage. For i to e, it includes matches for the source and destination IPv4 addresses. For i to e, it includes matches for the destination IPv4 address and possible destination port ranges. Indeed, it is possible to take into account other dimensions such as IPV6 header space, source-destination MAC addresses.</p><p>When testing a network, if traffic adheres to a specific packet header space, there are multiple possible cases. If we observe a packet sent via an ingress port i and received at an egress port e then we need to check if it is within the covered area, if it is not we refer to the packet as "unexpected" and then, we have an inconsistency for that packet header space caused by a fault. If a packet from an ingress port is within the expected packet header space of multiple egress ports, we need to check if the sequence of rules expected to be matched and path/s expected to be taken by the packet correspond to the actual output port on data plane. This is yet another way of finding inconsistency caused by faults.</p><p>Similar to program testing where negative test cases are used to fuzz test, in networking, we should not only test the network state with "expected" or the production traffic, but also with specially crafted probe packets to test corner cases and "fuzz test". In principle, there are two ways for testing</p><p>Type of monitoring/verification Related work in the data plane Traffic Type (Packet header space coverage) Rule-based Path-based ATPG [2]<ref type="foot" target="#foot_0">foot_0</ref> Active ( ) ( ) Monocle [4]</p><p>Active ( ) × RuleScope <ref type="bibr" target="#b17">[18]</ref> Active ( ) × RuleChecker <ref type="bibr" target="#b18">[19]</ref> <ref type="foot" target="#foot_1">foot_1</ref> Active ( ) × SDNProbe <ref type="bibr" target="#b44">[45]</ref> Active ( ) ( ) FOCES <ref type="bibr" target="#b43">[44]</ref> Passive ( ) ( ) VeriDP <ref type="bibr" target="#b19">[20]</ref> Passive ( ) ( ) NetSight <ref type="bibr" target="#b21">[22]</ref> Passive ( ) ( ) PathQuery <ref type="bibr" target="#b22">[23]</ref> Passive ( ) ( ) CherryPick <ref type="bibr" target="#b23">[24]</ref>  <ref type="foot" target="#foot_2">4</ref>Passive ( ) ( ) PathDump <ref type="bibr" target="#b24">[25]</ref> Active ( ) ( ) P4CONSIST <ref type="bibr" target="#b20">[21]</ref> Passive × PAZZ Active, Passive</p><p>Table I: Classification of related work in the data plane based on the type of the verification and the packet header space coverage. denotes full capability, ( ) denotes a part of full capability, × denotes missing capability.</p><p>network forwarding: passive and active. Passive corresponds to using the existing traffic or production traffic while active refers to sending specific probe traffic. The advantage of passive traffic is that it has low overhead and popular forwarding paths are tested repeatedly. However, production traffic may (a) not cover all cases (covers only faults that can be triggered by production traffic only); (b) change rapidly; and (c) have delayed fault detection, as the fraction of traffic triggering the faults is delayed. Indeed, malicious users may be able to inject malformed traffic that may trigger fault/s. Thus, production traffic may not cover the whole packet header space achievable by active probing. Furthermore, we should also fuzz test the network state. This is important as we derive our network state from the information of the controller. Yet, this is not sufficient since we cannot presume that the controller state is complete and/or accurate. Thus, we propose to generate packets that are outside of the covered packet header space of an ingress/egress port pair. We suggest doing this by systematically and continuously or periodically testing the header space just outside of the covered header space. E.g., if port 80 is within the covered header space test for port 81 and 79. If x.0/17 is in the covered header space test for x.1.0.0 which is part of the x.1/17 prefix. In addition, we propose to randomly probe the remaining packet header space continuously or periodically by generating appropriate test traffic. The goal of active traffic generation through fuzzing is to detect the faults identifiable by active traffic only.</p><p>Table <ref type="table">I</ref> shows the existing data plane approaches on the basis of kind of verification or monitoring in addition to the packet header space coverage. We see that the existing dataplane verification approaches are insufficient when it comes to both path and rule-based verification in addition to ensuring sufficient packet header space coverage. In this paper, our system PAZZ aims to ensure packet header space coverage in addition to path and rule-based verification to ensure network correctness on the data plane and thus, detecting and localizing persistent inconsistency. 1) Faults identified by Passive Traffic: Type-p: To highlight the type of faults, consider a scenario shown in Figure <ref type="figure" target="#fig_2">3</ref>. It has three OpenFlow switches (S1, S2, and S3) and one firewall (FW). Initially, S1 has three rules R1, R3, and R4. R4 is the least specific rule and has the lowest priority. R1 has the highest priority. Note the rules are written in the order of their priority.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Data plane faults manifesting as inconsistency</head><p>Incorrect packet trajectory: We start by considering a known fault <ref type="bibr" target="#b19">[20]</ref>, <ref type="bibr" target="#b21">[22]</ref>, <ref type="bibr" target="#b24">[25]</ref>-hidden rule/misconfiguration. For this, the rule R2 is added to S1 via the switch command line utility. The controller will remain unaware of R2 since R2 is a non-overlapping flow rule. Thus, it is installed without notification to the controller <ref type="bibr" target="#b45">[46]</ref>. <ref type="bibr" target="#b3">[4]</ref>, <ref type="bibr" target="#b11">[12]</ref> have hinted at this problem. As a result, traffic to IP x.1.1.31 bypasses the firewall as it uses a different path.</p><p>Priority faults are another reason for such incorrect forwarding where either rule priorities get swapped or are not taken into account. The Pronto-Pica8 3290 switch with PicOS 2.1.3 caches rules without accounting for rule priorities <ref type="bibr" target="#b12">[13]</ref>. The HP ProCurve switch lacks rule priority support <ref type="bibr" target="#b11">[12]</ref>. Furthermore, priority faults may manifest in many forms e.g., they may cause the trajectory changes or incorrect matches even when the trajectory remains the same. Action faults can be another reason where bitflip in the action part of the flowrule may result in a different trajectory.</p><p>Insight 1: Typically, the packet trajectory tools only monitor the path. Correct packet trajectory, incorrect rule matching: If we add a higher priority rule in a similar fashion where the path does not change, i.e., the match and action remains the same as in the shadowed rule, then previous work will be unable to detect it and, thus, it is unaddressed 5 . Even if the packet trajectory is correct but wrong rule is matched, it can inflict serious damages. Misconfigs, hidden rules, priority faults, match faults (described next) may be the reason for incorrect matches. Next, we focus on match faults where anomaly in the match part of a forwarding flow rule on a switch causes the packets to be matched incorrectly. We again highlight known as well as unaddressed cases starting with a known scenario. In Figure <ref type="figure" target="#fig_2">3</ref>, if a bitflip 6 , e.g., due to hardware problems, changes R1 from x.1.1.0/28 to match from x.1.1.0 upto x.1.1.79. Traffic to x.1.1.17 is now 5 We validated this via experiments. OpenFlow specification <ref type="bibr" target="#b45">[46]</ref> states that if a nonoverlapping rule is added via the switch command-line utility, controller is not notified. 6 A previously unknown firmware bug in HP 5406zl switch. forwarded based on R1 rather than R4 and thus, bypasses the firewall. This may still be detectable, e.g., by observing the path of a test packet <ref type="bibr" target="#b19">[20]</ref>. However, the bitflip in R1 also causes an overlap in the match of R1 and R3 in switch S1 and both rules have the same action, i.e., forward to port 1. Thus, traffic to x.1.1.66 supposed to be matched by R3 will be matched by R1. If later, the network administrator removes R3, the traffic still pertaining to R3 still runs. This violates the network policy. In this paper, we categorize the dataplane faults detectable by the production traffic as Type-p faults.</p><p>Insight 2: Even if the packet trajectory remains the same, the matched rules need to be monitored.</p><p>2) Faults identified by Active Traffic only: Type-a: To highlight, we focus on hidden or misconfigured rule R3 (in green) in Figure <ref type="figure" target="#fig_3">4</ref>. This rule matches the traffic corresponding to x.1.1.33 on switch S1 and reaches the confidential bank server, however, the expected traffic or the production traffic does not belong to this packet header space <ref type="bibr" target="#b39">[40]</ref>- <ref type="bibr" target="#b41">[42]</ref>. Therefore, we need to generate probe packets to trigger such rules and thus, detect their presence. This will require generating and sending the traffic corresponding to the packet header space which is not expected by the control plane. We call this traffic as fuzz traffic in the rest of the paper since it tests the network behavior with unexpected packet header space. In this paper, we categorize the dataplane faults detectable by only the active or fuzz traffic as Type-a faults.</p><p>Insight 3: The tools which test the rules check only rules "known" to the control plane (SDN controller) by generating active traffic for "known" flows.</p><p>Insight 4: Typically, the active traffic for certain flows checks only if the path remains the same even when rule/s matched may be different on the data plane.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>III. PAZZ METHODOLOGY</head><p>Motivated by our insights gained in §II-C about the Type-p and Type-a faults on the data plane resulting in inconsistency, we aim to take the consistency checks further. Towards this end, our novel methodology, PAZZ compares forwarding rules, topology, and paths of the control and the data plane, using top-down and bottom-up approaches, to detect and localize the data plane faults.</p><p>PAZZ, derived from Passive and Active (fuZZ testing), takes into account both production and probe traffic to ensure adequate packet header space coverage. PAZZ</p><p>Control Plane Component (CPC) Consistency Tester Data Plane Component (DPC) OpenFlow Channel 3. Send sampled Actual Report 4. Send Actual Report to Control Plane Component 5. Send Expected Report based on Actual Report Fuzzer 2. Compute &amp; Send Fuzz Traffic 1. Send Corpus to Fuzzer Production Traffic Fuzz Traffic OpenFlow Switch SDN Controller checks the matched forwarding flow rules as well as the links constituting paths of various packet headers (5-tuple microflow) present in the passive and active traffic. To detect faults, PAZZ collects state information (in terms of reports) from the control and the data plane: PAZZ compares the "expected" state reported by the control to the "actual" state collected from the data plane. Figure <ref type="figure" target="#fig_4">5</ref> illustrates the PAZZ methodology. It consists of four components sequentially:</p><p>1) Control Plane Component (CPC): Uses the current controller information to proactively compute the packets that are reachable between any/every source-destination pair. It then sends the corpus of seed inputs to Fuzzer. For any given packet header and source-destination pair, it reactively generates an expected report which encodes the paths and sequence of rules. ( §III-B)</p><p>2) Fuzzer: Uses the information from CPC to compute the packet header space not covered by the controller and hence, the production traffic. It generates active traffic for fuzz testing the network. ( §III-C) 3) Data Plane Component (DPC): For any given packet header and source-destination pair, it encodes the path and sequence of forwarding rules to generate a sampled actual report. ( §III-A) 4) Consistency Tester: Detects and later, localizes faults by comparing the expected report/s from the CPC with the actual report/s from the DPC. ( §III-D)</p><p>Now, we will go through all components in a non-sequential manner for the ease of description.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>A. Data Plane Component (DPC)</head><p>To record the actual path of a packet and the rules that are matched in forwarding, we rely on tagging the packets contained in active and production traffic. In particular, we propose the use of a shim header that gives us sufficient space even for larger network diameters or larger flow rule sets. Indeed, INT <ref type="bibr" target="#b46">[47]</ref> can be used for data plane monitoring, however, it is applicable for P4 switches <ref type="bibr" target="#b47">[48]</ref> only. Unlike <ref type="bibr" target="#b19">[20]</ref>, <ref type="bibr" target="#b21">[22]</ref>- <ref type="bibr" target="#b24">[25]</ref>, we use our custom shim header for Algorithm 1: Data Plane Tagging Input : (p, s, i, o, r) for each incoming packet p and switch with ID s let i be the inport ID and o the outport ID for packet p, r is the flow rule used for forwarding. Output: Tagged packet p if necessary with the Verify shim header. // Is there already a shim header, e.g., (s,i) is not an entry point or source port 1 if (p has no shim header) then // Add shim header with "Ethertype" 2080, initialize tag values-Verify_Port: entry point hash, Verify_Rule: 1.</p><p>2 p.push_verif y; // Determine up ID from switch ID s and port ID i 3 up = s i; // Bloom Filter 4 p.Verify_Port ← bloom(hash(up)); // Determine ur ID from rule ID r of table ID t 5 ur = s r t; // Binary hash chain 6 p.Verify_Rule ← hash(p.Verify_Rule, ur); // Shim header has to be removed if (s, o) is exit point 7 if ((s, o) is exit point) then 8 if (p has no shim header) then // For traffic injected between a source-destination pair 9 p.push_verif y; 10 Generate_report((s, o), p.Verify_Port, p.Verify_Rule, p.header); p.pop_verif y;</p><p>tagging, therefore tagging is possible without limiting forwarding capabilities. To avoid adding extra monitoring rules on the scarce TCAM which may also affect the forwarding behavior <ref type="bibr" target="#b22">[23]</ref>, <ref type="bibr" target="#b48">[49]</ref>, we augment OpenFlow with new actions. Between any source-destination pair, the new actions are used by all rules of the switches to add/update the shim header if necessary for encoding the sequence of inports (path) and matched rules. To remove the shim header, we use another custom OpenFlow action. To trigger the actual report to the Consistency Tester, we use sFlow <ref type="bibr" target="#b49">[50]</ref> sampling. Indeed, we can use any other sampling tool. Note sFlow is a packet sampling technique so it samples packets not flows based on sampling rate and polling interval. For a given source, the report contains the packet header, the shim header content, and the egress port of the exit switch (destination). Even with a shim header: Verify, however, it is impractical to expect packets to have available and sufficient space to encode information about each port and rule on the path. Therefore, we rely on a combination of bloom filter <ref type="bibr" target="#b50">[51]</ref> and binary hash chains. For scalability purposes, sampling is used before sending a report to the Consistency Tester. Data Plane Tagging: To limit the overhead, we decided to insert Verify shim header on layer-2. VerifyTagType is Ether-Type for Verify header, Verify_Port (bloom filter) encodes the local inport in a switch, and Verify_Rule (binary hash chain) encodes the local rule/s in a switch. Thus, the encoding is done with the help of the bloom filter and binary hash chain respectively. To take actions on the proposed Verify shim header and to save TCAM space, we propose four new OpenFlow actions: two for adding (push_verify) and removing (pop_verify) the Verify shim header and two for updating the Verify_Port (set_Verify_Port) and Verify_Rule (set_Verify_Port) header fields respectively. Since, the header</p><p>1 2 1 2 1 2 S1 S2 S3 p.push_Verify; p.Verify_Port ← bloom(hash(u p )); p.Verify_Rule ← hash(p.Verify_Rule, u r ); p.Verify_Port ← bloom(hash(u p ); p.Verify_Rule ← hash(p.Verify_Rule, u r ); p.pop_Verify; p.Verify_Port ← bloom(hash(u p )); p.Verify_Rule ← hash(p.Verify_Rule, u r ); size of the Verify_Port and Verify_Rule and tagging actions are implementation-specific, we have explained them in prototype section §IV-A1, §IV-A2 respectively. Algorithm 1 explains the data plane tagging algorithm between a sourcedestination pair. For each packet either from the production or active traffic ( §III-C) entering the source inport, Verify shim header will be added automatically by the switch. For each switch on the path, the tags in the packet namely, Verify_Port and Verify_Rule fields get updated automatically. Figure <ref type="figure" target="#fig_5">6</ref> illustrates the per-switch tagging approach. Once the packet leaves the destination outport, the resulting report known as the actual report is sent to the Consistency Tester ( §III-D). Note if there is no Verify header, Verify shim header is pushed on the exit switch to ensure that any traffic injected at any switch interface between a source-destination pair gets tagged. To reduce the overhead on the Consistency Tester as well as on the switch, we employ sampling at the egress port. We continuously or periodically test the network as the data plane is dynamic due to reconfigurations, link/switch/interface failures, and topology changes. Note, periodic testing can also be executed by implementing timers.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Control Plane Component (CPC)</head><p>In principle, we can use the existing control plane mechanisms, including HSA <ref type="bibr" target="#b28">[29]</ref>, NetPlumber <ref type="bibr" target="#b29">[30]</ref> and APVerifier <ref type="bibr" target="#b36">[37]</ref>. In addition to experiments in <ref type="bibr" target="#b36">[37]</ref>, our independent experiments show that Binary Decision Diagram (BDD)based <ref type="bibr" target="#b51">[52]</ref> solutions like <ref type="bibr" target="#b36">[37]</ref> perform better for set operations on headers than HSA <ref type="bibr" target="#b28">[29]</ref> and NetPlumber <ref type="bibr" target="#b29">[30]</ref>. In particular, we will propose in the following a novel BDDbased solution that supports rule verification in addition to path verification (APVerifier <ref type="bibr" target="#b36">[37]</ref> takes into account only paths). Specifically, our Control Plane Component (CPC) performs two functions: a) Proactive reachability and corpus computation, and b) Reactive tag computation.</p><p>Proactive Reachability &amp; Corpus Computation: We start by introducing an abstraction of a single switch configuration called switch predicate. In a nutshell, a switch predicate specifies the forwarding behavior of the switch for a given set of incoming packets, and is defined in turn by the rule predicates. More formally, the general configuration abstraction of a SDN switch s with ports 1 to n can be described by switch predicates: S i,j where i ∈ {1, 2, ..., n} and j ∈ {1, 2, ..., n} where n denotes the number of switch ports. The packets headers satisfying predicate S i,j can be forwarded from port i to port j only. The switch predicate is defined via rule predicates: R i,j which are given by the flowrules belonging to the switch s and a flowtable t. Each rule has an identifier that consists of a unique_id and table_id representing the flowtable t in which the rule resides, in_port array representing a list of inports for that rule, out_port array representing a list of outports in the action of that rule and the rule priority p. Based on the rule priority p, in_port in the match part and out_port in the action part of a flowrule, each rule has a list of rule predicates (BDD predicates) which represent the set of packets that can be matched by the rule for the corresponding inport and forwarded to the corresponding outport.</p><p>Similar to the plumbing graph of <ref type="bibr" target="#b29">[30]</ref>, we generate a dependency graph of rules (henceforth, called rule nodes) called reachability graph based on the topology and switch configuration which computes the set of packet headers between any source-destination pair. There exists an edge between the two rules a and b, if (1) out_port of rule a is connected to in_port of b; and (2) the intersection of rule predicates for a and b is non-empty. For computational efficiency, each rule node keeps track of higher priority rules in the same table in the switch. A rule node computes the match of each higher priority rule, subtracting it from its own match. We refer to this as the same-table dependency of rules in a switch. In the following, by slightly abusing the notation, we will use switch predicates S i,j and rule predicates R i,j to denote also the set of packet headers: {p 1 , p 2 , ..., p n } they imply. Disregarding the ACL predicates for simplicity, the rule predicates in each switch s representing packet header space forwarded from inport i to outport j is given by R f wd i,j . The switch predicates are then computed as: S i,j = ∪ i,j R f wd i,j</p><p>More specifically, to know the reachable packet header space (set of packet headers) between any source-destination pair in the network, we inject a fully-wildcarded packet header set h from the source port. If the intersection of the switch predicate S i,j and the current packet header p is nonempty, i.e., S i,j ∩ {p} = φ, the packet is forwarded to the next switch until we reach the destination port. Thus, we can compute reachability between any/every source-destination pair. For caching and tag computation, we generate the inverse reachability graph simultaneously to cache the traversed paths and rules matched by a packet header p between every source-destination pair. After the reachability/inverse reachability graph computation, CPC sends the current switch predicates of the entry and exit switch pertaining to a source-destination pair to Fuzzer as a corpus for fuzz traffic generation ( §III-C).</p><p>In case of a FlowMod, the reachability/inverse reachability graph and new corpus are re-computed. Recall every rule node in a reachability graph keeps track of high-priority rules in a table in a switch. Therefore, only a part of the affected reachability/inverse reachability graph needs to be updated in the event of rule addition/deletion. In the case of rule addition, the same-table dependency of the rule is computed by comparing the priorities of new and old rule/s before it is added as a new node in the reachability graph. If the priority of a new rule is higher than any rule/s and there is an overlap in the match part, the new switch predicate: S i,j as per the new rule predicate: R f wd i,j is computed as:</p><formula xml:id="formula_0">S i,j = R f wd i,j ∪ (R f wd i,j -R f wd i,j )</formula><p>Reactive Tag Computation: For any given data plane report corresponding to a packet header p between any sourcedestination pair, we traverse the pre-computed inverse reachability graph to generate a list of sequences of rules that can match and forward the actual packet header observed at a destination port from a source port. Note, there can be multiple possible paths, e.g., due to multiple entry points and per-packet or per-flow load balancing. For a packet header p, the appropriate Verify_Port and Verify_Rule tags are computed similarly as in Algorithm 1. The expected report is then sent to the Consistency Tester ( §III-D) for comparison. Note we can generate expected reports for any number of source-destination pairs.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Fuzzer</head><p>Inspired by the code coverage-guided fuzzers like Lib-Fuzz <ref type="bibr" target="#b52">[53]</ref>, we design a mutation-based fuzz testing <ref type="bibr" target="#b53">[54]</ref> component called Fuzzer. Fuzzer receives the corpus of seed inputs in the form of the switch predicates of the entry and exit switch from the CPC for a source-destination pair. In particular, the switch predicates pertaining to the inport of the entry switch (source) and the outport of the exit switch (destination) represent expected covered packet header space containing the set of packet headers satisfying those predicates. Fuzzer applies mutations to the corpus (Algorithm 2).</p><p>Where Can Most Faults Hide: Before explaining Algorithm 2, we present a scenario to explain the packet header space area where potential faults can be present. Consider the example topology illustrated in Figure <ref type="figure" target="#fig_1">2</ref>. Due to a huge header space in IPv6 (128-bit), we decide to focus on the destination IPv4 header space <ref type="bibr">(32-bit)</ref> in a case of destinationbased routing. In principle, it is possible to consider IPv6 header space as the fuzzing mechanism remains the same. We use S i , S 1 and S e to represent covered packet header space (switch predicates) of switches S0, S1 and S3 between i-e (source-destination pair). Note there can be multipaths for the same packet header p. Now, assume there is only a single path: S0 → S1 → S3, the reachable packet header space or net covered packet header space area is given by S i ∩ S 1 ∩ S e . Note this area corresponds to the control plane perspective so there may be more or less coverage on the data plane. The production traffic is generated in the area S i which depends on the expected rules of S0 at an ingress port i for a packet header p destined to e. In principle, the production traffic will cover the packet header space area S i . Now, the active traffic should be generated for the uncovered area U -S i (entryswitch) where U represents the universe of all possible packet header space which is 2 0 to 2 32 for a destination IPv4 header space. As stated in §II-B, we need to start with active traffic generation on the boundary of the net covered packet header space area between a sourcedestination pair as there is a maximum possibility of faults in this area. A packet will reach e from i iff all of the rules on the switches in a path match it; else it will be dropped either midway or on the first switch. Therefore, for an endto-end reachability, the ruleset on S0 and S3 should match the packet p contained in the production traffic belonging to the covered packet header space: S i ∩ S e . This implies that we need to first generate active traffic in the area: S e -S i and then randomly generate in the leftover area. Traffic can, however, be also injected at any switch on any path between a source-destination pair, thus the checking needs to be done for different source-destination pairs.</p><p>We now explain the Algorithm 2 in the context of Figure <ref type="figure" target="#fig_1">2</ref>. For active or fuzz traffic generation, if there is a difference in the covered packet header space areas of S0 and S3, we first generate traffic in the area, i.e., S e -S i denoted by f uzz_sweep_area (Line 1). Recall there is a high probability that there may be hidden rules in this area since the header space coverage of the exit switch may be bigger than the same at the entry switch. Later, we generate traffic randomly in the residual packet header space area, i.e., U -f uzz_sweep_area -S i denoted by residual_area (Lines 2-6). We generate traffic randomly in the area as this is mostly, a huge space and fault/s can lie anywhere. The fuzz traffic generated randomly is given by the completely uncovered packet header space area denoted by random_f uzz_area. Thus, the fuzz traffic that the Fuzzer generates belongs to the packet header space area given by f uzz_sweep_area and random_f uzz_area. It is worth noting that not all of the packets generated by the fuzz traffic are allowed in the network due to a default drop rule in the switches. Therefore, if some packets in the fuzz traffic are matched, the reason can be attributed to either the presence of faulty rule/s, wildcarded rules or hardware/software faults to match such traffic. This also highlights that the fuzz traffic may not cause network congestion. As discussed previously, there is another scenario where the traffic gets injected at one of the switches on the path between a source-destination pair and may end up getting matched in the data plane. Verify header is pushed at the exit switch if it is not already present</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Algorithm 3: Consistency Tester (detection, localization)</head><p>Input : Actual and expected report containing the Verify_Rule a and Verify_Port a tags for a packet p pertaining to a flow (5-tuple) Output: Detected and localized faulty switch S f or Faulty Rule R f . // Different rules were matched on data plane. 1 if (Verify_Rule a = Verify_Rule e ) then // Fault is detected and reported.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>2</head><p>Report fault // Different path was taken on data plane.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>3</head><p>if (Verify_Port a = Verify_Port e ) then // Localize the fault.   Report fault // Localize Type-p action fault. 19 else 20 S f ← Si-1 21 else 22</p><p>No fault detected ( §III-A, §IV-A2) and thus, the packets still get tagged in the data plane to be sent in the actual report. However, the CPC may generate empty Verify_Rule and Verify_Port tags as the traffic is unexpected. In such cases, the fault is still detected but may not be localized automatically ( §III-D). Furthermore, Fuzzer can be positioned to generate traffic at different inports to detect more faults in the network between any/every source-destination pair. In case if the production traffic does not cover all of the expected rules at the ingress or entry switch, Fuzzer design can be easily tuned to also generate the traffic for critical flows. Our evaluations confirm that an exhaustive active traffic generator which randomly generates the traffic in the uncovered area performs poorly against PAZZ in the real world topologies ( §IV-E). Note if the network topology or configuration changes, the CPC sends the new corpus to the Fuzzer and Algorithm 2 is repeated. We can continuously or periodically test the network with fuzz traffic for any changes.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>D. Consistency Tester</head><p>After receiving an actual report from the data plane, the Consistency Tester queries the CPC for its expected report for the packet header and the corresponding sourcedestination pair in the actual report. Once Consistency Tester has received both reports, it compares both reports as per Algorithm 3 for fault detection and the localization. To avoid confusion, we use Verify_Port a , Verify_Rule a tags for the actual data plane report and Verify_Port e , Verify_Rule e tags for the corresponding expected control plane report respectively. If Verify_Rule tag is different for a packet header and a pair of ingress and egress ports, then the fault is detected and reported (Lines 1-2). Note that we avoid the bloom filter false positive problem by first matching the hash value for the Ver-ify_Rule tag. Therefore, the detection accuracy is high unless a hash collision occurs in Verify_Rule field ( §IV-A3). Once a fault is detected, Consistency Tester uses the Verify_Port bloom-filter for localization of faults where the actual path is different from the expected path, i.e., the Verify_Port a bloom filter is different from the Verify_Port e bloom filter (Lines 3-8). Therefore, Verify_Port a is compared with the per-switch hop Verify_Port in the control plane or Verify_Port e i for the i th hop starting from the source inport to the destination outport. This hop-by-hop walkthrough is done by traversing the reachability graph at the CPC hop-by-hop from the source port of the entry switch to the destination port of the exit switch. As per the Algorithm 3, the bitwise logical AND operation between the Verify_Port a and the Verify_Port e i is executed at every hop. It is, however, important to note that if actual path was same as expected path, i.e., Verify_Port e = Verify_Port a even when actual rules matched were different on the data plane, i.e., Verify_Port e = Verify_Port a (Lines 10-13), the localization of faulty R f gets tricky as it can be either a case of Type-p match faults (e.g., bitflip in match part) (Lines 10-11) or Type-a fault (Lines 12-13). Hereby, it is worth noting that there will be no expected report from the CPC in the case of unexpected fuzz traffic. Therefore, Consistency Tester checks if Verify_Rule e = 0 (Line 10). If true, localization can be done through hop-by-hop manual inspection of expected switches or manual polling of expected switches (Lines 10-11) else the Type-a fault may be localized to the entry switch as it has a faulty rule that allows the unexpected fuzz traffic in the network (Lines 12-13). There is another scenario where the actual rules matched are same as expected but the path is different (Lines 14-20). This is a case of Type1-action fault (e.g., bitflip in the action part of the rule). In this case, the expected and actual Verify_Port bloom filter can be compared and thus, Type-p action fault is detected and localized. Note action fault is Type-p as it is caused in production traffic.</p><p>Binary hash chain in Verify_Rule gives PAZZ better accuracy, however, we lose the ability to automatically localize the Type-p match faults where the path remains the same and rules matched are different since the Verify_Port bloom filter remains the same. To summarize, detection will happen always, but localization can happen automatically only in the case of two conditions holding simultaneously: a) when traffic is production; and b) when there is a change in path since Verify_Port bloom filter will be different. In most cases, fuzz traffic is not permitted in the network. Recall active traffic can be injected from any switch in between a source-destination pair. In such cases, the R f will still be detected and can be localized by either manual polling of the switches or hop-by-hop traversal from source to destination. Blackholes for critical flows can be detected as Consistency Tester generates an alarm after a chosen time of some seconds if it does not receive any packet pertaining to that flow. For localizing silent random packet drops, MAX-COVERAGE <ref type="bibr" target="#b54">[55]</ref> algorithm can be implemented on Consistency Tester.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>IV. PAZZ PROTOTYPE AND EVALUATION</head><p>A. Prototype 1) DPC: Verify Shim Header: We decided to use a 64-bit (8 Byte) shim header on layer-2: Verify. To ensure sufficient space, we limit the link layer MTU to a maximum of 8,092 Bytes for jumbo frames and 1,518 Bytes for regular frames. Verify has three fields, namely:</p><p>•VerifyTagType: 16-bit EtherType to signify Verify header.</p><p>•Verify_Port: 32-bit encoding the local inport in a switch.</p><p>•Verify_Rule: 16-bit encoding the local rule/s in a switch.</p><p>We use a new EtherType value for VerifyTagType to ensure that any layer-2 switch on the path without our OpenFlow modifications will forward the packet based on its layer-2 information. The Verify shim header is inserted within the layer 2 header after the source MAC address, just like a VLAN header. In presence of VLAN (802.1q), the Verify header is inserted before the VLAN header. Note Verify header is backward compatible with legacy L2 switches, and transparent to other protocols.</p><p>2) DPC: New OpenFlow Actions: The new actions ensure that there is no interference in forwarding as no extra rules are added. To ensure efficient use of the shim header space, we use the bloom filter to encode path-related information in the Verify_Port field and binary hash chains to encode rule-level information in the Verify_Rule field. A binary hash chain adds a new hash-entry to an existing hash-value by computing a hash of the existing hash-value and the new hash-entry and then storing it as the new value. The Verify_Port field is a Bloom-filter which will contain all intermediate hash results including the first and last value. This ensures that we can test the initial value as well as the final path efficiently.</p><p>•set_Verify_Port: Computes hash of the unique identifier (u p ) of the switch ID and its inport ID and adds the result to the Bloom-filter in the Verify_Port field.</p><p>•set_Verify_Rule: Computes hash of the globally unique identifier (u r ) of the flow rule, i.e., switch ID and rule ID (uniquely identifying a rule within a table), flow table ID with the previous value of the Verify_Rule to form a binary hash chain.</p><p>•push_verify: Inserts a Verify header if needed, initializes the value in Verify_Rule to 1 and the value of Verify_Port is the hash of u p . It is immediately followed by set_Verify_Rule and set_Verify_Port. If there is no Verify header, push_verify is executed at the entry and the exit switch between a source and destination pair.</p><p>•pop_verify: Removes the Verify header from the tagged packet.</p><p>push_verify should be used, if there is no Verify header for a) all packets entering a source inport or b) all packets leaving the destination outport (in case, if any traffic is injected between a source-destination pair) just before a report is generated to the Consistency Tester. For packets leaving the destination outport, pop_verify should be used only after a sampled report to the Consistency Tester has been generated.</p><p>To initiate and execute data plane tagging, the actions set_Verify_Port and set_Verify_Rule are prepended to all flow rules in the switches as first actions in the OpenFlow "action list" <ref type="bibr" target="#b45">[46]</ref>. On the entry and exit switch, action push_verify is added as the first action. On the exit switch, pop_verify is added as an action once the report is generated. Recall, our actions do not change the forwarding behavior per se as the match part remains unaffected. However, if one of the actions gets modified unintentionally or maliciously, it may have a negative impact but gets detected and localized later. Notably, set_Verify_Rule encodes the priority of the rule and flow table number in the Verify_Rule field and thus, providing support for rule priorities/cascaded flow tables.</p><p>3) Bloom Filter &amp; Hash Function: We use Verify_Port bloom filter for the localization of detected faults. In an extreme case from the perspective of operational networks like datacenter networks or campus networks, for a packet header and a pair of ingress and egress port, if CPC computes i different paths with n hops in each of the paths, the probability of a collision in bloom filter and hash value simultaneously will be given by: (0.6185) m/n × p(i)</p><p>In our case, (0.6185) m/n = (0.6185) 32/n using the bloom filter false positive formula <ref type="bibr" target="#b50">[51]</ref> as m = 32 (bloom filter size) of the Verify_Port field and n is the network diameter or the number of switches in a path. p(i) is the probability of collision of the hash function computed using a simple approximation of the birthday attack formula:</p><formula xml:id="formula_1">p(i) = i 2 /2H = i 2 /2 17</formula><p>i is the number of different paths, H is 2 16 for 16-bit Verify_Rule field hash.</p><p>For the 16-bit Verify_Rule hash operation, we used Cyclic Redundancy Check (CRC) code <ref type="bibr" target="#b55">[56]</ref>. For the 32-bit Ver-ify_Port Bloom filter operations, we use one of the similar approaches as mentioned in <ref type="bibr" target="#b50">[51]</ref>. First, three hashes are computed as: g i (x) = h1(x) + i • h2(x) for i = 0, 1, 2 where h1(x) and h2(x) are the two halves of a 32-bit Jenkins hash <ref type="bibr" target="#b56">[57]</ref> of x. Then, we use the first 5 bits of g i (x) to set the 32-bit Bloom filter for i = 0, 1, 2.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>PAZZ Components:</head><p>We implemented DPC on top of software switches, in particular, Open vSwitch [58] Version 2.6.90. The customized OvS switches and the fuzz/production traffic generators run in vagrant VMs. Currently, the prototype supports both OpenFlow 1.0 and OpenFlow 1.1. Src Dest T2 A2 C3 A4 T4 A3 T3 A1 T1 C1 C2 C4 A5 A6 T5 T6 A7 A8 T7 T8 Src Src Figure 8: 4-ary fat-tree (20 switches) experimetal topology with expected paths in dotted blue line from three different sources (Src) to Destination (Dst). T&lt; x &gt;: ToR (Top-of-Rack), A&lt; x &gt;: Aggregate and C&lt; x &gt;: Core switches respectively. Paths for each source-destination pair: T2 A2 C3 A4 T4 A3 T3 (Blue), T6 A6 C3 A4 T4 A3 T3 (Green), T8 A8 C3 A4 T4 A3 T3 (Red).</p><p>In our prototype, we chose Ryu SDN controller. Pythonbased Consistency Tester, Java-based CPC and Python-based Fuzzer communicate through Apache Thrift <ref type="bibr" target="#b57">[59]</ref>.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>B. Experiment Setup</head><p>We evaluate PAZZ on 4 topologies: a) 3 grid topologies (Figure <ref type="figure">7</ref>) of 4, 9 and 16 switches respectively with varying complexities to ensure diversity of paths, and b) 1 datacenter fat-tree (4-ary) topology of 20 switches with multipaths (Figure <ref type="figure">8</ref>). Experiments were conducted on an 8 core 2.4GHz Intel-Xeon CPU machine and 64GB of RAM. For scalability purposes, we modified and translated the Stanford backbone configuration files <ref type="bibr" target="#b58">[60]</ref> to equivalent OpenFlow rules as per our topologies, and installed them at the switches to allow multi-path destination-based routing. We used our custom script to generate configuration files for the four experimental topologies. The configuration files ensured the diversity of paths for the same packet header. Columns 1-4 in Table <ref type="table">II</ref> illustrate the parameters of the four experimental topologies. We randomly injected faults on randomly chosen OvS switches in the data plane where each fault belonged to different packet header space (in 32-bit destination IPv4 address space) either in the production or fuzz traffic header space. In particular, we injected Type-p (match/action faults) and Type-a faults. ovs-ofctl utility was used to insert the faults in the form of high-priority flow rules on random switches. Therefore, we simulated a scenario where the control plane was unaware of these faults in the data plane. We made a pcap file of the production traffic generated from our Python-based script that crafts the packets. In addition, we made a pcap of the fuzz traffic generated from the Fuzzer. The production and fuzz traffic pcap files were collected using Wireshark and replayed in parallel and continuously</p><p>Topology #Rules #Paths Path Length Reachability graph computation time Fuzzer Execution Time 4 switches (grid) ~5k ~24k 2 0.64 seconds ~1 ms 9 switches (grid) ~27k ~50k 4 0.91 seconds ~1.2 ms 16 switches (grid) ~60k ~75k 6 1.13 seconds ~3.2 ms 4-ary fat-tree (20 switches) ~100k ~75k 6 1.15 seconds ~7.5 ms Table II: Columns 1-4 depict the parameters of four experimental topologies. Column 5 depicts the reachability graph computation time by the CPC for the experimental topologies proactively by the CPC. Represents an average over 10 runs. Column 6 depicts the Fuzzer execution time to compute the packet header space for generating the fuzz traffic for the corresponding experimental topologies. Represents an average over 10 runs.</p><p>at the desired rate using Tcpreplay <ref type="bibr" target="#b59">[61]</ref> with infinite loops to test the network continuously. To execute PAZZ periodically instead of continuously, there is an API support to implement timers with desired timeouts as per the deployment scenario.</p><p>For sampling, we used sFlow <ref type="bibr" target="#b49">[50]</ref> with a polling interval of 1 second and a sampling rate of 1/100, 1/500 and 1/1000. Note, the polling interval and sampling rate can be modified as per the deployment scenario. The sampling was done on the egress port of the exit switch in the data plane so the sampled actual report reaches the Consistency Tester and thus, avoids overwhelming it. Note each experiment was conducted for ten times for a randomly chosen source-destination pair.</p><p>Workloads: For 1 Gbps links between the switches in the 4 experimental topologies: 3 grid and 1 fat-tree (4-ary), the production traffic was generated at 10 6 pps (packets per second). In parallel, fuzz traffic was generated at 1000 pps, i.e., 0.1% of the production traffic. Note, the fuzz traffic rate can be modified as per the use-case requirements.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>C. Evaluation Strategy</head><p>For a source-destination pair, our experiments are parameterized by: (a) size of network (4-20 switches), (b) path length (2-6), (c) configs (flow rules from 5k-100k), (d) number of paths (24k-75k), (e) number around (1-30) and kind of faults (Type-p, Type-a), (f) sampling rate (1/100, 1/500, 1/1000) with polling interval (1 sec), and (g) workloads, i.e., throughput (10 6 pps for production and 1000 pps for fuzz traffic). Note, due to space constraints, we removed the results of 1/500 sampling rate. Our primary metrics of interest are fault detection with localization time, and comparison of fault detection/localization time in PAZZ against the baseline of exhaustive traffic generation approach and Header Space Analysis (HSA) <ref type="bibr" target="#b28">[29]</ref>. In particular, we ask these questions: Q1. How does PAZZ perform under different topologies and configs of varying scale and complexity? ( §IV-D) Q2. How does PAZZ compare to the strawman case of exhaustive random packet generation for a single and multiple source-destination pairs? ( §IV-E) Q3. How much time does PAZZ take to compute reachability graph as compared to Header Space Analysis <ref type="bibr" target="#b28">[29]</ref>? ( §IV-F) Q4. How much time does PAZZ take to generate active traffic for a source-destination pair and how much overhead does PAZZ incur on the links? ( §IV-G) Q5. How much packet processing overhead does PAZZ incur   <ref type="formula">1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27</ref>  <ref type="formula">3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27</ref> D. PAZZ Performance Figure 9a illustrates the cumulative distribution function (CDF) of the Type-p and Type-a faults detected in the four different experimental topologies with the parameters mentioned in Table <ref type="table">II</ref>. As expected, in a grid 16-switch topology with 60k rules and 75k paths, PAZZ takes only 25 seconds to detect 50% of the faults and 105 seconds to detect all of the faults in case of sampling rate 1/100 and polling interval of 1 second (left in Figure <ref type="figure" target="#fig_13">9a</ref>). For the same sampling rate of 1/100, in the case of 4-ary fat-tree topology with 20 switches containing 100k rules and 75k paths, PAZZ detects 50% of the faults in 40 seconds and all faults in 160 seconds. Since the production traffic was replayed at 10 6 pps in parallel with the fuzz traffic replayed at 1000 pps, the Type-p faults in the production traffic header space (35% of total faults) were detected faster in a maximum time of 24 seconds for all four topologies as compared to the Type-a faults (65% of total faults) in the fuzz traffic header space which were detected in a maximum time of 420 seconds.As the experiment was conducted ten times, the time taken is the mean of the ten values to detect a fault pertaining to a packet header space. We omitted confidence intervals as they are small after 10 runs. In all cases, the detection time difference was marginal. Localization Time: As per Algorithm 3, the production traffic-specific faults after detection were automatically localized within a span of 50 µsecs for all four experimental topologies. The localization of faults pertaining to fuzz traffic was manual as there was no expected report from the CPC. Hereby, the localization was done for two cases: a) when the fuzz traffic entered at the ingress port of the entry switch and b) when the fuzz traffic entered in between a pair of ingress and egress ports. For the first case, the localization of each fault happens in a second after the fault was detected by the Consistency Tester as the first switch possessed a flow rule to allow such traffic in the network. For the second case, i.e., where fuzz traffic was injected from between the pair of ingress and egress ports took approx. 2-3 minutes after detection for manual localization as the path was constructed after hop-by-hop inspection of the switch rules.</p><p>To compute the CPU usage in PAZZ, we measured the CPU time (cpu_time = cpu_cycles * cpu_clock_rate) required for computing expected paths, test and detect inconsistency per sFlow sample analyzed by the Consistency Tester (brain of PAZZ) for the 4-ary fat-tree scenario. Our single threaded implementation, required 4.271 ms (mean), and 4.397 ms (median) with a minimum of 0.259 ms, and a maximum of 7.310 ms for each sample on a single core of the Intel Xeon E5-2609 2.40GHz CPU. For the memory usage, topology and configuration are the main factors. The fat-tree scenario with 100k rules requires the maximum resident set size (RSS) of 1.29MB. Memory usage of CPC is mentioned in §IV-F.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>E. Comparison to Exhaustive Packet Generation</head><p>We compare the fault detection time of PAZZ which uses Fuzzer against exhaustive packet generation approach. For a fair comparison, the exhaustive packet generation approach generates the same number of flows randomly and at the same rate like PAZZ. Figures <ref type="figure" target="#fig_13">9b</ref>, <ref type="figure" target="#fig_13">9c</ref>, 9d and 9e illustrate the fault detection time CDF in 4-switch, 9-switch, 16-switch and 4ary fat-tree (20-switch) experimental topologies respectively. Two figures for each experimental topology illustrates the results for two different sampling rates of 1/100, and 1/1000 (left and right) respectively. The blue line indicates PAZZ which uses Fuzzer and the red line indicates exhaustive packet generation approach. As expected, we observe that PAZZ performs better than exhaustive packet generation approach. PAZZ provides an average speedup of 2-3 times. We observe in all cases, 50% of the faults are detected in a maximum time of ~50 seconds or less than a minute by PAZZ. Note we excluded the Fuzzer execution time ( §IV-G) in the plots. It is worth mentioning that PAZZ will perform much better if we compare against a fully exhaustive packet generation approach which generates 2 32 flows in all possible destination IPv4 header space. Hereby, the detected faults are Type-a as they require active probes in the uncovered packet header space. Since PAZZ relies on production traffic to detect the Type-p faults hence, we get rid of the exhaustive generation of all possible packet header space. Similar results were observed for localization of detected faults.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>Multiple Source-Destination Pairs &amp; Header Coverage:</head><p>We observed the similar results for different sourcedestination pairs when we placed Fuzzer and production traffic generator at different sources in parallel for a different header space coverage. Figure <ref type="figure" target="#fig_13">9f</ref> shows the fault detection time comparison of PAZZ against exhaustive packet generation approach for 3 different source-destination pairs in the 4ary fat tree topology (Figure <ref type="figure">8</ref>). Note3, PAZZ can be extended to Layer-2 and Layer-4 headers.</p><p>Figures 10a, 10b illustrate the median fault detection time with quartiles in PAZZ against the baseline for 4-ary fattree topology (20 switches) with 100k rules for a single source-destination pair for sampling rates: 1/100 and 1/1000 respectively. Note, due to space constraints, we removed the quartile plots for the three grid topologies. To summarize, the results of the four experimental topologies are as expected and similar without any observable deviation.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>F. Reachability Graph Computation vs Header Space Analysis (HSA) [29]</head><p>Table II (Column 5) shows the reachability graph computation in all experimental topologies by the CPC for an egress port. To observe the effect of evolving configs, we added additional rules to various switches randomly. We observe that CPC computes the reachability graph in all topologies in &lt; 1s.</p><p>We compare CPC against the state-of-the-art Header Space Analysis (HSA) <ref type="bibr" target="#b28">[29]</ref> that can be used to generate reachability graphs to generate test packets and compute covered header space. HSA is also used by NetPlumber <ref type="bibr" target="#b29">[30]</ref> and ATPG <ref type="bibr" target="#b1">[2]</ref>. We observe that HSA library has scalability issues due to poor support for set operations on wildcards unlike BDDs <ref type="bibr" target="#b51">[52]</ref>. Indeed, we reconfirm this by running a simple reachability experiment between a source-destination pair in the fat-tree topology of 20 switches with 100k rules in total. In this experiment, we compare the resource usage of the Python implementation of HSA library with the CPC of PAZZ which uses BDDs. HSA requires in excess of 206GB of memory to compute only 10 possible paths between two ports, while the CPC requires only 1.5GB of memory to compute all 75k paths.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>G. Fuzzer Execution Time &amp; Overhead</head><p>Execution Time: Table <ref type="table">II</ref> (Column 6) illustrates the time taken by Fuzzer to compute the packet header space for fuzz traffic in the four experimental topologies after it receives the covered packet header space (corpus) from the CPC. Since we considered destination-based routing hence, the packet header space computation was limited to 32-bit destination IPv4 address space in the presence of wildcarded rules. When some of the rules were added to the data plane, the CPC recomputed the corpus, the new corpus was sent to the Fuzzer which recomputed the new fuzz traffic within a maximum time of 7.5 milliseconds. Overhead: The fuzz traffic contains 54-byte test packets at the rate of 1000 pps on a 1 Gbps link that is 0.04% of the link bandwidth and therefore, minimal overhead on the links at the data plane. Note that most of the fuzz traffic is dropped at the first switch unless there is a flow rule to match that traffic and thus, incurring even less overhead on the links.</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>H. DPC Overhead</head><p>We generated different packet sizes from 64 bytes to 1500 bytes at almost Gbps rate on the switches running the DPC software of PAZZ and the native OvS switches. We added flow rules on our switches to match the packets and tag them by the Verify shim header using our push_verify, set_Verify_Rule and set_Verify_Port actions in the flow rule. Then, we measured the average throughput over 10 runs.</p><p>We observe that the Verify shim header and the tagging mechanism incurred negligible throughput drop as compared to the native OvS. However, a throughput drop of 1.1.% is observed only on the entry switch/exit switch as push_verify actions happen on the entry switch/exit switch to insert the Verify shim header. Furthermore, sFlow sampling is done at the exit switch only. On the contrary, set_Verify_Port and set_Verify_Rule just set the Verify_Port and Verify_Rule fields respectively and have no observable impact. Thus, PAZZ introduces minimal packet processing overheads atop OvS.</p><p>V. RELATED WORK In addition to the related work covered in §I that includes the existing literature based on <ref type="bibr" target="#b16">[17]</ref> and Table <ref type="table">I</ref>, we now will navigate the landscape of related works and compare them to PAZZ in terms of the Type-p and Type-a faults which cause inconsistency ( §II). The related work in the area of control plane <ref type="bibr" target="#b26">[27]</ref>- <ref type="bibr" target="#b36">[37]</ref> either check the controllerapplications or the control-plane compliance with the highlevel network policy. These approaches are insufficient to check the physical data plane compliance with the control plane. As illustrated in Table <ref type="table">I</ref>, we navigate the landscape of the data plane approaches and compare them with PAZZ based on the ability to detect Type-p and Type-a faults. It is worth noting that the approaches either test the rules or the paths whereas PAZZ tests both together. In the case of Type-p match faults ( §II-C1) when the path is same even if different rule is matched, path trajectory tools <ref type="bibr" target="#b19">[20]</ref>, <ref type="bibr" target="#b21">[22]</ref>- <ref type="bibr" target="#b25">[26]</ref>, <ref type="bibr" target="#b43">[44]</ref> fail. The approaches based on active-probing <ref type="bibr" target="#b1">[2]</ref>, <ref type="bibr" target="#b3">[4]</ref>, <ref type="bibr" target="#b17">[18]</ref>, <ref type="bibr" target="#b18">[19]</ref>, <ref type="bibr" target="#b25">[26]</ref>, <ref type="bibr" target="#b44">[45]</ref> do not detect the Type-a faults ( §II-C2) caused by hidden or misconfigured rules on the data plane which only match the fuzz traffic. These tools, however, only generate the probes to test the rules known or synced to the controller. Such Type-a faults are detected by PAZZ. Recently, Shukla et al. developed P4CONSIST <ref type="bibr" target="#b20">[21]</ref> which relies on production traffic to detect path-based control-data plane inconsistency in P4 SDNs. However, it cannot localize and calso, cannot detect rule-based control-data plane inconsistency in SDNs like PAZZ. Furthermore, the packet header space coverage is less than PAZZ as it solely relies on production traffic. Recently, P4RL <ref type="bibr" target="#b38">[39]</ref> leveraged machine learning-guided fuzzing to detect path deviations in P4 switches. However, P4RL is limited to P4 switches only. VI. DISCUSSION: HOW FAR TO GO? Motivated by our analysis of existing faults which cause inconsistency in SDNs and the fact that network consistency is only as good as its weakest link, we have argued that we need to take consistency checks further. Using an analogy to program testing, we proposed a novel "bottom-up" methodology, making the case for network state fuzzing.</p><p>However, the question of "how far to go?" in terms of consistency checks is a non-trivial one and needs further attention. In particular, while methodologies such as PAZZ provide a framework to systematically find (and subsequently remove) faults, in theory, they raise a question of how much resources to invest. Indeed, we observe that providing full coverage of forwarding flow rules, topology, and forwarding paths is inherently expensive: Consider a simplistic linear network of n = 4 switches with two links between each switch. Assume IP traffic enters from a source and exits on a destination, and each switch stores a simple forwarding rule: switch S i for i = {1, 2, 3...n} bases its forwarding decisions solely on the i th least significant bit of the destination IP address: packets of even bits are forwarded to the upper link (up) and packets of odd bits to the lower (lo) link. While such a configuration requires only a small constant number of rules per switch, the number of possible paths is exponential in n: the set of paths is given by {up, lo} n-1 . In addition to the combinatorial complexity of testing static configurations, we face the challenge that both the (distributed) control plane and the data plane state (as well as possibly the network connecting the controllers to the data plane elements) evolve over time, possibly in an asynchronous (or even stateful <ref type="bibr" target="#b26">[27]</ref>) and hard to predict manner. This temporal dimension exacerbates the challenge of identifying faults, raising the question "how frequently to check".</p><p>Finally, the question of finding faults can go beyond deciding on the right amount of resources to invest: as any traffic-based testing introduces the inherent "Schrödinger's cat" problem that tagged traffic may not be subject to the same treatment as the untagged one.</p><p>We note that current trends towards programmable data planes <ref type="bibr" target="#b47">[48]</ref> and hardware <ref type="bibr" target="#b60">[62]</ref> may aid in solving some of the issues this paper raises. INT <ref type="bibr" target="#b46">[47]</ref> in P4 specifically tries to solve the problem of network monitoring but is yet to be made scalable for the whole network and is limited to the P4 switches. Still, leveraging programmability, future SDNs will encompass even more possibilities of faults with a mix of vendor-code, reusable libraries, and in-house code. Yet, there will no longer be a common API, i.e., OpenFlow. As such the general problem will persist and we will have to explore how to extend the PAZZ methodology to programmable networks.</p><p>Overall, as illustrated in Figure <ref type="figure" target="#fig_16">11</ref>, PAZZ checks consistency at all levels between control and the data plane, i.e., P logical ≡ P physical , T logical ≡ T physical , and R logical ≡ R physical .</p></div>
+<div xmlns="http://www.tei-c.org/ns/1.0"><head>VII. CONCLUSION &amp; FUTURE WORK</head><p>This paper presented PAZZ, a novel network verification methodology that automatically detects and localizes the data plane faults manifesting as inconsistency in SDNs. PAZZ periodically fuzz tests the packet header space and compares the expected control plane state with the actual data plane state. The tagging mechanism tracks the paths and rules at the data plane while the reachability graph at the control plane tracks paths and rules to help PAZZ in verifying consistency. Our evaluation of PAZZ over real network topologies and configurations showed that PAZZ efficiently detects and localizes the faults causing inconsistency while requiring minimal data plane resources (e.g., switch rules and link bandwidth).</p><p>Currently, we do not handle transient faults <ref type="bibr" target="#b61">[63]</ref>, packet rewriting and checking of backup rules lays the groundwork for our future work. For improving the performance of PAZZ further, we consider multithreading at the Consistency Tester will allow multiple flows to be checked in parallel. For DPC, Data Plane Development Kit (DPDK) or P4 can improve the DPC performance. We will consider performance-related faults like throughput, latency and packet-loss. Distributed SDN controller and P4-specific hardware <ref type="bibr" target="#b47">[48]</ref>, <ref type="bibr" target="#b60">[62]</ref> design and implementation will also be a part of our future work.</p></div><figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_0"><head>Figure 1 :</head><label>1</label><figDesc>Figure 1: Overview of consistency checks described in the literature.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_1"><head>Figure 2 :</head><label>2</label><figDesc>Figure 2: Example topology with two example ingress/egress port pairs (sourcedestination pairs) and their packet header space coverage (w.r.t IPv4 addresses and destination ports).</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_2"><head>S1Figure 3 :</head><label>3</label><figDesc>Figure 3: Example misconfiguration with a hidden rule. Expected/actual route ⇔ blue/red arrows.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_3"><head>Figure 4 :</head><label>4</label><figDesc>Figure 4: Example misconfiguration with a hidden rule detectable by active probing only. Expected/actual route ⇔ blue/red arrows.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_4"><head>Figure 5 :</head><label>5</label><figDesc>Figure 5: PAZZ Methodology.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_5"><head>Figure 6 :</head><label>6</label><figDesc>Figure 6: Data plane tagging using bloom filters and hashing.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_6"><head>Algorithm 2 :</head><label>2</label><figDesc>Fuzzer Input : Switch predicates of entry (Si) and exit Se switch for a source-destination pair i-e Output: f uzz_sweep_area, random_f uzz_area // Generate fuzz traffic in the difference of covered packet header space area between entry and exit switch 1 f uzz_sweep_area ← Se -Si; 2 residual_area ← U -f uzz_sweep_area -Si; 3 random_f uzz_area ← Φ; // Generate fuzz traffic in completely uncovered packet header space area randomly 4 while random_f uzz_area = residual_area do 5 f uzz ← random_choose(residual_area); 6 random_f uzz_area ← random_f uzz_area f uzz;</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_7"><head>4 for i ← 0 to n by 1 do 5 if 7 else 8 S f ← Si- 1 /</head><label>45781</label><figDesc>Verify_Port a ∩ Verify_Port e i = Verify_Port e i then 6 No problems for this switch hop // Previous switch wrongly routed the packet. / Path is same even rules matched are different. 9 else // Localize Type-p match fault.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_8"><head>10 if 13 R</head><label>1013</label><figDesc>Verify_Rule e = 0 then 11 Go through the different switches hop-by-hop to find R f // Localize Type-a fault.12 else f lies in S0 else go through the different switches hop-by-hop // Different path was taken on data plane. 14 else if (Verify_Port a = Verify_Port e ) then // Type-p action fault is detected and reported.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_9"><head>15</head><label>15</label></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_10"><head>16 for i ← 0 to n by 1 do 17 if</head><label>1617</label><figDesc>Verify_Port a ∩ Verify_Port e i = Verify_Port e i then 18 No problems for this switch hop // Previous switch wrongly routed the packet.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_11"><head>Figure 7 :Figure 8 : 4 -</head><label>784</label><figDesc>Figure 7: Left to right: Experimental grid topologies with 4, 9 and 16 switches respectively where fuzz and production traffic enter from the leftmost switch and leave at the rightmost switch in each topology.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_12"><figDesc>Results of 3 source-destination pairs in fat-tree</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_13"><head>Figure 9 :</head><label>9</label><figDesc>Figure 9: a) For a source-destination pair, CDF of Type-p and Type-a fault detection time by PAZZ in all 4 experimental topologies for sampling rate of 1/100 (left), and 1/1000 (right) respectively. Red, green, blue and black lines belong to 4-switch, 9-switch, 16-switch and 4-ary fat-tree topology (20-switch) respectively. b), c), d), e) For a source-destination pair, comparison of fault detection time by PAZZ (blue) and exhaustive packet generation approach (red) in all 4 experimental topologies (4-switch, 9-switch, 16-switch and 4-ary fat-tree respectively). In each figure, left to right illustrates sampling rate of 1/100 (left), and 1/1000 (right) respectively. f) For 3 source-destination pairs, comparison of fault detection time (in seconds) by PAZZ (blue) and exhaustive packet generation approach (red) in 4-ary fat-tree topology. Left to right illustrates sampling rate of 1/100 (left), and 1/1000 (right) respectively.</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_14"><figDesc>Results of 4-ary fat-tree (20-switch) topology with 1/100 sampling rate 1 2</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_15"><figDesc>Figure 10: a) Illustrates the median fault detection time in PAZZ with quartiles vs baseline for a single source-destination pair in 4-ary fat-tree topology with sampling rate of 1/100. (Figure 9e (left) represents CDF of the mean fault detection time.) b) Illustrates the median fault detection time in PAZZ with quartiles vs baseline for a single source-destination pair in 4-ary fat-tree topology with sampling rate of 1/1000. (Figure 9e (right) represents CDF of the mean fault detection time.)on varying packet sizes? ( §IV-H)</figDesc></figure>
+<figure xmlns="http://www.tei-c.org/ns/1.0" xml:id="fig_16"><head>Figure 11 :</head><label>11</label><figDesc>Figure 11: PAZZ provides coverage on the forwarding flow rules, topology and paths.</figDesc></figure>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="2" xml:id="foot_0"><p>In this tool, if the packet is received at the expected destination from a source, path is considered to be the same.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="3" xml:id="foot_1"><p>In this tool, authors claim that tool may detect match and action faults without guarantee.</p></note>
+			<note xmlns="http://www.tei-c.org/ns/1.0" place="foot" n="4" xml:id="foot_2"><p>In this tool, issues in only symmetrical topologies are addressed.</p></note>
+		</body>
+		<back>
+			<div type="references">
+
+				<listBibl>
+
+<biblStruct status="extracted" xml:id="b0">
+	<monogr>
+		<title level="m" type="main">A Survey Of Network Troubleshooting</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Kazemian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varghese</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckeown</surname></persName>
+		</author>
+		<idno>TR12-HPNG-061012</idno>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+		<respStmt>
+			<orgName>Stanford University</orgName>
+		</respStmt>
+	</monogr>
+	<note type="report_type">Tech. Rep.</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b1">
+	<analytic>
+		<title level="a" type="main">Automatic test packet generation</title>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 8th international conference on Emerging networking experiments and technologies</title>
+		<meeting>the 8th international conference on Emerging networking experiments and technologies</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b2">
+	<analytic>
+		<title level="a" type="main">Experiences with software implemented fault injection</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Gawkowski</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Sosnowski</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Architecture of Computing Systems (ARCS)</title>
+		<imprint>
+			<date type="published" when="2007">2007</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b3">
+	<analytic>
+		<title level="a" type="main">Monocle: Dynamic, Fine-Grained Data Plane Monitoring</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Perešíni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kuźniar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kostić</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM CoNEXT</title>
+		<meeting>ACM CoNEXT</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b4">
+	<analytic>
+		<title level="a" type="main">Dram errors in the wild: a largescale field study</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Schroeder</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Pinheiro</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W.-D</forename><surname>Weber</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">ACM SIGMETRICS Performance Evaluation Review</title>
+		<imprint>
+			<biblScope unit="volume">37</biblScope>
+			<biblScope unit="issue">1</biblScope>
+			<biblScope unit="page" from="193" to="204" />
+			<date type="published" when="2009">2009</date>
+			<publisher>ACM</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b5">
+	<analytic>
+		<title level="a" type="main">Simulation based analysis of temperature effect on the faulty behavior of embedded drams</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Al-Ars</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">J</forename><surname>Van De Goor</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Braun</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Richter</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings International Test Conference</title>
+		<meeting>International Test Conference</meeting>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2001">2001. 2001</date>
+			<biblScope unit="page" from="783" to="792" />
+		</imprint>
+	</monogr>
+	<note>Cat. No. 01CH37260</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b6">
+	<monogr>
+		<title level="m" type="main">Cisco says router bug could be result of &apos;cosmic radiation&apos;</title>
+		<author>
+			<persName><surname>Networkworld</surname></persName>
+		</author>
+		<ptr target="https://www.networkworld.com/article/3122864/cisco-says-router-bug-could-be-result-of-cosmic-radiation-seriously.html" />
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b7">
+	<monogr>
+		<title level="m" type="main">Tcam soft-error detection method and apparatus</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Yankilevich</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Malchi</surname></persName>
+		</author>
+		<idno>App. 15/390</idno>
+		<imprint>
+			<date type="published" when="2017">Jul. 20 2017</date>
+			<biblScope unit="page">465</biblScope>
+		</imprint>
+	</monogr>
+	<note type="report_type">US Patent</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b8">
+	<analytic>
+		<title level="a" type="main">Understanding bgp misconfiguration</title>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mahajan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Wetherall</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Anderson</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACM SIGCOMM Computer Communication Review</title>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2002">2002</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b9">
+	<monogr>
+		<title level="m" type="main">Cloud leak: Wsj parent company dow jones exposed customer data</title>
+		<ptr target="https://www.upguard.com/breaches/cloud-leak-dow-jones/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b10">
+	<monogr>
+		<title level="m" type="main">Con-ed steals the &apos;net</title>
+		<ptr target="http://dyn.com/blog/coned-steals-the-net/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b11">
+	<analytic>
+		<title level="a" type="main">What you need to know about sdn flow tables</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kuźniar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Perešíni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kostić</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. PAM</title>
+		<meeting>PAM</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b12">
+	<monogr>
+		<title level="m" type="main">Cacheflow: Dependencyaware rule-caching for software-defined networks</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Katta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">O</forename><surname>Alipourfard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rexford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Walker</surname></persName>
+		</author>
+		<editor>ACM SOSR</editor>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b13">
+	<analytic>
+		<title level="a" type="main">SDN Applications</title>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rexford</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Dagstuhl Seminar 15071</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b14">
+	<analytic>
+		<title level="a" type="main">A SOFT Way for Openflow Switch Interoperability Testing</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kuzniar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Peresini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Canini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Venzano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kostic</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM CoNEXT</title>
+		<meeting>ACM CoNEXT</meeting>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b15">
+	<analytic>
+		<title level="a" type="main">Providing reliable fib update acknowledgments in sdn</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Kuzniar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Peresini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kostić</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. ACM CoNEXT</title>
+		<meeting>ACM CoNEXT</meeting>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b16">
+	<monogr>
+		<title level="m" type="main">Leveraging SDN layering to systematically troubleshoot networks</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Heller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Mccauley</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Zarifis</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Kazemian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Scott</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckeown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Shenker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Wundsam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Whitlock</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Jeyakumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Handigol</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b17">
+	<analytic>
+		<title level="a" type="main">Is every flow on the right track?: Inspect SDN forwarding with RuleScope</title>
+		<author>
+			<persName><forename type="first">K</forename><surname>Bu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Chen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">E</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Chen</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE INFOCOM</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b18">
+	<analytic>
+		<title level="a" type="main">Fast testing network data plane with rulechecker</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Network Protocols (ICNP)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2017">2017</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b19">
+	<analytic>
+		<title level="a" type="main">Mind the gap: Monitoring the control-data plane consistency in software defined networks</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Hu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Xiong</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Zhang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 12th International on Conference on emerging Networking EXperiments and Technologies</title>
+		<meeting>the 12th International on Conference on emerging Networking EXperiments and Technologies</meeting>
+		<imprint>
+			<publisher>ACM</publisher>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b20">
+	<analytic>
+		<title level="a" type="main">P4CONSIST: Towards Consistent P4 SDNs</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Shukla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Fathalli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Zinner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hecker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Schmid</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE Journal on Special Areas in Communication</title>
+		<imprint>
+			<date type="published" when="2020">2020</date>
+			<publisher>JSAC)-NetSoft</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b21">
+	<analytic>
+		<title level="a" type="main">I Know What Your Packet Did Last Hop: Using Packet Histories to Troubleshoot Networks</title>
+		<author>
+			<persName><forename type="first">N</forename><surname>Handigol</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Heller</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Jeyakumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Mazières</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckeown</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">USENIX NSDI</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b22">
+	<analytic>
+		<title level="a" type="main">Compiling Path Queries</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Narayana</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Tahmasbi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rexford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Walker</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX NSDI</title>
+		<meeting>USENIX NSDI</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b23">
+	<analytic>
+		<title level="a" type="main">CherryPick: Tracing Packet Trajectory in Software-Defined Datacenter Networks</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Tammana</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Lee</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACM SOSR</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b24">
+	<analytic>
+		<title level="a" type="main">Simplifying datacenter network debugging with pathdump</title>
+	</analytic>
+	<monogr>
+		<title level="m">USENIX OSDI</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b25">
+	<monogr>
+		<author>
+			<persName><forename type="first">K</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Carter</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Dixon</surname></persName>
+		</author>
+		<title level="m">SDN traceroute : Tracing SDN Forwarding without Changing Network Behavior</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b26">
+	<analytic>
+		<title level="a" type="main">Buzz: Testing contextdependent policies in stateful networks</title>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">K</forename><surname>Fayaz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Yu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Tobioka</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Chaki</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Sekar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX NSDI</title>
+		<meeting>USENIX NSDI</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b27">
+	<analytic>
+		<title level="a" type="main">Debugging the Data Plane with Anteater</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Mai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Khurshid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Agarwal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Caesar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">B</forename><surname>Godfrey</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">T</forename><surname>King</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">SIGCOMM</title>
+		<imprint>
+			<date type="published" when="2011">2011</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b28">
+	<analytic>
+		<title level="a" type="main">Header Space Analysis: Static Checking for Networks</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Kazemian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varghese</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckeown</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX NSDI</title>
+		<meeting>USENIX NSDI</meeting>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b29">
+	<analytic>
+		<title level="a" type="main">Real Time Network Policy Checking Using Header Space Analysis</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Kazemian</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Chang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varghese</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckeown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Whyte</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX NSDI</title>
+		<meeting>USENIX NSDI</meeting>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b30">
+	<analytic>
+		<title level="a" type="main">Libra: Divide and Conquer to Verify Forwarding Tables in Huge Networks</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zeng</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">F</forename><surname>Ye</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">V</forename><surname>Jeyakumar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Ju</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckeown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vahdat</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">USENIX NSDI</title>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b31">
+	<analytic>
+		<title level="a" type="main">A NICE Way to Test Openflow Applications</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Canini</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Venzano</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Perešíni</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Kostić</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rexford</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX NSDI</title>
+		<meeting>USENIX NSDI</meeting>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b32">
+	<monogr>
+		<title level="m" type="main">Troubleshooting blackbox sdn control software with minimal causal sequences</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Scott</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Wundsam</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">B</forename><surname>Raghavan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Panda</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Or</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Lai</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">E</forename><surname>Huang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Liu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>El-Hassany</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Whitlock</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<publisher>ACM</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b33">
+	<analytic>
+		<title level="a" type="main">VeriFlow: Verifying Network-Wide Invariants in Real Time</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Khurshid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">X</forename><surname>Zou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Zhou</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Caesar</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><forename type="middle">B</forename><surname>Godfrey</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">USENIX NSDI</title>
+		<imprint>
+			<date type="published" when="2013">2013</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b34">
+	<analytic>
+		<title level="a" type="main">A general approach to network configuration analysis</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Fogel</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Fung</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><surname>Pedrosa</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Walraed-Sullivan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Govindan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">R</forename><surname>Mahajan</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">D</forename><surname>Millstein</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">NSDI</title>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b35">
+	<analytic>
+		<title level="a" type="main">Checking Beliefs in Dynamic Networks</title>
+		<author>
+			<persName><forename type="first">N</forename><forename type="middle">P</forename><surname>Lopes</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Bjørner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Godefroid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><surname>Jayaraman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varghese</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proc. USENIX NSDI</title>
+		<meeting>USENIX NSDI</meeting>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b36">
+	<analytic>
+		<title level="a" type="main">Real-Time Verification of Network Properties Using Atomic Predicates</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><forename type="middle">S</forename><surname>Lam</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">IEEE/ACM Transactions on Networking</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b37">
+	<analytic>
+		<title level="a" type="main">SAGE: whitebox fuzzing for security testing</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Godefroid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><forename type="middle">Y</forename><surname>Levin</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Molnar</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="j">CACM</title>
+		<imprint>
+			<biblScope unit="volume">55</biblScope>
+			<biblScope unit="issue">3</biblScope>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b38">
+	<analytic>
+		<title level="a" type="main">Runtime Verification of P4 Switches with Reinforcement Learning</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Shukla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">K</forename><forename type="middle">N</forename><surname>Hudemann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Hecker</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Schmid</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ACM SIGCOMM NetAI</title>
+		<imprint>
+			<date type="published" when="2019">2019</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b39">
+	<analytic>
+		<title level="a" type="main">How to detect a compromised sdn switch</title>
+		<author>
+			<persName><forename type="first">P.-W</forename><surname>Chi</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C.-T</forename><surname>Kuo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J.-W</forename><surname>Guo</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C.-L</forename><surname>Lei</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Network Softwarization (NetSoft)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2015">2015. 2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b40">
+	<analytic>
+		<title level="a" type="main">Spook in your network: Attacking an sdn with a compromised openflow switch</title>
+		<author>
+			<persName><forename type="first">M</forename><surname>Antikainen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><surname>Aura</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Särelä</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Nordic Conference on Secure IT Systems</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b41">
+	<monogr>
+		<title level="m" type="main">Staying persistent in software defined networks</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Pickett</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+			<pubPlace>Black Hat</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b42">
+	<monogr>
+		<title level="m" type="main">Technical perspective: Treating networks like programs</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varghese</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2015-10">Oct. 2015</date>
+			<publisher>ACM</publisher>
+			<pubPlace>New York, NY, USA</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b43">
+	<analytic>
+		<title level="a" type="main">Foces: Detecting forwarding anomalies in software defined networks</title>
+		<author>
+			<persName><forename type="first">P</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Yang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Li</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Wang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Hu</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ICDCS</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b44">
+	<analytic>
+		<title level="a" type="main">SDNProbe: Lightweight Fault Localization in the Error-Prone Environment</title>
+		<author>
+			<persName><forename type="first">Y</forename><surname>Ke</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">H</forename><surname>Hsiao</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">T</forename><forename type="middle">H</forename><surname>Kim</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">2018 IEEE 38th International Conference on Distributed Computing Systems (ICDCS)</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b45">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">Openflow</forename><surname>Spec</surname></persName>
+		</author>
+		<ptr target="https://www.opennetworking.org/images//openflow-switch-v1.5.1.pdf" />
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b46">
+	<monogr>
+		<title level="m" type="main">In-band network telemetry via programmable dataplanes</title>
+		<author>
+			<persName><forename type="first">C</forename><surname>Kim</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Sivaraman</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Katta</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Bas</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Dixit</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">L</forename><forename type="middle">J</forename><surname>Wobker</surname></persName>
+		</author>
+		<editor>ACM SOSR</editor>
+		<imprint>
+			<date type="published" when="2015">2015</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b47">
+	<monogr>
+		<title/>
+		<author>
+			<persName><forename type="first">P</forename><surname>Bosshart</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Daly</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Gibb</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Izzard</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckeown</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rexford</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Schlesinger</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Talayco</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Vahdat</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Varghese</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">D</forename><surname>Walker</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+			<publisher>Programming Protocol-Independent Packet Processors</publisher>
+			<biblScope unit="volume">4</biblScope>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b48">
+	<monogr>
+		<title level="m" type="main">Enabling Layer 2 Pathlet Tracing through Context Encoding in Software-Defined Networking</title>
+		<author>
+			<persName><forename type="first">H</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">C</forename><surname>Lumezanu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Rhee</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Arora</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q</forename><surname>Xu</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">G</forename><surname>Jiang</surname></persName>
+		</author>
+		<editor>HotSDN</editor>
+		<imprint>
+			<date type="published" when="2014">2014</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b49">
+	<monogr>
+		<title level="m" type="main">Inmon corporation&apos;s sflow: A method for monitoring traffic in switched and routed networks</title>
+		<author>
+			<persName><forename type="first">S</forename><surname>Panchen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Phaal</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">N</forename><surname>Mckee</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="2001">2001</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b50">
+	<analytic>
+		<title level="a" type="main">Less hashing, same performance: building a better bloom filter</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Kirsch</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Mitzenmacher</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">ESA</title>
+		<imprint>
+			<publisher>Springer</publisher>
+			<date type="published" when="2006">2006</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b51">
+	<monogr>
+		<title level="m" type="main">Graph-based algorithms for boolean function manipulation</title>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">E</forename><surname>Bryant</surname></persName>
+		</author>
+		<imprint>
+			<date type="published" when="1986-08">Aug. 1986</date>
+			<publisher>IEEE Computer Society</publisher>
+			<pubPlace>Washington, DC, USA</pubPlace>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b52">
+	<monogr>
+		<title level="m" type="main">Llvm compiler infrastructure: libfuzzer: a library for coverage-guided fuzz testing</title>
+		<ptr target="http://llvm.org/docs/LibFuzzer.html" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b53">
+	<analytic>
+		<title level="a" type="main">An efficient mutation-based fuzz testing approach for detecting flaws of network protocol</title>
+		<author>
+			<persName><forename type="first">Z</forename><surname>Zhang</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">Q.-Y</forename><surname>Wen</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">W</forename><surname>Tang</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Computer Science &amp; Service System (CSSS)</title>
+		<imprint>
+			<date type="published" when="2012">2012</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b54">
+	<analytic>
+		<title level="a" type="main">Detection and localization of network black holes</title>
+		<author>
+			<persName><forename type="first">R</forename><forename type="middle">R</forename><surname>Kompella</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Yates</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Greenberg</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><forename type="middle">C</forename><surname>Snoeren</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">INFOCOM 2007. 26th IEEE International Conference on Computer Communications</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b55">
+	<analytic>
+		<title level="a" type="main">Optimum cycle redundancy-check codes with 16-bit redundancy</title>
+		<author>
+			<persName><forename type="first">G</forename><surname>Castagnoli</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">J</forename><surname>Ganz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">P</forename><surname>Graber</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">IEEE Transactions on Communications</title>
+		<imprint>
+			<publisher>IEEE</publisher>
+			<date type="published" when="1990">1990</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b56">
+	<analytic>
+		<title level="a" type="main">Hash functions</title>
+		<author>
+			<persName><forename type="first">B</forename><surname>Jenkins</surname></persName>
+		</author>
+		<ptr target="http://openvswitch.org/" />
+	</analytic>
+	<monogr>
+		<title level="m">Dr Dobbs Journal</title>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+		</imprint>
+	</monogr>
+	<note>Open vswitch</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b57">
+	<monogr>
+		<title level="m" type="main">Apache thrift</title>
+		<ptr target="https://thrift.apache.org/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b58">
+	<monogr>
+		<title level="m" type="main">Hassel-public</title>
+		<ptr target="https://bitbucket.org/peymank/hassel-public/" />
+		<imprint/>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b59">
+	<monogr>
+		<title level="m" type="main">Tcpreplay: Pcap editing and replay tools for* nix</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Turner</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">M</forename><surname>Bing</surname></persName>
+		</author>
+		<ptr target="http://tcpreplay.sourceforge.net" />
+		<imprint>
+			<date type="published" when="2005">2005</date>
+		</imprint>
+	</monogr>
+	<note>in online</note>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b60">
+	<analytic>
+		<title level="a" type="main">Azure accelerated networking: Smartnics in the public cloud</title>
+		<author>
+			<persName><forename type="first">D</forename><surname>Firestone</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">USENIX NSDI</title>
+		<imprint>
+			<date type="published" when="2018">2018</date>
+		</imprint>
+	</monogr>
+</biblStruct>
+
+<biblStruct status="extracted" xml:id="b61">
+	<analytic>
+		<title level="a" type="main">Towards transiently secure updates in asynchronous sdns</title>
+		<author>
+			<persName><forename type="first">A</forename><surname>Shukla</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Schmid</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Feldmann</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Ludwig</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">S</forename><surname>Dudycz</surname></persName>
+		</author>
+		<author>
+			<persName><forename type="first">A</forename><surname>Schuetze</surname></persName>
+		</author>
+	</analytic>
+	<monogr>
+		<title level="m">Proceedings of the 2016 ACM SIGCOMM Conference</title>
+		<meeting>the 2016 ACM SIGCOMM Conference</meeting>
+		<imprint>
+			<date type="published" when="2016">2016</date>
+			<biblScope unit="page" from="597" to="598" />
+		</imprint>
+	</monogr>
+</biblStruct>
+
+				</listBibl>
+			</div>
+		</back>
+	</text>
+</TEI>
